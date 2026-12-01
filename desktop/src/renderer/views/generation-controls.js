@@ -144,7 +144,7 @@ export function createGenerationControls({ countField, lengthField, getLength })
 
   function draw(temporary) {
     const context = output.getContext('2d');
-    context.fillStyle = '#101014';
+    context.fillStyle = '#0c0e14';
     context.fillRect(0, 0, output.width, output.height);
     canvas.hidden = !frame;
     if (!frame) return;
@@ -165,7 +165,7 @@ export function createGenerationControls({ countField, lengthField, getLength })
     regions.forEach((region, index) => {
       const points = Number(activeRegion.input.value) === index && temporary ? temporary : region;
       if (!points?.every(Number.isFinite)) return;
-      sourceContext.strokeStyle = index ? '#56dcef' : '#ffd362';
+      sourceContext.strokeStyle = index ? '#60a5fa' : '#f5f7fa';
       sourceContext.lineWidth = Math.max(2, width / 200);
       sourceContext.strokeRect(...points.map((value, i) => value * (i % 2 ? height : width)));
     });

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, safeStorage, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -8,6 +8,7 @@ const { promisify } = require('node:util');
 const { createLibrary, mediaResponse } = require('./library');
 const { createGenerationQueue } = require('./generation');
 const { createAutomation } = require('./automation');
+const { createChat } = require('./chat');
 const { createPublishing } = require('./publishing');
 const { resolveSources } = require('./source-info');
 const runFile = promisify(execFile);
@@ -28,6 +29,12 @@ const externalHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com'
 // Height of the title bar strip the renderer draws (.titlebar in src/renderer/styles/shell.css reads it back as
 // env(titlebar-area-height)). Each OS centres its window controls in it.
 const titleBarHeight = 32;
+// How long quitting waits for Autopilot to finish writing its settings.
+const QUIT_SAVE_MS = 3000;
+// Settings are written to <name>.json.<uuid>.tmp and then renamed. A file left over from an
+// interrupted write is only removed once it is old enough that no write can still be using it.
+const STALE_TEMP = /\.json\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+const STALE_TEMP_MS = 10 * 60_000;
 let activeWindow;
 const automatedJobs = new Map();
 const generation = createGenerationQueue({
@@ -92,19 +99,22 @@ function findEngine() {
   return path.join(app.getPath('userData'), 'engine');
 }
 
-function isYouTubeVideo(source) {
+function youtubeVideoId(source) {
   try {
     const url = new URL(source);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return false;
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return '';
     const videoId = /^[\w-]{11}$/;
-    if (url.hostname === 'youtu.be') return videoId.test(url.pathname.slice(1).replace(/\/$/, ''));
-    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)) return false;
-    return (url.pathname === '/watch' && videoId.test(url.searchParams.get('v') || '')) ||
-      /^\/(shorts|live|embed)\/[\w-]{11}\/?$/.test(url.pathname);
+    let id;
+    if (url.hostname === 'youtu.be') id = url.pathname.slice(1).replace(/\/$/, '');
+    else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)) {
+      id = url.pathname === '/watch' ? url.searchParams.get('v') : /^\/(shorts|live|embed)\/([\w-]{11})\/?$/.exec(url.pathname)?.[2];
+    }
+    return id && videoId.test(id) ? id : '';
   } catch {
-    return false;
+    return '';
   }
 }
+const isYouTubeVideo = source => Boolean(youtubeVideoId(source));
 
 // Returns the normalised address of a link the app may open in the browser, or throws.
 function externalUrl(value) {
@@ -275,6 +285,20 @@ async function findVideos(engineDir, options, { signal, onProgress }) {
   }
 }
 
+async function removeStaleTemps(dir) {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const cutoff = Date.now() - STALE_TEMP_MS;
+  for (const entry of entries) {
+    if (!entry.isFile() || !STALE_TEMP.test(entry.name)) continue;
+    const file = path.join(dir, entry.name);
+    try {
+      if ((await fs.promises.stat(file)).mtimeMs < cutoff) await fs.promises.rm(file, { force: true });
+    } catch (error) {
+      console.warn('Could not remove a leftover settings file:', error.message);
+    }
+  }
+}
+
 // Clips being published are locked against moves and deletion, whoever started the post.
 async function guardedPublish(id, publish) {
   if (publishingIds.has(id)) throw new Error('This clip is already being published.');
@@ -285,7 +309,11 @@ async function guardedPublish(id, publish) {
 }
 
 function registerHandlers(engineDir, library) {
-  const { publishClip, ...publishing } = createPublishing({ engineDir, storage: app.getPath('userData'), safeStorage, ...library });
+  const chat = createChat({ runtime: () => generatorRuntime(engineDir), validProvider: validProviderId, youtubeVideoId });
+  const { publishClip, reschedulePublishingJob, ...publishing } = createPublishing({
+    engineDir, storage: app.getPath('userData'), safeStorage, ...library,
+    notifyJobs: () => sendToWindow('studio:publishing-jobs-changed')
+  });
   protocol.handle('clip-media', request => mediaResponse(request, library.resolveVideo));
   let presets = { lengths: {}, subtitles: [] };
   try {
@@ -316,6 +344,8 @@ function registerHandlers(engineDir, library) {
     cancel: jobId => generation.cancel(jobId),
     listClips: () => library.listClips(),
     accounts: () => publishing.accounts(),
+    youtubeLearning: (...args) => publishing.youtubeLearning(...args),
+    youtubeHistory: (...args) => publishing.youtubeHistory(...args),
     publish: (id, platforms, details, profileId, scheduleDate, connectionId) =>
       guardedPublish(id, () => publishClip(id, platforms, details, profileId, connectionId, { scheduleDate, automated: true })),
     notify: snapshot => sendToWindow('studio:autopilot', snapshot)
@@ -336,6 +366,8 @@ function registerHandlers(engineDir, library) {
     async openExternal(url) {
       await shell.openExternal(externalUrl(url));
     },
+    openYouTubeStudio: () => shell.openExternal('https://studio.youtube.com/'),
+    chat,
     resolveSources(ids) {
       if (!Array.isArray(ids)) throw new Error('Invalid video list.');
       return resolveSources(ids);
@@ -396,17 +428,37 @@ function registerHandlers(engineDir, library) {
       if (automatedJobs.get(jobId)?.endedAt) automatedJobs.delete(jobId);
     },
     ...publishing,
+    // An Autopilot mid-run would fail halfway through scheduling if its profile disappeared.
+    async removeProfile(id) {
+      const busy = (await automation.list()).profiles.find(item => item.publish?.profileId === id && item.state.running);
+      if (busy) throw new Error(`Stop the Autopilot “${busy.name}” first. It is using this profile right now.`);
+      return publishing.removeProfile(id);
+    },
     async publishClip(id, platforms, details, profileId, connectionId) {
       if (typeof id !== 'string' || !Array.isArray(platforms) || typeof details !== 'object' || details === null) {
         throw new Error('The publish request is incomplete.');
       }
       return guardedPublish(id, () => publishClip(id, platforms, details, profileId, connectionId));
     },
+    async reschedulePublishingJob(request) {
+      if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.clipId !== 'string') {
+        throw new Error('The reschedule request is incomplete.');
+      }
+      const updated = await guardedPublish(request.clipId, () => reschedulePublishingJob(request));
+      if (automation) {
+        await automation.rescheduleBooking(updated).catch(error => {
+          console.warn('Could not sync rescheduled slot to Autopilot:', error.message);
+        });
+      }
+      return updated;
+    },
     autopilotList: () => automation.list(),
     autopilotSave: profile => automation.save(profile),
     autopilotRemove: id => automation.remove(String(id)),
     autopilotStart: id => automation.start(String(id)),
-    autopilotStop: id => automation.stop(String(id))
+    autopilotStop: id => automation.stop(String(id)),
+    autopilotSyncLearning: id => automation.syncLearning(String(id)),
+    autopilotRevertOptimization: (id, decisionId) => automation.revertOptimization(String(id), String(decisionId))
   };
   for (const [name, handler] of Object.entries(methods)) {
     ipcMain.handle('studio:' + name, (event, ...args) => {
@@ -419,6 +471,38 @@ function registerHandlers(engineDir, library) {
   }
 }
 
+function configureMacChrome() {
+  if (process.platform !== 'darwin') return;
+  // Keep app.getName() as "2PixelHack" so userData and safeStorage stay on the same folder and
+  // Keychain entry; only the user-facing dev menu, About panel, and dev .app bundle show "Dev".
+  const displayName = app.isPackaged ? app.getName() : `${app.getName()} Dev`;
+  if (!app.isPackaged) app.dock?.setIcon(path.join(appRoot, 'resources', 'icon.png'));
+  app.setAboutPanelOptions({
+    applicationName: displayName,
+    applicationVersion: app.getVersion(),
+    version: app.isPackaged ? app.getVersion() : 'dev'
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    {
+      label: displayName,
+      submenu: [
+        { role: 'about', label: `About ${displayName}` },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide', label: `Hide ${displayName}` },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit', label: `Quit ${displayName}` }
+      ]
+    },
+    { role: 'editMenu' },
+    { role: 'viewMenu' },
+    { role: 'windowMenu' }
+  ]));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -427,10 +511,12 @@ if (!app.requestSingleInstanceLock()) {
     activeWindow?.focus();
   });
   app.whenReady().then(() => {
-    // Packaged macOS builds get the icon from the app bundle; development runs show Electron's icon otherwise.
-    if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(appRoot, 'resources', 'icon.png'));
+    configureMacChrome();
     nativeTheme.themeSource = 'dark';
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+    const storage = app.getPath('userData');
+    void removeStaleTemps(storage);
+    void removeStaleTemps(path.join(storage, 'publish-receipts'));
     const engineDir = findEngine();
     const library = createLibrary(engineDir);
     registerHandlers(engineDir, library);
@@ -439,9 +525,16 @@ if (!app.requestSingleInstanceLock()) {
   });
   // Closing the last window ends the session on every platform.
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => {
+  let quitting = false;
+  app.on('will-quit', event => {
+    if (quitting) return;
+    quitting = true;
     stopWatching?.();
-    automation?.suspend();
+    const saved = automation?.suspend();
     generation.stopAll();
+    if (!saved) return;
+    // Exiting mid-write would leave a partial autopilot.json.*.tmp behind and lose the last change.
+    event.preventDefault();
+    Promise.race([saved, new Promise(resolve => setTimeout(resolve, QUIT_SAVE_MS))]).finally(() => app.quit());
   });
 }

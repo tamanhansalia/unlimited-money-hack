@@ -11,7 +11,7 @@
     "prebuild": "node scripts/build-icons.mjs",
     "build": "vite build",
     "dev": "npm start",
-    "start": "npm run build && electron .",
+    "start": "npm run build && node scripts/launch-dev.js",
     "package": "npm run build && electron-builder --win --dir"
   },
   "build": {
@@ -43,6 +43,14 @@
       {
         "from": "../engine/playbook.py",
         "to": "engine/playbook.py"
+      },
+      {
+        "from": "../engine/skills.py",
+        "to": "engine/skills.py"
+      },
+      {
+        "from": "../engine/hook-formulas.json",
+        "to": "engine/hook-formulas.json"
       },
       {
         "from": "../engine/finder.py",

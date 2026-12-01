@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import finder
+from autoclipper import timed_caption_rows
 from clip_ai import structured
 from generation_options import content_options
 from playbook import packaging_issues
@@ -37,11 +38,30 @@ class PackagingRuleTests(unittest.TestCase):
         issues = packaging_issues({**GOOD, "searchQuery": "wedding roast"})
         self.assertTrue(any("searchQuery" in issue for issue in issues))
 
-    def test_most_of_the_search_query_must_appear(self):
-        # One shared word out of four is not enough; three of four is.
+    def test_most_of_the_search_query_topic_words_must_appear(self):
         issues = " ".join(packaging_issues({**GOOD, "searchQuery": "gaadi wedding roast standup"}))
-        self.assertIn("missing roast, standup, wedding", issues)
+        self.assertIn("missing roast, wedding", issues)
         self.assertEqual(packaging_issues({**GOOD, "searchQuery": "gaadi hisaab twist standup"}), [])
+
+    def test_creator_and_genre_cannot_substitute_for_the_clip_premise(self):
+        source = {"channel": "Rajat Chauhan"}
+        generic = {**GOOD, "title": "Rajat Chauhan Hindi Stand-up",
+                   "description": "Rajat Chauhan ka Hindi stand-up comedy clip hai.",
+                   "searchQuery": "Rajat Chauhan Hindi stand up comedy AC"}
+        issues = " ".join(packaging_issues(generic, source=source))
+        self.assertIn("specific premise in the title", issues)
+        self.assertIn("missing ac", issues)
+        no_topic = {**GOOD, "searchQuery": "Rajat Chauhan Hindi stand up comedy"}
+        self.assertIn("specific premise in searchQuery", " ".join(packaging_issues(no_topic, source=source)))
+        name_variant = {**no_topic, "searchQuery": "Rajat Chouhan Hindi stand-up"}
+        self.assertIn("specific premise in searchQuery", " ".join(packaging_issues(name_variant, source=source)))
+        grounded = {**GOOD, "title": "AC Pe Pati Patni Ka Rule",
+                    "searchQuery": "Rajat Chauhan pati patni AC stand-up"}
+        self.assertEqual(packaging_issues(grounded, source=source), [])
+
+    def test_generic_opening_hooks_earn_a_rewrite(self):
+        issues = " ".join(packaging_issues({**GOOD, "hookText": "End tak dekho!"}))
+        self.assertIn("Replace the generic hookText", issues)
 
     def test_hook_is_at_most_four_words(self):
         self.assertEqual(packaging_issues({**GOOD, "hookText": "Papa ne bol diya"}), [])
@@ -68,6 +88,13 @@ class ReviewRetryTests(unittest.TestCase):
                                 review=lambda value: ["Make it better."] if value == 1 else [])
         self.assertEqual(result, 2)
         self.assertIn("Make it better.", prompts[1])
+        self.assertIn('{"value": 1}', prompts[1])
+
+    def test_a_worse_rewrite_keeps_the_better_draft(self):
+        issues = {1: ["Hook repeats the title."], 2: ["Hook is missing.", "Search query is missing."]}
+        with patch("clip_ai.ask", side_effect=[{"value": 1}, {"value": 2}]):
+            result = structured("codex", "Return a value.", {}, lambda reply: reply["value"], review=issues.get)
+        self.assertEqual(result, 1)
 
     def test_a_usable_answer_survives_a_broken_rewrite(self):
         replies = iter([{"value": 1}, {"broken": True}])
@@ -121,6 +148,65 @@ DAY = 86400
 
 
 class FinderTests(unittest.TestCase):
+    def test_seo_search_examples_use_public_titles_and_exclude_the_source(self):
+        from yt_dlp.utils import DownloadError
+
+        entries = [{"id": "GInN-R82iEQ", "title": "Behan Ki Shaadi"},
+                   {"id": "q4h7YTgG74Q", "title": "  Rajat Chauhan    behen ki shadi  "}, None,
+                   {"id": "4FWDj617oBY", "title": "Rajat Chauhan behen ki shadi"},
+                   {"id": "VDGDtyucw2c"}]
+        with patch.object(finder, "extract", return_value={"entries": entries}) as extract:
+            self.assertEqual(finder.seo_search_examples("GInN-R82iEQ", "Behan Ki Shaadi | Stand-up", "Rajat Chauhan"),
+                             ["Rajat Chauhan behen ki shadi"])
+            self.assertEqual(extract.call_args.args[0], "ytsearch5:Behan Ki Shaadi Rajat Chauhan")
+        with patch.object(finder, "extract", side_effect=DownloadError("Offline")):
+            self.assertEqual(finder.seo_search_examples("GInN-R82iEQ", "Behan Ki Shaadi", "Rajat Chauhan"), [])
+
+    def test_creative_commons_checks_each_video_on_the_creator_channel(self):
+        good = "licensedAAA"
+        bad = "standardAAA"
+        flat = listing("Comic", [(good, "Licensed", 50, 600, NOW), (bad, "Standard", 100, 600, NOW)])
+        def extract(url, options):
+            if url.endswith("/videos"):
+                return flat
+            return {"title": "Set", "view_count": 100, "duration": 600, "timestamp": NOW,
+                    "channel_url": "https://www.youtube.com/@Comic",
+                    "license": "Creative Commons Attribution license (reuse allowed)" if good in url else "Standard YouTube License"}
+        with patch("finder.extract", side_effect=extract):
+            result = finder.find_videos({"channels": ["@Comic"], "ranking": "eligible", "creativeCommons": True}, now=NOW)
+        self.assertEqual([(video["id"], video["license"]) for video in result["videos"]], [(good, finder.CC_BY_LICENSE)])
+
+    def test_timed_captions_preserve_absolute_times_and_skip_non_speech(self):
+        data = {"events": [
+            {"tStartMs": 4000, "dDurationMs": 1200, "segs": [{"utf8": "[music]"}]},
+            {"tStartMs": 7200, "dDurationMs": 4000, "segs": [{"utf8": "[applause]\n"}, {"utf8": "Ek joke."}]},
+            {"tStartMs": 10000, "dDurationMs": 4000, "segs": [{"utf8": "Doosra joke."}]}
+        ]}
+        self.assertEqual(timed_caption_rows(data, 12), [(7.2, 10, "Ek joke."), (10, 12, "Doosra joke.")])
+
+    def test_speech_recognition_captions_keep_word_times_and_end_with_the_last_word(self):
+        # Roll-up json3: every line lasts until the line after next, and each word has an offset.
+        data = {"events": [
+            {"tStartMs": 418589, "dDurationMs": 2531, "wWinId": 1, "aAppend": 1, "segs": [{"utf8": "\n"}]},
+            {"tStartMs": 418599, "dDurationMs": 4401, "wWinId": 1, "segs": [
+                {"utf8": "और"}, {"utf8": " मेरा", "tOffsetMs": 191}, {"utf8": " सवाल", "tOffsetMs": 640}]},
+            {"tStartMs": 421110, "dDurationMs": 1890, "wWinId": 1, "aAppend": 1, "segs": [{"utf8": "\n"}]},
+            {"tStartMs": 421120, "dDurationMs": 3919, "wWinId": 1, "segs": [
+                {"utf8": "इतनी"}, {"utf8": " ज्यादा", "tOffsetMs": 320}]},
+            {"tStartMs": 425039, "dDurationMs": 5720, "wWinId": 1, "segs": [{"utf8": "[संगीत]"}]},
+        ]}
+        words = {}
+        rows = timed_caption_rows(data, 731, words)
+        self.assertEqual([text for _, _, text in rows], ["और मेरा सवाल", "इतनी ज्यादा"])
+        self.assertTrue(all(end <= following for (_, end, _), (following, _, _) in zip(rows, rows[1:])))
+        first, second = rows
+        self.assertEqual(first[0], 418.599)
+        # The last word lasts about as long as the others, not through the pause after it.
+        self.assertLess(first[1], 420.0)
+        self.assertEqual([round(a, 3) for a, _, _ in words[first[:2]]], [418.599, 418.79, 419.239])
+        self.assertEqual(words[second[:2]][-1][2], "ज्यादा")
+        self.assertLessEqual(second[1], 425.039)
+
     def test_ranked_eligible_mode_can_use_a_small_channel_without_a_median(self):
         new = ("recentAAAAA", "New set", 20, 900, NOW - DAY)
         old = ("oldsetAAAAA", "Old set", 200, 900, NOW - 2 * DAY)
@@ -186,6 +272,47 @@ class FinderTests(unittest.TestCase):
         with patch("finder.extract", side_effect=RuntimeError("Unable to download webpage")):
             with self.assertRaisesRegex(RuntimeError, "Unable to download webpage"):
                 finder.find_videos({"channels": ["@Big"]}, now=NOW)
+
+    def test_scoped_search_uses_the_listed_channel_id_and_ignores_other_uploaders(self):
+        channel_id = "UC" + "a" * 22
+        other_id = "UC" + "b" * 22
+        own, reaction = "original001", "reaction001"
+
+        def extract(url, options):
+            if url.startswith("ytsearch"):
+                return {"entries": [{"id": own, "duration": 600}, {"id": reaction, "duration": 600}]}
+            if "watch?v=" in url:
+                normal = url.endswith(own)
+                return {"channel_id": channel_id if normal else other_id,
+                        "channel": "Creator" if normal else "Reactions",
+                        "title": "A comedy set" if normal else "A reaction video",
+                        "duration": 600, "view_count": 1000}
+            if url == "https://www.youtube.com/@Creator/videos":
+                return {"channel": "Creator", "channel_id": channel_id, "entries": []}
+            raise AssertionError(f"Unexpected channel lookup: {url}")
+
+        with patch("finder.extract", side_effect=extract):
+            result = finder.find_videos({"channels": ["@Creator"], "keywords": ["Hindi stand up"],
+                                         "ranking": "eligible", "listedChannelsOnly": True}, now=NOW)
+        self.assertEqual([video["id"] for video in result["videos"]], [own])
+
+    def test_duplicate_upload_titles_count_once_and_respect_history(self):
+        title = "Ravi Gupta on office life and overtime"
+        first = "duplicate01"
+        second = "duplicate02"
+        other = "different01"
+        upload_list = listing("Comedy", [
+            (first, title, 80_000, 600, NOW - DAY),
+            (second, "#comedy " + title.upper(), 40_000, 600, NOW - DAY),
+            (other, "A different topic from a different set", 15_000, 600, NOW - DAY),
+            ("different02", "Normal set", 15_000, 600, NOW - DAY)
+        ])
+        options = {"channels": ["@Comedy"], "ranking": "eligible"}
+        with patch("finder.extract", return_value=upload_list):
+            ranked = finder.find_videos(options, now=NOW)
+            after = finder.find_videos({**options, "exclude": [first], "excludeTitles": [title]}, now=NOW)
+        self.assertEqual([video["id"] for video in ranked["videos"]][:2], [first, other])
+        self.assertNotIn(second, [video["id"] for video in after["videos"]])
 
     def test_options_are_checked(self):
         for options, message in [({}, "at least one channel"), ({"keywords": ["x" * 81]}, "searches"),

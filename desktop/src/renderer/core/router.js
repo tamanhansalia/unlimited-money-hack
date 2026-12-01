@@ -22,9 +22,15 @@ const ROUTES = [
   { name: 'source', pattern: /^\/source\/(.+)$/, params: match => ({ key: sourceKey(match[1]) }) },
   { name: 'publishing', pattern: /^\/publishing\/?$/, params: () => ({}) },
   { name: 'generate', pattern: /^\/generate\/?$/, params: () => ({}) },
+  { name: 'chat', pattern: /^\/chat\/?$/, params: () => ({}) },
+  { name: 'jobs', pattern: /^\/jobs\/publishing(?:\/([^/]+))?\/?$/, params: match => ({ publishing: true, clipId: sourceKey(match[1] || '') }) },
   { name: 'jobs', pattern: /^\/jobs(?:\/([a-f0-9]{32}))?\/?$/, params: match => ({ jobId: match[1] }) },
   { name: 'jobs', pattern: /^\/generate\/jobs\/?$/, params: () => ({}) },
   { name: 'settings', pattern: /^\/settings\/?$/, params: () => ({}) },
+  { name: 'autopilot', pattern: /^\/autopilot\/new\/?$/, params: () => ({ editor: 'new', rememberScroll: false }) },
+  { name: 'autopilot', pattern: /^\/autopilot\/edit\/([^/]+)\/?$/, params: match => ({
+    editor: 'edit', profileId: sourceKey(match[1]), rememberScroll: false
+  }) },
   { name: 'autopilot', pattern: /^\/autopilot\/?$/, params: () => ({}) },
   { name: 'library', pattern: /^\/?$/, params: () => ({}) }
 ];
@@ -48,8 +54,11 @@ export const hrefFor = {
   source: key => '#/source/' + encodeURIComponent(key),
   generate: () => '#/generate',
   jobs: id => id ? '#/jobs/' + id : '#/jobs',
+  publishingJobs: clipId => '#/jobs/publishing' + (clipId ? '/' + encodeURIComponent(clipId) : ''),
   publishing: () => '#/publishing',
-  autopilot: () => '#/autopilot'
+  autopilot: () => '#/autopilot',
+  newAutopilot: () => '#/autopilot/new',
+  editAutopilot: id => '#/autopilot/edit/' + encodeURIComponent(id)
 };
 
 export function navigate(hash) {
@@ -128,7 +137,7 @@ export function skipPageAnimation() {
 
 function swap(from, to) {
   const outgoing = from ? views.get(from.name)?.view : null;
-  if (from) scrollMemory.set(from.path, stage.scrollTop);
+  if (from && from.rememberScroll !== false) scrollMemory.set(from.path, stage.scrollTop);
   const sameView = from && from.name === to.name;
   if (outgoing && !sameView) {
     try { outgoing.leave?.(); }

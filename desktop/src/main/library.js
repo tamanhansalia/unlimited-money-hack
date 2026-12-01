@@ -63,6 +63,26 @@ function sourceIdentity(id, meta) {
   return { key: 'legacy:' + (id.replace(/_\d{1,3}$/, '') || id), kind: 'legacy', id: '' };
 }
 
+/** The engine's yt-package lint of the chosen title: its title.py score, issue kinds and hook formula. */
+function packaging(value) {
+  if (!value || typeof value !== 'object' || !Number.isInteger(value.titleScore)) return null;
+  const alternatives = Array.isArray(value.alternatives)
+    ? value.alternatives
+      .filter(item => item && typeof item.title === 'string' && item.title.trim() && Number.isInteger(item.score))
+      .slice(0, 3)
+      .map(item => ({ title: item.title.trim().slice(0, 120), score: Math.max(0, Math.min(100, item.score)) }))
+    : [];
+  return {
+    titleScore: Math.max(0, Math.min(100, value.titleScore)),
+    titleIssues: Array.isArray(value.titleIssues) ? value.titleIssues.filter(kind => typeof kind === 'string').slice(0, 10) : [],
+    reviewIssues: Array.isArray(value.reviewIssues) && value.reviewIssues.every(issue => typeof issue === 'string' && issue.trim())
+      ? value.reviewIssues.slice(0, 12).map(issue => issue.slice(0, 220))
+      : null,
+    formula: typeof value.formula === 'string' ? value.formula.slice(0, 40) : '',
+    alternatives
+  };
+}
+
 function toClip(status, id, stat, meta) {
   const identity = sourceIdentity(id, meta);
   const creator = text(meta, 'creator') || text(meta, 'uploader');
@@ -72,6 +92,8 @@ function toClip(status, id, stat, meta) {
     id, status, jobId: text(meta, 'jobId'),
     title: text(meta, 'title') || id, creator,
     hook: text(meta, 'hook'), description: text(meta, 'description'), xPost: text(meta, 'xPost'),
+    hookText: text(meta, 'hookText'), hookShown: meta.hookShown === true,
+    subtitleStyle: text(meta, 'subtitleStyle'), layout: text(meta, 'layout'),
     tags: Array.isArray(meta.tags) ? meta.tags.filter(tag => typeof tag === 'string').join(', ') : text(meta, 'tags'),
     durationSec: duration > 0 ? duration : null,
     fileSizeBytes: stat.size,
@@ -79,10 +101,12 @@ function toClip(status, id, stat, meta) {
     updatedAt: stat.mtimeMs,
     createdAt: Number.isFinite(created) ? created : stat.birthtimeMs || stat.mtimeMs,
     startSec: number(meta.sourceStartSec), endSec: number(meta.sourceEndSec),
+    packaging: packaging(meta.packaging),
     source: {
       ...identity,
       url: identity.id ? 'https://www.youtube.com/watch?v=' + identity.id : '',
-      title: text(meta, 'sourceTitle').trim(), creator: creator.trim(), file: text(meta, 'sourceFile').trim()
+      title: text(meta, 'sourceTitle').trim(), creator: creator.trim(), file: text(meta, 'sourceFile').trim(),
+      license: text(meta, 'sourceLicense')
     }
   };
 }
@@ -367,4 +391,4 @@ function mediaResponse(request, resolveVideo) {
   return new Response(body, { status: range === null ? 200 : 206, headers });
 }
 
-module.exports = { createLibrary, mediaResponse };
+module.exports = { createLibrary, mediaResponse, youtubeIdFromUrl };

@@ -16,7 +16,6 @@ const MIN_CLIPS = 1;
 const DEFAULT_CLIPS = 5;
 const PRESETS = [AUTO_CLIPS, 3, 5, 8];
 const LENGTH_CHOICES = [...CLIP_LENGTHS, { id: 'custom', label: 'Custom range' }];
-const URL_HINT = 'Works with youtube.com and youtu.be links.';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const sentence = text => { const trimmed = String(text || '').trim(); return /[.!?]$/.test(trimmed) ? trimmed : trimmed + '.'; };
@@ -105,9 +104,7 @@ export function createGenerateView() {
   const generateBtn = h('button', { class: 'btn btn--primary btn--lg gen-submit', type: 'submit', disabled: true },
     icon('sparkle', { fill: true }), h('span', { class: 'btn__label', text: 'Generate clips' }));
   const clipForm = h('form', { class: 'gen-card glass', novalidate: true, 'aria-labelledby': 'gen-video-title' },
-    h('header', { class: 'gen-card__head' },
-      h('h2', { class: 'gen-card__title', id: 'gen-video-title', text: 'Source' }),
-      h('p', { class: 'gen-card__sub', text: 'Paste a YouTube link or choose a video file.' })),
+    h('h2', { class: 'gen-card__title', id: 'gen-video-title', text: 'Source' }),
     urlField, controls.clipControls, controls.visualControls);
 
   const cli = createCliFields({ generationId: 'gen-cli', seoId: 'gen-seo',
@@ -129,10 +126,7 @@ export function createGenerateView() {
   clipForm.append(aiCard, cliStatus, formMessage, generateBtn);
 
   const el = h('section', { class: 'gen', 'aria-labelledby': 'gen-title' },
-    h('header', { class: 'page-head' },
-      h('div', null,
-        h('h1', { class: 'page-title', id: 'gen-title', text: 'Generate' }),
-        h('p', { class: 'page-sub', text: 'Choose your cuts, framing and subtitle style.' }))),
+    h('header', { class: 'page-head' }, h('h1', { class: 'page-title', id: 'gen-title', text: 'Generate' })),
     h('div', { class: 'gen-grid' }, clipForm, controls.preview));
 
   function syncSource() {
@@ -150,15 +144,14 @@ export function createGenerateView() {
 
   function validateUrl() {
     if (formState.file) {
-      paintField(urlField, urlInput, 'ok', 'Video file selected');
+      paintField(urlField, urlInput, '', '');
       controls.setSource(formState.file);
       return;
     }
     const raw = urlInput.value.trim();
     const result = validateYouTube(raw);
     controls.setSource(result.ok ? result.normalized : '');
-    if (!raw || result.empty) paintField(urlField, urlInput, '', '', URL_HINT);
-    else if (result.ok) paintField(urlField, urlInput, 'ok', 'YouTube video detected');
+    if (result.empty || result.ok) paintField(urlField, urlInput, '', '');
     else paintField(urlField, urlInput, 'error', result.message);
   }
   const validateLater = debounce(validateUrl, 400);

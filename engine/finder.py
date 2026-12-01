@@ -4,6 +4,8 @@ Ranking follows the yt-viral skill (MIT, https://github.com/jakeschincariol/yout
 counts rank channel size, not ideas, so every video is scored as a multiple of its own channel's median views.
 A median needs at least four videos with view counts; a channel with fewer is reported, not ranked on noise.
 Only outliers are returned: videos at MIN_MULTIPLE or more of their channel's median, swipe.py's default line.
+Each video's title is classified against the 21 hook formulas, and the formula most outliers share is returned
+as `pattern`. It is a judgement about the wording, never a claim about why a video worked.
 
 Public listings only. Nothing here signs in or uses the viewer's account.
 """
@@ -14,7 +16,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from itertools import zip_longest
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlencode, urlparse
+
+from skills import classify, shared_formula
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 HANDLE = re.compile(r"@[\w.\-]{3,100}")
@@ -23,11 +27,13 @@ YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com")
 MIN_MEDIAN_VIDEOS = 4
 MIN_MULTIPLE = 1.5
 MAX_RESULTS = 20
+PATTERN_SAMPLE = 10  # yt-viral reads the top outliers as a set before naming what they share.
 MAX_SEARCH_CHANNELS = 8
 MAX_SEARCH_VIDEOS = 24
 WORKERS = 4
 BLOCKED_AVAILABILITY = {"subscriber_only", "premium_only", "needs_auth", "private"}
 BLOCKED_LIVE = {"is_live", "is_upcoming", "post_live"}
+CC_BY_LICENSE = "https://creativecommons.org/licenses/by/3.0/"
 
 BASE_OPTIONS = {
     "quiet": True, "noprogress": True, "skip_download": True, "noplaylist": True,
@@ -94,10 +100,40 @@ def channel_uploads(page, recent):
     }
 
 
-def search_results(query, limit):
-    info = extract(f"ytsearch{limit}:{query}", {**LISTING_OPTIONS, "playlistend": limit})
+def search_results(query, limit, creative_commons=False):
+    url = f"ytsearch{limit}:{query}"
+    if creative_commons:
+        url = "https://www.youtube.com/results?" + urlencode({"search_query": query, "sp": "EgIwAQ%3D%3D"})
+    info = extract(url, {**LISTING_OPTIONS, "playlistend": limit})
     return [{"id": entry["id"], "duration": count(entry.get("duration")), "timestamp": count(entry.get("timestamp"))}
             for entry in info.get("entries") or [] if entry and VIDEO_ID.fullmatch(str(entry.get("id", "")))]
+
+
+def seo_search_examples(source_id, title, creator):
+    """Get competing titles for the public source's premise. Search results give wording, not demand."""
+    from yt_dlp.utils import DownloadError
+
+    premise = " ".join(title.split("|", 1)[0].split())
+    if not VIDEO_ID.fullmatch(source_id or "") or not premise:
+        return []
+    query = premise if creator.casefold() in premise.casefold() else f"{premise} {creator}"
+    limit = 5
+    try:
+        info = extract(f"ytsearch{limit}:{query[:120]}", {**LISTING_OPTIONS, "playlistend": limit,
+                       "socket_timeout": 5, "retries": 0, "extractor_retries": 0, "no_warnings": True})
+    except (DownloadError, OSError):
+        return []
+    titles = [" ".join(entry["title"].split())[:120] for entry in (info or {}).get("entries") or []
+              if entry and VIDEO_ID.fullmatch(str(entry.get("id", ""))) and entry["id"] != source_id
+              and isinstance(entry.get("title"), str) and entry["title"].strip()]
+    return list(dict.fromkeys(titles))[:limit]
+
+
+def reuse_license(info):
+    label = str(info.get("license") or "").strip().casefold()
+    if label in {"creative commons attribution license", "creative commons attribution license (reuse allowed)"}:
+        return CC_BY_LICENSE
+    return ""
 
 
 def video_details(video_id):
@@ -114,6 +150,7 @@ def video_details(video_id):
         "duration": count(info.get("duration")), "timestamp": timestamp, "live": info.get("live_status"),
         "availability": info.get("availability"), "channel": info.get("channel") or info.get("uploader") or "",
         "channelPage": channel_page(channel) if channel else "",
+        "license": reuse_license(info),
     }
 
 
@@ -132,6 +169,7 @@ def checked_options(options):
     channels = options.get("channels", [])
     keywords = options.get("keywords", [])
     exclude = options.get("exclude", [])
+    excluded_titles = options.get("excludeTitles", [])
     if not isinstance(channels, list) or len(channels) > 20:
         raise ValueError("List up to 20 channels.")
     if (not isinstance(keywords, list) or len(keywords) > 10
@@ -140,6 +178,9 @@ def checked_options(options):
     if not isinstance(exclude, list) or len(exclude) > 20000 or any(
             not isinstance(item, str) or not VIDEO_ID.fullmatch(item) for item in exclude):
         raise ValueError("Invalid list of processed videos.")
+    if not isinstance(excluded_titles, list) or len(excluded_titles) > 80 or any(
+            not isinstance(title, str) or len(title) > 120 for title in excluded_titles):
+        raise ValueError("Invalid list of processed video titles.")
     pages = list(dict.fromkeys(channel_page(channel) for channel in channels))
     searches = list(dict.fromkeys(" ".join(word.split()) for word in keywords))
     if not pages and not searches:
@@ -154,6 +195,11 @@ def checked_options(options):
     if settings["minDuration"] >= settings["maxDuration"]:
         raise ValueError("The minimum video length must be shorter than the maximum.")
     settings["ranking"] = options.get("ranking", "outliers")
+    settings["excludeTitles"] = {key for title in excluded_titles if (key := title_key(title))}
+    settings["creativeCommons"] = options.get("creativeCommons") is True
+    settings["listedChannelsOnly"] = options.get("listedChannelsOnly") is True
+    if settings["listedChannelsOnly"] and not pages:
+        raise ValueError("Add a channel to limit where Autopilot searches.")
     if settings["ranking"] not in ("outliers", "eligible"):
         raise ValueError("Choose how to rank the videos.")
     return pages, searches, set(exclude), settings
@@ -183,6 +229,7 @@ def candidate(video, channel, source, query=""):
         "median": int(median) if median else None,
         "multiple": round(video["views"] / median, 2) if median else None,
         "duration": int(video["duration"]), "source": source, "query": query,
+        "license": video.get("license", ""), "formula": classify(video["title"]),
         "publishedAt": datetime.fromtimestamp(published, timezone.utc).isoformat() if published else None,
     }
 
@@ -191,6 +238,16 @@ def summary(channel):
     return {"name": channel["name"], "url": channel["url"], "followers": channel["followers"],
             "scanned": len(channel["videos"]),
             "median": int(channel["median"]) if channel["median"] else None}
+
+
+def rank_key(item):
+    return item["multiple"] or 0, item["views"] if item["multiple"] else 0, item["publishedAt"] or ""
+
+
+def title_key(title):
+    # Long matches with hashtags stripped can be duplicate uploads and distort the niche's title sample.
+    tokens = re.findall(r"[^\W_]+", re.sub(r"(?<!\w)#[\w-]+", "", title.casefold()))
+    return " ".join(tokens) if len(tokens) >= 5 else ""
 
 
 def find_videos(options, now=None, progress=lambda message: None):
@@ -209,7 +266,7 @@ def find_videos(options, now=None, progress=lambda message: None):
 
     def read_search(query):
         try:
-            return search_results(query, settings["searchLimit"])
+            return search_results(query, settings["searchLimit"], settings["creativeCommons"])
         except Exception as error:
             return f"Search “{query}” failed: {short_error(error)}"
 
@@ -244,6 +301,22 @@ def find_videos(options, now=None, progress=lambda message: None):
                 if eligible(video, settings, exclude, now):
                     found.setdefault(video["id"], candidate(video, channel, "channel"))
 
+        listed_pages = {*pages, *channels, *aliases}
+        if settings["creativeCommons"]:
+            ranked_uploads = sorted(found.values(), key=rank_key, reverse=True)[:MAX_SEARCH_VIDEOS]
+            licenses = collect(pool, [item["id"] for item in ranked_uploads], read_video, "Checking upload licenses")
+            failures = [error for error in licenses if isinstance(error, str)]
+            if failures:
+                warnings.append(f"Could not verify the license of {len(failures)} uploads. {failures[0]}")
+            found = {}
+            for item, detail in zip(ranked_uploads, licenses):
+                if isinstance(detail, dict) and detail["license"] and eligible(detail, settings, exclude, now):
+                    page = detail["channelPage"]
+                    if settings["listedChannelsOnly"] and page not in listed_pages:
+                        continue
+                    channel = channels.get(page) or aliases.get(page) or {"name": item["channel"], "median": item["median"]}
+                    found[item["id"]] = candidate(detail, channel, "channel")
+
         results = collect(pool, searches, read_search, "Searching YouTube")
         groups = []
         for query, result in zip(searches, results):
@@ -268,6 +341,10 @@ def find_videos(options, now=None, progress=lambda message: None):
         if failed:
             warnings.append(f"Could not read {len(failed)} search matches. {failed[0]}")
         details = [video for video in details if eligible(video, settings, exclude, now)]
+        if settings["creativeCommons"]:
+            details = [video for video in details if video["license"]]
+        if settings["listedChannelsOnly"]:
+            details = [video for video in details if video["channelPage"] in listed_pages]
         wanted = list(dict.fromkeys(video["channelPage"] for video in details
                                     if video["channelPage"] and video["channelPage"] not in channels
                                     and video["channelPage"] not in aliases))
@@ -282,11 +359,22 @@ def find_videos(options, now=None, progress=lambda message: None):
 
     if not channels and not found and warnings and (not groups or (lookups and len(failed) == len(lookups))):
         raise RuntimeError(warnings[0])
-    matching = found.values() if settings["ranking"] == "eligible" else [
-        video for video in found.values() if (video["multiple"] or 0) >= MIN_MULTIPLE]
     # A video without a median can be used in eligible mode, in upload order after ranked videos.
-    ranked = sorted(matching, key=lambda item: (item["multiple"] or 0,
-                    item["views"] if item["multiple"] else 0, item["publishedAt"] or ""), reverse=True)
+    seen = set(settings["excludeTitles"])
+    distinct = []
+    for video in sorted(found.values(), key=rank_key, reverse=True):
+        identity = title_key(video["title"])
+        if identity and identity in seen:
+            continue
+        if identity:
+            seen.add(identity)
+        distinct.append(video)
+    ranked = distinct if settings["ranking"] == "eligible" else [
+        video for video in distinct if (video["multiple"] or 0) >= MIN_MULTIPLE]
+    outliers = [video["title"] for video in ranked if (video["multiple"] or 0) >= MIN_MULTIPLE][:PATTERN_SAMPLE]
+    pattern = shared_formula(outliers)
+    if pattern:
+        pattern["examples"] = [title[:100] for title in outliers if classify(title) == pattern["name"]][:3]
     return {"channels": [summary(channel) for channel in channels.values()],
             "videos": ranked[:MAX_RESULTS], "warnings": warnings,
-            "considered": len(found), "minMultiple": MIN_MULTIPLE}
+            "considered": len(distinct), "minMultiple": MIN_MULTIPLE, "pattern": pattern}

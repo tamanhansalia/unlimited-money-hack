@@ -1,3 +1,4 @@
+import json
 import shutil
 import unittest
 from pathlib import Path
@@ -52,6 +53,22 @@ class CutTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe are required")
 class ExportTests(unittest.TestCase):
+    def test_autopilot_shortens_a_confirmed_pause_and_preserves_the_minimum_length(self):
+        with TemporaryDirectory() as temp:
+            workdir = Path(temp)
+            media = workdir / "source.mp4"
+            run_tool([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=80x90:r=25",
+                "-f", "lavfi", "-i", "aevalsrc=if(between(t\\,5\\,8)\\,0\\,0.25*sin(440*2*PI*t)):s=48000",
+                "-t", "12", "-c:v", "libx264", "-c:a", "aac", str(media),
+            ])
+            source = load_source(str(media), workdir)
+            group = [(1, 5, "Ek test line hai."), (8, 11, "Aur yeh punchline hai.")]
+            output, meta = render(source, group, {"description": ""}, "paced", workdir, "test", "codex", "codex",
+                                  (1, 11), "fit", 0.5, None, "classic", minimum_duration=9.5)
+            self.assertEqual(probe(output)["video_duration"], 9.52)
+            self.assertEqual(json.loads(meta.read_text())["pausesShortened"], 1)
+
     def test_real_export_respects_padding_limit_and_renders_both_split_panels(self):
         with TemporaryDirectory() as temp:
             workdir = Path(temp)

@@ -1,4 +1,4 @@
-// Publishing page: the Zernio connection, linked destinations and a short explainer.
+// Publishing page: the Zernio connection and linked destinations.
 import { h, icon, reconcile, setText, stagger } from '../core/dom.js';
 import { state, subscribe } from '../core/store.js';
 import { ago, plural } from '../core/format.js';
@@ -8,15 +8,6 @@ import { button, chip, setBusy, spinner } from '../core/components.js';
 import { SUPPORTED, platformInfo, refreshAccount, reverifyAccount } from '../core/account.js';
 import { DASHBOARD_URL, openProfileDialog, openDashboard } from './connect.js';
 import { createProfileSelect } from './profiles.js';
-
-const FACT_LABELS = ['API key', 'Last verified', 'Destinations'];
-const NOT_LINKED_HINT = 'Connect it in your Zernio dashboard, then verify again.';
-const STEPS = [
-  'Each clip is uploaded to Zernio from this computer.',
-  'It is posted to every destination you pick, then moved to Completed.',
-  'If a send fails partway, retrying skips destinations that already accepted the post, so nothing is posted twice.'
-];
-const NO_VALUE = { text: '—', muted: true };
 
 /* ───────── Pure helpers ───────── */
 
@@ -38,23 +29,6 @@ function describe() {
   };
 }
 
-function verifiedAt(value) {
-  const ms = typeof value === 'number' ? value : Date.parse(value);
-  if (!Number.isFinite(ms)) return null;
-  return { text: ago(ms), title: new Date(ms).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }) };
-}
-
-function factValues(vm) {
-  if (!vm.account) return [NO_VALUE, NO_VALUE, NO_VALUE];
-  const verified = verifiedAt(vm.account.lastVerified);
-  if (vm.legacy) return [{ text: 'Needs a Zernio key', muted: true }, { text: 'Never', muted: true }, { text: 'None yet', muted: true }];
-  return [
-    vm.connected ? { text: 'Stored securely' } : { text: 'Not added', muted: true },
-    verified || { text: 'Never', muted: true },
-    vm.connected ? { text: `${vm.linked.size} of ${vm.rows.length} linked` } : { text: 'None yet', muted: true }
-  ];
-}
-
 function statusOf(vm, verifying) {
   if (verifying) return { key: 'verifying', text: 'Verifying…', busy: true };
   if (state.accountPending) return { key: 'changing', text: 'Updating profiles…', busy: true };
@@ -62,15 +36,12 @@ function statusOf(vm, verifying) {
   if (vm.failed) return { key: 'bad', text: 'Unavailable', kind: 'bad' };
   if (vm.legacy) return { key: 'legacy', text: 'Needs Zernio key', kind: 'warn' };
   if (vm.connected) return { key: 'ok', text: 'Connected', kind: 'ok' };
-  return { key: 'idle', text: 'Not connected' };
+  return { key: 'idle', text: 'Not connected', kind: 'warn' };
 }
 
 function noteFor(vm) {
-  if (vm.legacy) return 'This profile was set up for Ayrshare. Add a Zernio API key to see and post to its accounts.';
-  if (vm.first || vm.connected) return '';
-  return vm.failed
-    ? 'Destination status is unavailable until the connection check works.'
-    : 'Add a publishing profile to see its linked accounts.';
+  if (vm.first || vm.failed || vm.legacy || vm.linked.size) return '';
+  return vm.connected ? 'Link accounts in Zernio, then verify again.' : 'Add a publishing profile to get started.';
 }
 
 /** Swap the content of `slot` only when `key` changed, so chips are not rebuilt on every store tick. */
@@ -82,7 +53,7 @@ function setSlot(slot, key, make) {
 }
 
 function busyChip(text) {
-  const node = chip(text);
+  const node = chip(text, { kind: 'ready' });
   node.prepend(spinner('sm'));
   return node;
 }
@@ -94,8 +65,8 @@ function updateRow(node, id, vm) {
   const linked = vm.linked.has(id);
   const accountLabel = vm.account?.destinations[id];
   setText(name, platformInfo(id).name);
-  hint.hidden = !vm.connected || (linked && !accountLabel);
-  setText(hint, linked ? accountLabel : NOT_LINKED_HINT);
+  hint.hidden = !linked || !accountLabel;
+  setText(hint, linked ? accountLabel : '');
   const key = !vm.connected ? 'none' : linked ? 'linked' : 'unlinked';
   setSlot(slot, key, () => {
     if (key === 'linked') return chip('Linked', { kind: 'ok', dot: true });
@@ -131,11 +102,6 @@ function skeletonRow() {
 
 function buildConnection({ onVerify, onRetry }) {
   const status = h('div', { class: 'pub-conn__status', role: 'status' });
-  const facts = FACT_LABELS.map(label => ({
-    label,
-    value: h('dd', { class: 'pub-fact__v' })
-  }));
-
   const errorText = h('span', { class: 'selectable' });
   const retry = button({ label: 'Try again', icon: 'arrow-clockwise', size: 'sm', cls: 'pub-error__retry', onClick: onRetry });
   const error = h('div', { class: 'callout callout--bad pub-error', role: 'alert', hidden: true },
@@ -146,6 +112,7 @@ function buildConnection({ onVerify, onRetry }) {
   const skeleton = h('span', { class: 'skeleton skeleton--pill pub-actions__skeleton' });
   const name = h('h2', { class: 'pub-conn__name', id: 'pub-conn-title' });
   const description = h('p', { class: 'pub-conn__desc' });
+  const verified = h('time', { class: 'pub-conn__desc' });
   const rename = button({ label: 'Rename', icon: 'pencil-simple', onClick: () => openProfileDialog('rename') });
   const replace = button({ label: 'Update API key', icon: 'key', onClick: () => openProfileDialog('keys') });
   const remove = button({ label: 'Remove', icon: 'trash', onClick: () => openProfileDialog('remove') });
@@ -157,36 +124,25 @@ function buildConnection({ onVerify, onRetry }) {
   const root = h('section', { class: 'pub-card pub-conn glass', 'aria-labelledby': 'pub-conn-title' },
     h('header', { class: 'pub-conn__head' },
       h('div', { class: 'pub-mark' }, icon('broadcast')),
-      h('div', { class: 'pub-conn__id' }, name, description),
+      h('div', { class: 'pub-conn__id' }, name, description, verified),
       status),
-    h('dl', { class: 'pub-facts' }, facts.map(fact => h('div', { class: 'pub-fact' }, h('dt', { class: 'pub-fact__k', text: fact.label }), fact.value))),
     error,
     h('div', { class: 'pub-actions' }, skeleton, verify, rename, replace, remove, dashboard));
 
-  return { root, status, facts, error, errorText, retry, skeleton, name, description, rename, replace, remove, verify };
+  return { root, status, error, errorText, retry, skeleton, name, description, verified, rename, replace, remove, verify };
 }
 
 function buildDestinations() {
   const noteText = h('div', { class: 'callout__body' });
-  const note = h('div', { class: 'callout pub-note', hidden: true }, icon('info'), noteText);
+  const note = h('div', { class: 'callout callout--info pub-note', hidden: true }, icon('info'), noteText);
   const list = h('ul', { class: 'pub-dest', 'aria-label': 'Destinations' });
   const skeleton = h('ul', { class: 'pub-dest', 'aria-hidden': 'true' }, Array.from(SUPPORTED, () => skeletonRow()));
 
   const root = h('section', { class: 'pub-card pub-dest-card glass', 'aria-labelledby': 'pub-dest-title' },
-    h('header', { class: 'pub-card__head' },
-      h('h2', { class: 'pub-card__title', id: 'pub-dest-title', text: 'Destinations' }),
-      h('p', { class: 'pub-card__sub', text: 'Social accounts linked to the selected profile.' })),
+    h('h2', { class: 'pub-card__head pub-card__title', id: 'pub-dest-title', text: 'Destinations' }),
     note, skeleton, list);
 
   return { root, note, noteText, list, skeleton };
-}
-
-function buildHow() {
-  return h('section', { class: 'pub-card pub-how surface', 'aria-labelledby': 'pub-how-title' },
-    h('h2', { class: 'pub-card__title', id: 'pub-how-title', text: 'How publishing works' }),
-    h('ol', { class: 'pub-steps' }, STEPS.map((text, index) => h('li', { class: 'pub-step' },
-      h('span', { class: 'pub-step__n num', 'aria-hidden': 'true', text: String(index + 1) }),
-      h('span', { class: 'pub-step__t', text })))));
 }
 
 /* ───────── View ───────── */
@@ -200,18 +156,15 @@ export function createPublishingView() {
 
   const conn = buildConnection({ onVerify: verify, onRetry: retry });
   const dest = buildDestinations();
-  const how = buildHow();
   const profileSelect = createProfileSelect();
   const add = button({ label: 'Add profile', icon: 'plus', variant: 'primary', onClick: () => openProfileDialog() });
   add.id = 'add-profile';
 
   const el = h('section', { class: 'pub', 'aria-labelledby': 'pub-title' },
     h('header', { class: 'page-head' },
-      h('div', null,
-        h('h1', { class: 'page-title', id: 'pub-title', text: 'Publishing' }),
-        h('p', { class: 'page-sub', text: 'Manage which social accounts you post clips to.' })),
+      h('h1', { class: 'page-title', id: 'pub-title', text: 'Publishing' }),
       h('div', { class: 'pub-profile-controls' }, profileSelect.el, add)),
-    h('div', { class: 'pub-grid' }, conn.root, dest.root, how));
+    h('div', { class: 'pub-grid' }, conn.root, dest.root));
 
   // A hidden view never re-renders; enter() paints the latest state.
   const paint = () => { if (visible) render(); };
@@ -264,7 +217,7 @@ export function createPublishingView() {
       toast(`Connection verified. ${plural(count, 'destination')} linked.`);
       return;
     }
-    toast('Connection verified, but no destinations are linked yet. Connect one in your Zernio dashboard, then verify again.',
+    toast('No linked destinations. Link an account in Zernio, then verify again.',
       { kind: 'info', action: { label: 'Open dashboard', run: () => openDashboard() } });
   }
 
@@ -273,19 +226,21 @@ export function createPublishingView() {
     setSlot(conn.status, status.key, () => (status.busy ? busyChip(status.text) : chip(status.text, { kind: status.kind, dot: true })));
     conn.root.setAttribute('aria-busy', String(status.busy === true));
     setText(conn.name, vm.account?.name ?? 'Zernio');
-    setText(conn.description, !vm.account ? 'Connect your social accounts in Zernio, then add its API key here.'
-      : vm.legacy ? 'Set up for Ayrshare · add a Zernio API key to publish'
-        : vm.account.zernioProfile ? 'Zernio profile · ' + vm.account.zernioProfile.name : 'All connected Zernio accounts');
+    const profileName = vm.account?.zernioProfile?.name;
+    const scope = !vm.account || vm.legacy ? '' : !profileName ? 'All connected accounts'
+      : profileName === vm.account.name ? '' : 'Zernio profile · ' + profileName;
+    conn.description.hidden = !scope;
+    setText(conn.description, scope);
     setText(conn.replace.querySelector('.btn__label'), vm.legacy ? 'Add Zernio key' : 'Update API key');
 
-    const values = factValues(vm);
-    conn.facts.forEach((fact, index) => {
-      const value = values[index];
-      fact.value.classList.toggle('skeleton', vm.first);
-      fact.value.classList.toggle('is-muted', !vm.first && Boolean(value.muted));
-      setText(fact.value, vm.first ? '' : value.text);
-      fact.value.title = vm.first ? '' : value.title || '';
-    });
+    const lastVerified = vm.account?.lastVerified;
+    const verifiedAt = new Date(lastVerified || NaN);
+    conn.verified.hidden = vm.legacy || !Number.isFinite(verifiedAt.getTime());
+    if (!conn.verified.hidden) {
+      conn.verified.dateTime = verifiedAt.toISOString();
+      conn.verified.title = verifiedAt.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' });
+      setText(conn.verified, 'Verified ' + ago(verifiedAt.getTime()).replace(/^Just /, 'just '));
+    }
 
     conn.error.hidden = !vm.error;
     setText(conn.errorText, vm.error);
@@ -298,9 +253,10 @@ export function createPublishingView() {
   }
 
   function renderDestinations(vm) {
+    dest.root.hidden = vm.legacy || (vm.failed && !vm.connected);
     dest.root.setAttribute('aria-busy', String(vm.first));
     dest.skeleton.hidden = !vm.first;
-    dest.list.hidden = vm.first;
+    dest.list.hidden = vm.first || !vm.connected || vm.legacy;
     const note = noteFor(vm);
     dest.note.hidden = !note;
     setText(dest.noteText, note);
@@ -309,7 +265,6 @@ export function createPublishingView() {
       return;
     }
 
-    dest.list.classList.toggle('is-dim', !vm.connected);
     const rows = reconcile(dest.list, vm.rows, id => id, id => createRow(id, vm), (node, id) => updateRow(node, id, vm));
     // Only animate rows in when they replace the skeleton; otherwise the cards' own entrance is enough.
     if (awaitingReveal) {
@@ -333,7 +288,7 @@ export function createPublishingView() {
     render();
     if (!introduced) {
       introduced = true;
-      stagger([conn.root, dest.root, how]);
+      stagger([conn.root, dest.root]);
     }
   }
 

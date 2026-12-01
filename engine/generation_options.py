@@ -70,6 +70,21 @@ def content_options(options):
     return " ".join(niche.split()), hook
 
 
+def trend_options(options):
+    """yt-viral's shared formula among the niche's outliers, passed by Autopilot. Optional and advisory."""
+    trend = options.get("trend")
+    if trend is None:
+        return None
+    from skills import formula
+    examples = trend.get("examples", []) if isinstance(trend, dict) else None
+    if (not isinstance(trend, dict) or not isinstance(trend.get("formula"), str) or not formula(trend["formula"])
+            or not isinstance(examples, list) or len(examples) > 3 or any(not isinstance(item, str) for item in examples)):
+        raise ValueError("Invalid niche trend.")
+    # The examples are other creators' titles. A hint must never fail a job, so unusable ones are dropped.
+    cleaned = (" ".join("".join(char for char in item if char.isprintable() or char.isspace()).split()) for item in examples)
+    return {"formula": trend["formula"], "examples": [item for item in cleaned if 1 <= len(item) <= 120]}
+
+
 def unit_number(value):
     return type(value) in (int, float) and 0 <= value <= 1
 

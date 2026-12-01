@@ -6,20 +6,26 @@ const DEFAULT_TIMEOUT = 30_000;
 const TIMEOUTS = {
   listClis: 20_000,
   testCli: 60_000,
+  chat: 105_000,
   inspectSource: 35_000,
   deleteClips: 120_000,
   accounts: 270_000,
+  autopilotSyncLearning: 300_000,
+  publishingJobs: 90_000,
   addProfile: 270_000,
   verifyProfile: 270_000,
   updateProfileKeys: 270_000,
   zernioProfiles: 135_000,
   // Allow presigned upload, four destinations and a profile operation ahead of the publish request.
-  publishClip: 100 * 60_000
+  publishClip: 100 * 60_000,
+  // Publish-now updates can upload inline to the platform inside the request.
+  reschedulePublishingJob: 16 * 60_000
 };
 const WRITES = new Set([
   'moveClip', 'deleteClips', 'dismissAutomatedJob', 'addProfile', 'selectProfile', 'renameProfile',
-  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'autopilotSave', 'autopilotStart', 'autopilotStop',
-  'autopilotRemove', 'cancelGeneration'
+  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'reschedulePublishingJob', 'autopilotSave',
+  'autopilotStart', 'autopilotStop', 'autopilotRemove', 'autopilotSyncLearning', 'autopilotRevertOptimization',
+  'cancelGeneration'
 ]);
 
 export function errorMessage(error) {
@@ -64,6 +70,8 @@ export const api = {
   openFolder: status => call('openFolder', status),
   revealClip: (id, status) => call('revealClip', id, status),
   openExternal: url => call('openExternal', url),
+  openYouTubeStudio: () => call('openYouTubeStudio'),
+  chat: (provider, messages) => call('chat', provider, messages),
   resolveSources: ids => call('resolveSources', ids),
   chooseVideo: () => call('chooseVideo'),
   inspectSource: (source, previewAt) => call('inspectSource', source, previewAt),
@@ -72,6 +80,7 @@ export const api = {
   generate: (...args) => call('generate', ...args),
   cancelGeneration: id => call('cancelGeneration', id),
   automatedJobs: () => call('automatedJobs'),
+  publishingJobs: refresh => call('publishingJobs', refresh),
   dismissAutomatedJob: id => call('dismissAutomatedJob', id),
   accounts: () => call('accounts'),
   addProfile: (name, key, zernioProfileId) => call('addProfile', name, key, zernioProfileId),
@@ -82,13 +91,17 @@ export const api = {
   updateProfileKeys: (id, key, zernioProfileId) => call('updateProfileKeys', id, key, zernioProfileId),
   zernioProfiles: key => call('zernioProfiles', key),
   publishClip: (id, platforms, details, profileId, connectionId) => call('publishClip', id, platforms, details, profileId, connectionId),
+  reschedulePublishingJob: request => call('reschedulePublishingJob', request),
   autopilotList: () => call('autopilotList'),
   autopilotSave: profile => call('autopilotSave', profile),
   autopilotRemove: id => call('autopilotRemove', id),
   autopilotStart: id => call('autopilotStart', id),
   autopilotStop: id => call('autopilotStop', id),
+  autopilotSyncLearning: id => call('autopilotSyncLearning', id),
+  autopilotRevertOptimization: (id, decisionId) => call('autopilotRevertOptimization', id, decisionId),
   onAutopilot: callback => subscribe('onAutopilot', callback),
   onAutomatedJob: callback => subscribe('onAutomatedJob', callback),
+  onPublishingJobsChanged: callback => subscribe('onPublishingJobsChanged', callback),
   onLog: callback => subscribe('onLog', callback),
   onGenerationStarted: callback => subscribe('onGenerationStarted', callback),
   onLibraryChanged: callback => subscribe('onLibraryChanged', callback)

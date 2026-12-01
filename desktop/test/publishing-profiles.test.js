@@ -38,14 +38,14 @@ async function setup(t) {
     const { size, mtimeMs } = await fs.stat(file);
     return [{ id: 'sample', fileSizeBytes: size, updatedAt: mtimeMs }];
   };
-  const open = () => createPublishing({ engineDir, storage, safeStorage, resolveVideo: () => file, moveClip, listClips });
+  const open = notifyJobs => createPublishing({ engineDir, storage, safeStorage, resolveVideo: () => file, moveClip, listClips, notifyJobs });
   return { root, engineDir, storage, file, open, moveClip };
 }
 
 /** A small fake of the Zernio API. `onPost` decides each POST /posts answer. */
 function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'published' } }), profiles = [],
-  accountList = () => ACCOUNTS, getPost, lookupPosts, extraKey } = {}) {
-  const calls = { posts: [], reads: [], uploads: 0, deletes: [], accounts: [] };
+  accountList = () => ACCOUNTS, getPost, onUpdatePost, lookupPosts, getAnalytics, getRetention, extraKey } = {}) {
+  const calls = { posts: [], updates: [], reads: [], uploads: 0, deletes: [], accounts: [], analytics: [] };
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = new URL(input);
     if (url.hostname === 'uploads.example') {
@@ -65,6 +65,13 @@ function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'publish
     switch (route) {
       case '/api/v1/profiles':
         return Response.json({ profiles });
+      case '/api/v1/analytics':
+        assert.equal(init.method, 'GET');
+        calls.analytics.push(Object.fromEntries(url.searchParams));
+        return getAnalytics(url.searchParams);
+      case '/api/v1/analytics/youtube/video-retention':
+        assert.equal(init.method, 'GET');
+        return getRetention(url.searchParams);
       case '/api/v1/accounts':
         calls.accounts.push(Object.fromEntries(url.searchParams));
         return Response.json({ accounts: accountList(url.searchParams), hasAnalyticsAccess: false });
@@ -81,7 +88,7 @@ function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'publish
         const body = JSON.parse(init.body);
         const post = { body, key: init.headers['Idempotency-Key'] };
         calls.posts.push(post);
-        const answer = onPost(post, calls.posts.length);
+        const answer = await onPost(post, calls.posts.length);
         if (answer.error) return Response.json(answer.error, { status: answer.status });
         const id = 'post' + String(calls.posts.length).padStart(20, '0');
         return Response.json({ post: { _id: id, ...answer.post, platforms: [{ ...body.platforms[0], ...answer.platform }] } },
@@ -91,6 +98,15 @@ function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'publish
         if (route.startsWith('DELETE /api/v1/posts/')) {
           calls.deletes.push(route.split('/').pop());
           return Response.json({ message: 'deleted' });
+        }
+        if (route.startsWith('/api/v1/posts/') && init.method === 'PUT' && onUpdatePost) {
+          const postId = route.split('/').pop();
+          const body = JSON.parse(init.body);
+          calls.updates.push({ postId, body });
+          const answer = await onUpdatePost(postId, body, calls.updates.length);
+          if (answer instanceof Response) return answer;
+          if (answer.error) return Response.json(answer.error, { status: answer.status });
+          return Response.json({ message: 'Post updated', post: answer.post }, { status: answer.status || 200 });
         }
         if (route.startsWith('/api/v1/posts/') && init.method === 'GET' && getPost) {
           const postId = route.split('/').pop();
@@ -125,6 +141,111 @@ test('a profile from the Ayrshare version stays listed and asks for a Zernio key
   assert.equal(stored.includes(key), false);
   assert.equal(stored.includes('profileCipher'), false);
   assert.deepEqual(calls.accounts, [{ status: 'connected' }]);
+});
+
+test('publishing jobs show an active send, recover its receipt, and read provider changes without reposting', async t => {
+  const { open } = await setup(t);
+  const requested = new Date(Date.now() + 60 * 60_000).toISOString();
+  let release;
+  const canFinish = new Promise(resolve => { release = resolve; });
+  let reachedProvider;
+  const reached = new Promise(resolve => { reachedProvider = resolve; });
+  const provider = fakeZernio(t, {
+    onPost: async () => {
+      reachedProvider();
+      await canFinish;
+      return { status: 201, post: { status: 'scheduled', scheduledFor: requested } };
+    },
+    getPost: id => ({ _id: id, status: 'draft', platforms: [{ platform: 'youtube', accountId: ACCOUNTS[0]._id }] })
+  });
+  const notifications = t.mock.fn();
+  const service = open(notifications);
+  const profile = active(await service.addProfile('Comedy', key));
+  const result = service.publishClip('sample', ['youtube'], { title: 'Scheduled clip' }, profile.id, profile.connectionId,
+    { scheduleDate: requested, automated: true });
+  try {
+    await reached;
+    const { jobs: [job] } = await service.publishingJobs();
+    assert.deepEqual([job.status, job.title, job.scheduleDate, job.destination], ['sending', 'Scheduled clip', requested, 'comedyclips']);
+  } finally {
+    release();
+    await result;
+  }
+  assert.equal(notifications.mock.callCount(), 2);
+  const restarted = open();
+  const { jobs: [saved] } = await restarted.publishingJobs();
+  assert.deepEqual([saved.status, saved.title, saved.scheduleDate], ['scheduled', 'Scheduled clip', requested]);
+  assert.ok(saved.postId);
+  const refreshed = await restarted.publishingJobs(true);
+  assert.equal(refreshed.jobs[0].status, 'draft');
+  assert.equal((await restarted.publishingJobs()).jobs[0].status, 'draft');
+  assert.deepEqual(provider.reads, [saved.postId]);
+  assert.equal(provider.posts.length, 1);
+  assert.equal(JSON.stringify(refreshed).includes(key), false);
+});
+
+test('a rejected destination is shown as a failed job after a restart', async t => {
+  const { open } = await setup(t);
+  fakeZernio(t, { onPost: () => ({ status: 400, error: { error: 'Video was rejected.' } }) });
+  const service = open();
+  const profile = active(await service.addProfile('Comedy', key));
+  await assert.rejects(service.publishClip('sample', ['youtube'], { title: 'Rejected clip' }, profile.id, profile.connectionId),
+    /Video was rejected/);
+  const { jobs: [job] } = await open().publishingJobs();
+  assert.deepEqual([job.title, job.status, job.error, job.postId], ['Rejected clip', 'failed', 'Video was rejected.', '']);
+});
+
+test('resolves YouTube analytics by durable receipt and validates the account in the response', async t => {
+  const { file, open } = await setup(t);
+  const accountId = ACCOUNTS[0]._id;
+  const measuredAt = '2026-11-21T12:00:00Z';
+  const publishedAt = '2026-11-20T12:00:00Z';
+  const replies = [
+    Response.json({ status: 'scheduled' }, { status: 202 }),
+    Response.json({ error: 'Add-on required', code: 'analytics_addon_required' }, { status: 402 }),
+    Response.json({ status: 'published', publishedAt, platformAnalytics: [
+      { platform: 'youtube', accountId: 'wrong', status: 'published' }
+    ] }),
+    Response.json({ status: 'published', publishedAt, platformAnalytics: [
+      { platform: 'youtube', accountId, status: 'published', syncStatus: 'synced',
+        platformPostUrl: 'https://www.youtube.com/shorts/bbbbbbbbbbb',
+        analytics: { views: 0, likes: 2, lastUpdated: measuredAt } }
+    ] })
+  ];
+  const videoId = 'bbbbbbbbbbb';
+  const points = [{ elapsedVideoTimeRatio: 0.01, audienceWatchRatio: 1.2 }];
+  const retentionReplies = [
+    Response.json({ error: 'Scope missing', code: 'youtubeanalyticsscope_missing' }, { status: 412 }),
+    Response.json({ accountId: 'wrong', videoId, retentionCurve: points }),
+    Response.json({ accountId, videoId, durationSeconds: 33, retentionCurve: points })
+  ];
+  const calls = fakeZernio(t, {
+    getAnalytics: () => replies.shift(),
+    getRetention: query => {
+      assert.deepEqual(Object.fromEntries(query), { accountId, videoId });
+      return retentionReplies.shift();
+    }
+  });
+  const service = open();
+  const profile = active(await service.addProfile('Main', key));
+  await service.publishClip('sample', ['youtube'], { title: 'Joke' }, profile.id, profile.connectionId);
+  const stat = await fs.stat(file);
+  const clip = { id: 'sample', title: 'Joke', updatedAt: stat.mtimeMs, fileSizeBytes: stat.size };
+  const restored = open();
+  await assert.rejects(restored.youtubeLearning(profile.id, 'wrong', [clip]), /Review the YouTube publishing destination/);
+  const source = await restored.youtubeLearning(profile.id, accountId, [clip]);
+  assert.equal(source.posts[0].postId, 'post00000000000000000001');
+  assert.deepEqual(await source.readPerformance(source.posts[0].postId), { status: 'pending' });
+  await assert.rejects(source.readPerformance(source.posts[0].postId), /Enable Analytics/);
+  await assert.rejects(source.readPerformance(source.posts[0].postId), /verify the YouTube account/);
+  assert.deepEqual(await source.readPerformance(source.posts[0].postId), {
+    status: 'published', videoId: 'bbbbbbbbbbb', publishedAt, measuredAt, metrics: { views: 0, likes: 2, comments: null }
+  });
+  assert.deepEqual(calls.analytics[0], { postId: source.posts[0].postId, accountId, platform: 'youtube' });
+  await assert.rejects(source.readRetention(videoId), /Reconnect YouTube/);
+  await assert.rejects(source.readRetention(videoId), /Could not verify/);
+  assert.deepEqual(await source.readRetention(videoId), { durationSec: 33, points });
+  assert.equal(calls.posts.length, 1, 'sync does not submit a new post');
 });
 
 test('adds profiles from connected accounts, scoped to a Zernio profile, and redacts rejected keys', async t => {
@@ -396,6 +517,151 @@ test('post bodies respect each platform’s limits', () => {
   assert.equal(postBody('twitter', 'tw1', { title: 'T', xPost: 'Short post' }, 'https://m/v.mp4', null, 30).content, 'Short post');
   assert.equal(postBody('facebook', 'fb1', { title: 'T' }, 'https://m/v.mp4', null, 65).platforms[0].platformSpecificData, undefined);
   assert.equal(postBody('youtube', 'yt1', { title: 'y'.repeat(150) }, 'https://m/v.mp4', null, 30).platforms[0].platformSpecificData.title.length, 100);
-  const tags = youtubeTags(Array.from({ length: 30 }, (_, index) => 'tag number ' + index).join(','));
-  assert.ok(tags.join('').length <= 500);
+  const leading = Array.from({ length: 4 }, (_, index) => `${index} ${'x'.repeat(98)}`);
+  const final = `4 ${'y'.repeat(84)}`;
+  assert.deepEqual(youtubeTags([...leading, final, 'extra']), [...leading, final]);
+  assert.deepEqual(youtubeTags([...leading, final + 'y']), leading);
+  assert.deepEqual(youtubeTags(' #Hindi Stand-up , hindi stand-up, behan ki shadi'), ['Hindi Stand-up', 'behan ki shadi']);
+  assert.deepEqual(youtubeTags(['e-rickshaw', 'E Rickshaw', 'e riksha', 'C++', 'C']),
+    ['e-rickshaw', 'e riksha', 'C++', 'C']);
+});
+
+test('reads the channel’s own YouTube history for posting times and skips posts it cannot verify', async t => {
+  const { open } = await setup(t);
+  const accountId = ACCOUNTS[0]._id;
+  const page = (posts, status = 200) => Response.json({ posts }, { status });
+  const replies = [page([
+    { status: 'published', publishedAt: '2026-11-20T13:30:00Z', analytics: { views: 1200, videoDurationSeconds: 41 } },
+    { publishedAt: '2026-11-19T19:00:00Z', platformAnalytics: [{ platform: 'youtube', accountId, status: 'published',
+      publishedAt: '2026-11-19T19:05:00Z', analytics: { views: 3400 } }] },
+    { status: 'published', publishedAt: '2026-11-18T10:00:00Z', platformAnalytics: [{ platform: 'youtube', accountId: 'other',
+      analytics: { views: 99 } }] },
+    { status: 'scheduled', scheduledFor: '2026-11-30T10:00:00Z', analytics: { views: 0 } },
+    { status: 'published', publishedAt: 'not a date', analytics: { views: 5 } },
+    { status: 'published', publishedAt: '2026-11-17T10:00:00Z', analytics: { views: -1 } }
+  ])];
+  const calls = fakeZernio(t, { getAnalytics: () => replies.shift() || page([], 202) });
+  const service = open();
+  const profile = active(await service.addProfile('Main', key));
+  await assert.rejects(service.youtubeHistory(profile.id, 'wrong'), /Review the YouTube publishing destination/);
+  assert.deepEqual(await service.youtubeHistory(profile.id, accountId), [
+    { publishedAt: '2026-11-20T13:30:00.000Z', views: 1200, durationSec: 41 },
+    { publishedAt: '2026-11-19T19:05:00.000Z', views: 3400, durationSec: null }
+  ]);
+  const query = calls.analytics.at(-1);
+  assert.deepEqual([query.accountId, query.platform, query.source, query.view, query.sortBy, query.page],
+    [accountId, 'youtube', 'all', 'summary', 'date', '1']);
+  assert.match(query.fromDate, /^\d{4}-\d\d-\d\d$/);
+  assert.equal(calls.analytics.length, 1, 'a short page ends the read');
+
+  replies.push(page([], 202));
+  await assert.rejects(service.youtubeHistory(profile.id, accountId), /still syncing/);
+});
+
+test('rescheduling an already-scheduled post updates Zernio, local receipts, jobs, and learning history', async t => {
+  const { open } = await setup(t);
+  const initialDate = new Date(Date.now() + 2 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const nextDate = new Date(Date.now() + 26 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const accountId = ACCOUNTS[0]._id;
+  const calls = fakeZernio(t, {
+    onPost: () => ({ status: 201, post: { status: 'scheduled', scheduledFor: initialDate } }),
+    onUpdatePost: (postId, body) => ({
+      status: 200,
+      post: {
+        _id: postId,
+        status: body.publishNow ? 'published' : 'scheduled',
+        scheduledFor: body.scheduledFor || new Date().toISOString(),
+        platforms: [{ platform: 'youtube', accountId, status: body.publishNow ? 'published' : 'pending' }]
+      }
+    })
+  });
+  const notifications = t.mock.fn();
+  const service = open(notifications);
+  const profile = active(await service.addProfile('Main', key));
+  await service.publishClip('sample', ['youtube'], { title: 'Reschedule clip' }, profile.id, profile.connectionId,
+    { scheduleDate: initialDate, automated: true });
+
+  const { jobs: [before] } = await service.publishingJobs();
+  assert.equal(before.status, 'scheduled');
+  assert.equal(before.scheduleDate, new Date(initialDate).toISOString());
+
+  // Rejects times within the 5-minute lead window and mismatched post IDs.
+  await assert.rejects(service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId,
+    scheduleDate: new Date(Date.now() + 60_000).toISOString()
+  }), /five minutes from now/);
+  await assert.rejects(service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: 'wrong-post-id',
+    scheduleDate: nextDate
+  }), /Could not find the saved Zernio post/);
+
+  // Reschedule sends PUT /posts/{postId} with scheduledFor + isDraft:false.
+  const moved = await service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId, scheduleDate: nextDate
+  });
+  assert.equal(calls.updates.length, 1);
+  assert.deepEqual(calls.updates[0], { postId: before.postId, body: { scheduledFor: nextDate, isDraft: false } });
+  assert.equal(moved.status, 'scheduled');
+  assert.equal(moved.previousScheduleDate, new Date(initialDate).toISOString());
+  assert.equal(moved.scheduleDate, new Date(nextDate).toISOString());
+
+  // Updated schedule persists in receipts, publishingJobs, and youtubeLearning across a restart.
+  const reopened = open();
+  const { jobs: [after] } = await reopened.publishingJobs();
+  assert.equal(after.status, 'scheduled');
+  assert.equal(after.scheduleDate, new Date(nextDate).toISOString());
+
+  const { jobs: [fresh] } = await service.publishingJobs();
+  assert.equal(fresh.scheduleDate, new Date(nextDate).toISOString());
+
+  // Publish now transitions the scheduled post to published and blocks further rescheduling.
+  const published = await service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId, publishNow: true
+  });
+  assert.deepEqual(calls.updates[1], { postId: before.postId, body: { publishNow: true, isDraft: false } });
+  assert.equal(published.status, 'published');
+  await assert.rejects(service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId, scheduleDate: nextDate
+  }), /already been published/);
+});
+
+test('rescheduling preserves the post receipt on provider errors and reports missing posts clearly', async t => {
+  const { open } = await setup(t);
+  const initialDate = new Date(Date.now() + 2 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const nextDate = new Date(Date.now() + 8 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const accountId = ACCOUNTS[0]._id;
+  let mode = '404';
+  fakeZernio(t, {
+    onPost: () => ({ status: 201, post: { status: 'scheduled', scheduledFor: initialDate } }),
+    onUpdatePost: postId => {
+      if (mode === '404') return { status: 404, error: { error: 'Not found' } };
+      return {
+        status: 207,
+        post: {
+          _id: postId, status: 'failed',
+          platforms: [{ platform: 'youtube', accountId, status: 'failed', errorMessage: 'Daily YouTube upload limit reached.' }]
+        }
+      };
+    }
+  });
+  const service = open();
+  const profile = active(await service.addProfile('Main', key));
+  await service.publishClip('sample', ['youtube'], { title: 'Reschedule errors' }, profile.id, profile.connectionId,
+    { scheduleDate: initialDate, automated: true });
+  const { jobs: [job] } = await service.publishingJobs();
+
+  await assert.rejects(service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: job.postId, scheduleDate: nextDate
+  }), /no longer found in Zernio/);
+  // Receipt stays intact after a 404 or transient error.
+  assert.equal((await service.publishingJobs()).jobs[0].scheduleDate, new Date(initialDate).toISOString());
+
+  mode = 'failed';
+  await assert.rejects(service.reschedulePublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: job.postId, publishNow: true
+  }), /Daily YouTube upload limit reached/);
+  const failedJob = (await service.publishingJobs()).jobs[0];
+  assert.equal(failedJob.status, 'failed');
+  assert.equal(failedJob.postId, job.postId);
+  assert.match(failedJob.error, /Daily YouTube upload limit reached/);
 });

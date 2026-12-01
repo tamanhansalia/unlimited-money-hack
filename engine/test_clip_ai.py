@@ -53,6 +53,15 @@ class CliAdapterTests(unittest.TestCase):
 
 
 class HighlightSelectionTests(unittest.TestCase):
+    def test_fixed_count_autopilot_reviews_boundaries_and_drops_a_weak_pick(self):
+        segments = [(0, 10, "The first line."), (10, 24, "It sets up a turn."), (24, 32, "The punchline.")]
+        draft = {"clips": [{"first": 0, "last": 2, "score": 85}]}
+        reviewed = {"clips": [{"first": 0, "last": 2, "score": 64}]}
+        with patch("clip_ai.ask", side_effect=[draft, reviewed]) as ask:
+            self.assertEqual(highlights("codex", segments, 1, "30-60", fast=True, source_duration=35), [])
+        self.assertIn("scoring 75 or higher", ask.call_args_list[0].args[1])
+        self.assertIn("Review the proposed clips", ask.call_args_list[1].args[1])
+
     def test_autopilot_bounds_each_request_even_with_a_fixed_clip_count(self):
         segments = [(index * 40, index * 40 + 20, f"Speech {index}") for index in range(15)]
         windows = []
@@ -147,6 +156,13 @@ class HighlightSelectionTests(unittest.TestCase):
         review = json.loads(ask.call_args.args[1].split("\nDATA\n", 1)[1])
         self.assertEqual(review["segments"][2]["text"], segments[2][2])
 
+    def test_filler_lines_at_the_edges_are_trimmed(self):
+        # yt-edit: a cue that is only filler is cut, so the clip opens on a real line and ends on one.
+        segments = [(0, 2, "Toh, um..."), (2, 14, "Meri shaadi mein ek uncle aaye."), (14, 27, "Unhone poocha salary kitni hai."),
+                    (27, 29, "Haan."), (40, 45, "A new joke.")]
+        with patch("clip_ai.ask", return_value={"clips": [{"first": 0, "last": 3, "score": 90}]}):
+            self.assertEqual(highlights("codex", segments, 1, "15-30"), [segments[1:3]])
+
     def test_short_speech_rejects_a_long_range_before_the_model(self):
         with patch("clip_ai.ask") as ask:
             with self.assertRaisesRegex(ValueError, "at least 120"):
@@ -172,11 +188,104 @@ class ClipCopyTests(unittest.TestCase):
                 "tags": ["gaadi"], "xPost": "Gaadi ka plan tha.",
                 "hookText": "Kitna kharcha hua", "searchQuery": "Gaadi ka hisaab"}
 
+    def test_autopilot_revises_each_search_and_selects_a_hook_that_differs_from_the_opening(self):
+        draft = {**self.metadata, "hookText": "Mujhe laga",
+                 "hookOptions": ["Kitna kharcha hua"], "searchOptions": ["gaadi ka rent", "gaadi ka budget"]}
+        revised = {**draft, "description": "Gaadi ka hisaab hai. Rent ka budget bhi badha."}
+        with patch("clip_ai.ask", side_effect=[draft, revised]) as ask:
+            fields = write_seo("codex", self.group, autopilot=True)
+        self.assertIn("gaadi ka rent", ask.call_args_list[1].args[1])
+        self.assertEqual(fields["hookText"], "Kitna kharcha hua")
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+        self.assertEqual(len(fields["searchOptions"]), 2)
+
+    def test_autopilot_keeps_a_report_when_rewriting_cannot_fix_the_copy(self):
+        with patch("clip_ai.ask", return_value=self.metadata) as ask:
+            fields = write_seo("codex", self.group, autopilot=True)
+        self.assertEqual(ask.call_count, 2)
+        self.assertTrue(any("three distinct searches" in issue for issue in fields["packaging"]["reviewIssues"]))
+
+    def test_autopilot_revises_the_wedding_shorts_search_copy_and_tags(self):
+        source = {"title": "Behan Ki Shaadi | Standup Comedy by Rajat Chauhan", "channel": "Rajat Chauhan"}
+        draft = {**self.metadata, "title": "20 se 25 km door shaadi kyun?",
+                 "description": "Rajat Chauhan kehte hain ki ghar se 20 se 25 km door shaadi karna.",
+                 "searchQuery": "shaadi", "searchOptions": ["shaadi clip", "shaadi comedy"], "tags": ["football"]}
+        revised = {**draft, "title": "Behen Ki Shaadi Ka 20–25 km Rule | Rajat Chauhan",
+                   "description": "Behen ki shaadi aur rishta dhoondhne par Rajat Chauhan ka Hindi stand-up bit.",
+                   "searchQuery": "Rajat Chauhan behen ki shaadi",
+                   "searchOptions": ["shaadi ka 20 25 km rule", "rishta dhoondhne ka stand-up"],
+                   "tags": ["Rajat Chauhan stand up", "behan ki shadi", "shaadi stand-up comedy"]}
+        results = ["Behan Ki Shaadi | Hindi Stand-up"]
+        with patch("clip_ai.ask", side_effect=[draft, revised]) as ask:
+            fields = write_seo("codex", self.group, source=source, autopilot=True, show_hook=False,
+                               search_examples=results)
+        research = json.loads(ask.call_args_list[0].args[1].split("\nDATA\n", 1)[1])
+        self.assertEqual(research["youtubeSearchResults"], results)
+        retry = ask.call_args_list[1].args[1]
+        self.assertIn("three distinct searches", retry)
+        self.assertIn("credited performer", retry)
+        self.assertIn("comedy format in the first sentence", retry)
+        self.assertIn("unsupported tags", retry)
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+        self.assertEqual(fields["tags"], revised["tags"])
+
+    def test_autopilot_rejects_unrelated_tags_even_when_the_search_copy_passes(self):
+        draft = {**self.metadata, "description": "Gaadi ka hisaab hai. Rent ka budget bhi badha.",
+                 "searchOptions": ["gaadi ka rent", "gaadi ka budget"], "tags": ["gaadi football", "viral"]}
+        with patch("clip_ai.ask", return_value=draft):
+            fields = write_seo("codex", self.group, autopilot=True)
+        issues, = fields["packaging"]["reviewIssues"]
+        self.assertIn("gaadi football, viral", issues)
+        creator_only = {**draft, "tags": ["Rajat Chauhan"]}
+        with patch("clip_ai.ask", return_value=creator_only):
+            fields = write_seo("codex", self.group, source={"channel": "Rajat Chauhan"}, autopilot=True)
+        self.assertEqual(fields["packaging"]["reviewIssues"],
+                         ["Add a tag for this clip's premise alongside any performer or format tags."])
+        hindi_standup = {**draft, "description": "Rajat Chauhan apne stand-up mein gaadi ka hisaab aur rent ka budget batate hain.",
+                         "tags": ["Rajat Chauhan", "gaadi ka hisaab", "Hindi stand-up"]}
+        with patch("clip_ai.ask", return_value=hindi_standup):
+            fields = write_seo("codex", self.group,
+                               source={"channel": "Rajat Chauhan", "spokenLanguage": "Hindi or Hinglish"}, autopilot=True)
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+
+    def test_autopilot_avoids_the_campaigns_repeated_title_opening(self):
+        draft = {**self.metadata, "titleOptions": ["Kharcha dekha toh gaadi ka hisaab badla"],
+                 "hookText": "Papa ne kaha", "searchOptions": ["gaadi ka twist", "gaadi ka kharcha"]}
+        history = ["Gaadi ka bill", "Gaadi ka intezaar", "Gaadi ka naya plan", "Gaadi ka sawaal", "Driving ka lesson"]
+        with patch("clip_ai.ask", return_value=draft):
+            fields = write_seo("codex", self.group, autopilot=True, recent_titles=history)
+        self.assertEqual(fields["title"], draft["titleOptions"][0])
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+
+    def test_autopilot_catches_hook_repeating_devanagari_spoken_opening_after_romanization(self):
+        hindi_group = [(1, 10, "मुझे लगा यह आसान होगा।")]
+        hindi_captions = {"captions": [{"id": 0, "text": "Mujhe laga yeh aasaan hoga."}]}
+        draft = {**self.metadata, **hindi_captions, "hookText": "Mujhe laga",
+                 "hookOptions": ["Papa ne roka"], "searchOptions": ["gaadi ka twist", "gaadi ki baat"]}
+        with patch("clip_ai.ask", return_value=draft):
+            _, fields = write_clip("codex", hindi_group, autopilot=True)
+        self.assertEqual(fields["hookText"], "Papa ne roka")
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+        no_alt = {**draft, "hookOptions": []}
+        with patch("clip_ai.ask", side_effect=[no_alt, no_alt]):
+            _, unresolved = write_clip("codex", hindi_group, autopilot=True)
+        self.assertTrue(any("differs from the spoken opening" in issue for issue in unresolved["packaging"]["reviewIssues"]))
+
+    def test_autopilot_prefers_non_empty_hook_option_when_primary_hook_is_missing(self):
+        draft = {**self.metadata, "hookText": "",
+                 "hookOptions": ["Papa ne aaj yeh bol diya"],
+                 "searchOptions": ["gaadi ka twist", "gaadi ka kharcha"]}
+        with patch("clip_ai.ask", side_effect=[draft, draft]):
+            fields = write_seo("codex", self.group, autopilot=True)
+        self.assertEqual(fields["hookText"], "Papa ne aaj yeh bol diya")
+
     def test_separate_providers_get_separate_tasks(self):
         with patch("clip_ai.ask", side_effect=[self.captions, self.metadata]) as ask:
             self.assertEqual(write_captions("antigravity", self.group), self.group)
             source = {"title": "Driving stories", "channel": "Example creator"}
-            self.assertEqual(write_seo("codex", self.group, source=source), self.metadata)
+            fields = write_seo("codex", self.group, source=source)
+            self.assertEqual(fields.pop("packaging")["titleIssues"], ["no-number"])
+            self.assertEqual(fields, self.metadata)
 
         (generation_cli, generation_prompt), (seo_cli, seo_prompt) = [call.args for call in ask.call_args_list]
         self.assertEqual((generation_cli, seo_cli), ("antigravity", "codex"))
@@ -188,8 +297,33 @@ class ClipCopyTests(unittest.TestCase):
 
     def test_one_provider_can_write_captions_and_seo_in_one_request(self):
         with patch("clip_ai.ask", return_value={**self.captions, **self.metadata}) as ask:
-            self.assertEqual(write_clip("codex", self.group), (self.group, self.metadata))
+            captions, fields = write_clip("codex", self.group)
+        self.assertEqual(captions, self.group)
+        self.assertIn("titleScore", fields.pop("packaging"))
+        self.assertEqual(fields, self.metadata)
         ask.assert_called_once()
+
+    def test_the_title_with_the_fewest_packaging_issues_wins(self):
+        # yt-package: write several, lint them all, keep the best. The vague, over-long first draft loses.
+        reply = {**self.metadata, "title": "Sabse insane aur crazy gaadi wala joke jo aapne kabhi nahi suna hoga",
+                 "titleOptions": ["Gaadi ka hisaab", "Gaadi ka 3 lakh ka hisaab", "#bad title"]}
+        with patch("clip_ai.ask", return_value=reply):
+            fields = write_seo("codex", self.group)
+        self.assertEqual(fields["title"], "Gaadi ka 3 lakh ka hisaab")
+        self.assertNotIn("titleOptions", fields)
+        packaging = fields["packaging"]
+        self.assertEqual(packaging["titleIssues"], [])
+        self.assertEqual([item["title"] for item in packaging["alternatives"]][0], "Gaadi ka hisaab")
+        self.assertEqual(len(packaging["alternatives"]), 2, "an option that breaks the format is dropped")
+
+    def test_niche_outliers_travel_as_data_and_name_the_formula(self):
+        trend = {"formula": "The Mistake", "examples": ["Stop doing this at weddings"]}
+        with patch("clip_ai.ask", return_value=self.metadata) as ask:
+            write_seo("codex", self.group, trend=trend)
+        instructions, data = ask.call_args.args[1].split("\nDATA\n", 1)
+        self.assertIn('"The Mistake" title shape', instructions)
+        self.assertNotIn("weddings", instructions)
+        self.assertEqual(json.loads(data)["nicheOutliers"], trend["examples"])
 
     def test_youtube_tag_limit_includes_commas_and_quotes_around_multiword_tags(self):
         tags = [f"{number:02d} " + "x" * 37 for number in range(11)]
@@ -197,6 +331,27 @@ class ClipCopyTests(unittest.TestCase):
         self.assertEqual(validate_seo({**self.metadata, "tags": at_limit})["tags"], at_limit)
         with self.assertRaisesRegex(ValueError, "500-character limit"):
             validate_seo({**self.metadata, "tags": [*tags, at_limit[-1] + "x"]})
+        variants = ["e-rickshaw", "E Rickshaw", "e riksha", "C++", "C"]
+        self.assertEqual(validate_seo({**self.metadata, "tags": variants})["tags"],
+                         ["e-rickshaw", "e riksha", "C++", "C"])
+
+    def test_autopilot_varies_title_formula_after_consecutive_repeats(self):
+        # Two consecutive "The Mistake" titles trigger a diversity tie-breaker favoring a fresh strong formula.
+        draft = {
+            **self.metadata,
+            "title": "Stop making this 1 gaadi mistake",
+            "titleOptions": ["Gaadi ka 3 lakh hisaab"],
+            "description": "Gaadi ka hisaab aur twist sun kar sab has pade. Gaadi ka kharcha bhi badh gaya.",
+            "hookText": "Papa ne roka",
+            "searchOptions": ["gaadi ka twist", "gaadi ka kharcha"],
+        }
+        history = ["Stop doing this at shaadi", "Stop making this metro mistake"]
+        with patch("clip_ai.ask", return_value=draft) as ask:
+            fields = write_seo("codex", self.group, autopilot=True, recent_titles=history)
+        instructions = ask.call_args.args[1].split("\nDATA\n", 1)[0]
+        self.assertIn("vary the title formula", instructions)
+        self.assertEqual(fields["title"], "Gaadi ka 3 lakh hisaab")
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
 
 
 if __name__ == "__main__":

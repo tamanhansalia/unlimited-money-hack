@@ -142,22 +142,27 @@ export function openProfileDialog(mode = 'add', profile = state.account) {
   const editingKeys = mode === 'add' || mode === 'keys';
   const editingName = mode === 'add' || mode === 'rename';
   const removing = mode === 'remove';
-  const name = editingName && h('input', {
+  // Absent fields stay null. `false` from `&&` is not nullish, so `field?.lock()` would throw.
+  const name = editingName ? h('input', {
     class: 'input', id: 'profile-name', required: true, maxLength: 60, value: mode === 'rename' ? profile.name : '',
     placeholder: 'For example, Comedy clips'
-  });
-  const key = editingKeys && keyField('profile-api-key', 'Zernio API key',
-    'Stored with your operating system’s credential encryption. Zernio never shows a key twice, so keep a copy.');
-  const zernioProfile = editingKeys && zernioProfileField(profile?.zernioProfile?.id);
+  }) : null;
+  const key = editingKeys ? keyField('profile-api-key', 'Zernio API key',
+    'Stored with your operating system’s credential encryption. Zernio never shows a key twice, so keep a copy.') : null;
+  const zernioProfile = editingKeys ? zernioProfileField(profile?.zernioProfile?.id) : null;
   if (key) key.input.required = true;
 
   const errorText = h('div', { class: 'callout__body' });
   const error = h('div', { class: 'callout callout--bad', role: 'alert', hidden: true }, icon('warning-circle'), errorText);
+  const autopilots = removing ? state.autopilot.profiles.filter(item => item.publish?.profileId === profile.id) : [];
+  const autopilotWarning = autopilots.length ? h('div', { class: 'callout callout--warn' }, icon('warning'),
+    h('div', { class: 'callout__body', text: `Used by Autopilot ${autopilots.map(item => '“' + item.name + '”').join(', ')}. ` +
+      `${autopilots.length === 1 ? 'It' : 'They'} can’t schedule posts until you choose another publishing profile in Autopilot.` })) : null;
   const controls = [name, key?.input, key?.reveal].filter(Boolean);
   const cancel = button({ label: 'Cancel', variant: 'ghost', onClick: () => dialog.close() });
   const submit = button({ label: copy.submit, variant: removing ? 'danger' : 'primary', type: 'submit' });
   const description = {
-    add: 'Connect your social accounts in Zernio, then paste an API key here. The first two accounts are free.',
+    add: 'Connect your accounts in Zernio, then paste an API key here.',
     keys: profile?.needsKey
       ? '“' + profile?.name + '” was set up for Ayrshare. Add a Zernio API key to keep its name and Autopilot settings.'
       : 'Update the Zernio API key saved for “' + profile?.name + '”.',
@@ -172,7 +177,7 @@ export function openProfileDialog(mode = 'add', profile = state.account) {
         h('p', { text: description[mode] }))),
     h('div', { class: 'dialog__body' },
       name && h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: name.id, text: 'Profile name' }), name),
-      key?.field, zernioProfile?.field, error),
+      key?.field, zernioProfile?.field, autopilotWarning, error),
     h('footer', { class: 'dialog__foot' }, cancel, submit));
   const dialog = h('dialog', { class: 'dialog conn', 'aria-labelledby': 'profile-dialog-title' }, form);
   let busy = false;
@@ -211,9 +216,9 @@ export function openProfileDialog(mode = 'add', profile = state.account) {
       if (!zernioProfile.select.disabled) zernioProfile.select.focus();
       return;
     }
-    pending(true);
     try {
-      const chosen = zernioProfile?.select.value ?? ALL_ACCOUNTS;
+      pending(true);
+      const chosen = zernioProfile?.select?.value ?? ALL_ACCOUNTS;
       if (mode === 'add') announceConnected(await addProfile(name.value, key.input.value, chosen));
       if (mode === 'keys') announceConnected(await updateProfileKeys(profile.id, key.input.value, chosen));
       if (mode === 'rename') {

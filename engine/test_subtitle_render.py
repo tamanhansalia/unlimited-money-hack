@@ -11,15 +11,85 @@ from generation_options import parse_options
 from subtitle_render import PRESETS, timed_words, write_caption_filter
 
 
+def caption_rows(script):
+    """(start, end, visible text) for every Caption event, in file order."""
+    return [(start, end, re.sub(r"\{[^}]*\}", "", text)) for start, end, text in
+            re.findall(r"^Dialogue: 0,(.*?),(.*?),Caption,,0,0,0,,(.*)$", script, re.MULTILINE)]
+
+
+def render_script(group, interval, style, word_times=None):
+    with TemporaryDirectory() as directory:
+        write_caption_filter(Path(directory), group, interval, "fit", style, word_times=word_times)
+        return (Path(directory) / "captions.ass").read_text(encoding="utf-8")
+
+
 class CaptionTimingTests(unittest.TestCase):
-    def test_matching_words_use_whisper_boundaries_and_rewrites_use_segment(self):
+    def test_matching_words_use_whisper_boundaries_and_rewrites_follow_the_speech(self):
         spoken = [(2.10, 2.18, "Yeh,"), (2.25, 2.60, " toh"), (2.90, 3.14, " achha!")]
         matched = timed_words(["Yeh", "toh", "achha."], 2, 3, spoken)
         self.assertEqual(matched, [(2.10, 2.18, "Yeh"), (2.25, 2.60, "toh"), (2.90, 3, "achha.")])
+        # A romanization with the same word count keeps each spoken word's time.
+        romanized = timed_words(["Ye", "to", "accha"], 2, 3, spoken)
+        self.assertEqual([(a, b) for a, b, _ in romanized], [(2.10, 2.18), (2.25, 2.60), (2.90, 3)])
+        # A rewrite with other words is paced through the time the speaker is talking.
         rewritten = timed_words(["Bahut", "badhiya!"], 2, 3, spoken)
-        self.assertEqual(rewritten[0][0], 2)
+        self.assertEqual(rewritten[0][0], 2.10)
         self.assertEqual(rewritten[0][1], rewritten[1][0])
-        self.assertEqual(rewritten[1][1], 3)
+        self.assertAlmostEqual(rewritten[1][1], 3)
+        self.assertEqual(timed_words(["Bahut", "badhiya!"], 2, 3, [])[0][0], 2)
+
+    def test_one_caption_at_a_time_even_when_source_segments_overlap(self):
+        # YouTube roll-up captions: each line stays up until the line after next.
+        group = [(0, 4.4, "Aur mera aap logon se ek sawaal hai ki agar aapko"),
+                 (2.5, 6.4, "itni zyada gaali dene ka mann karta hai"),
+                 (4.4, 8.0, "gaadi ke andar baithe-baithe, toh aap gaadi ka")]
+        for style in ("classic", "box", "karaoke", "punch", "spotlight"):
+            with self.subTest(style=style):
+                rows = caption_rows(render_script(group, (0, 8), style))
+                self.assertTrue(rows)
+                self.assertTrue(all(start < end for start, end, _ in rows))
+                self.assertTrue(all(end <= following for (_, end, _), (following, _, _) in zip(rows, rows[1:])))
+
+    def test_captions_follow_sentences_across_transcript_segments(self):
+        words = {}
+        group = [(0, 2.5, "Aur mera aap logon se ek sawaal hai ki agar aapko"),
+                 (2.5, 4.2, "itni zyada gaali dene ka mann karta hai"),
+                 (4.4, 6.4, "gaadi ke andar baithe-baithe, toh aap gaadi ka"),
+                 (6.4, 7.6, "kaanch band kyun karte"),
+                 (8.4, 12.2, "ho? Mujh tak toh baat pahunch nahi rahi thi. Maine"),
+                 (12.2, 13.9, "kaha, bhaiya, Dumb Charades khel rahe hain kya hum log?"),
+                 (14.6, 16.2, "Hindi, English, kya karun main? Aap batao"),
+                 (16.2, 17.3, "Mujhe aap pe bharosa hai.")]
+        texts = [text for _, _, text in caption_rows(render_script(group, (0, 18), "classic", words))]
+        self.assertEqual(texts, [
+            "Aur mera aap logon se ek sawaal hai ki agar aapko",
+            "itni zyada gaali dene ka mann karta hai",
+            "gaadi ke andar baithe-baithe,",
+            # The pause before "ho?" doesn't strand the last word of the question.
+            "toh aap gaadi ka kaanch band kyun karte ho?",
+            "Mujh tak toh baat pahunch nahi rahi thi.",
+            "Maine kaha, bhaiya, Dumb Charades khel rahe hain kya hum log?",
+            "Hindi, English, kya karun main?",
+            # A capitalized segment start is a new sentence even without a full stop.
+            "Aap batao",
+            "Mujhe aap pe bharosa hai.",
+        ])
+
+    def test_karaoke_phrases_end_with_the_sentence(self):
+        words = {(0, 3): [(0, .3, "saare"), (.3, .6, "naye"), (.6, 1.4, "professions"), (1.4, 1.6, "aa"),
+                          (1.6, 2.0, "gaye."), (2.2, 2.5, "Ek"), (2.5, 2.7, "ye"), (2.7, 2.8, "suna"), (2.8, 3, "hai?")]}
+        group = [(0, 3, "saare naye professions aa gaye. Ek ye suna hai?")]
+        phrases = []
+        for _, _, text in caption_rows(render_script(group, (0, 3.5), "karaoke", words)):
+            if not phrases or phrases[-1] != text:
+                phrases.append(text)
+        self.assertEqual(phrases, ["saare naye professions aa gaye.", "Ek ye suna hai?"])
+
+    def test_pauses_end_captions_and_short_gaps_do_not_blink(self):
+        group = [(0, 1, "Pehli line."), (1.2, 2, "Doosri line."), (4, 5, "Teesri line.")]
+        rows = caption_rows(render_script(group, (0, 6), "clean"))
+        self.assertEqual([(start, end) for start, end, _ in rows],
+                         [("0:00:00.00", "0:00:01.20"), ("0:00:01.20", "0:00:02.30"), ("0:00:04.00", "0:00:05.30")])
 
     def test_motion_is_rebased_at_clip_boundaries_and_preserves_literal_text(self):
         with TemporaryDirectory() as directory:

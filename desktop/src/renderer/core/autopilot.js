@@ -12,6 +12,44 @@ export const REPEAT_CHOICES = [
   { hours: 24, label: 'Every day' }
 ];
 
+export const QUEUE_DAY_CHOICES = [
+  { days: 1, label: '1 day' },
+  { days: 2, label: '2 days' },
+  { days: 3, label: '3 days' },
+  { days: 7, label: '7 days' }
+];
+
+export const DAILY_POST_PRESETS = {
+  1: ['19:00'],
+  2: ['12:00', '19:00'],
+  3: ['10:00', '14:00', '19:00'],
+  4: ['09:00', '13:00', '17:00', '21:00'],
+  5: ['09:00', '12:00', '15:00', '18:00', '21:00'],
+  6: ['08:00', '11:00', '14:00', '17:00', '20:00', '22:00'],
+  7: ['08:00', '10:30', '13:00', '15:30', '18:00', '20:30', '22:30'],
+  8: ['07:00', '09:30', '12:00', '14:30', '17:00', '19:30', '21:30', '23:30']
+};
+
+export function defaultPostingTimes(count) {
+  return [...(DAILY_POST_PRESETS[count] || DAILY_POST_PRESETS[3])];
+}
+
+export function nextSuggestedTime(existing) {
+  const taken = new Set(existing);
+  const preset = DAILY_POST_PRESETS[Math.min(8, existing.length + 1)] || [];
+  const fromPreset = preset.find(time => !taken.has(time));
+  if (fromPreset) return fromPreset;
+  for (let hour = 9; hour <= 23; hour++) {
+    const value = String(hour).padStart(2, '0') + ':00';
+    if (!taken.has(value)) return value;
+  }
+  for (let hour = 0; hour < 9; hour++) {
+    const value = String(hour).padStart(2, '0') + ':00';
+    if (!taken.has(value)) return value;
+  }
+  return '12:00';
+}
+
 export const FRAMING_CHOICES = [
   { id: 'auto', label: 'Auto' },
   { id: 'fill', label: 'Fill frame' },
@@ -23,10 +61,13 @@ export const FRAMING_CHOICES = [
 export function blankProfile() {
   return {
     id: '', name: '', niche: '', channels: [], keywords: [],
-    videosPerRun: 2, minMinutes: 5, maxMinutes: 240, maxAgeDays: 60, ranking: 'outliers',
+    videosPerRun: 2, minMinutes: 5, maxMinutes: 240, maxAgeDays: 60, ranking: 'outliers', creativeCommons: false,
     clips: 'auto', length: 'auto', subtitles: 'karaoke', layout: 'auto', language: 'hi',
     provider: '', seoProvider: '', hook: true,
-    publish: { mode: 'review', profileId: '', platforms: [], times: ['10:00', '14:00', '19:00'] },
+    publish: {
+      mode: 'review', profileId: '', platforms: [], times: ['10:00', '14:00', '19:00'],
+      timingMode: 'auto', smartTimes: true, learn: true, autoOptimize: true, queueDays: 2, fillDaily: true
+    },
     repeatHours: 24
   };
 }
@@ -71,6 +112,8 @@ export const saveAutopilot = profile => api.autopilotSave(profile).then(apply);
 export const removeAutopilot = id => api.autopilotRemove(id).then(apply);
 export const startAutopilot = id => api.autopilotStart(id).then(apply);
 export const stopAutopilot = id => api.autopilotStop(id).then(apply);
+export const syncAutopilotLearning = id => api.autopilotSyncLearning(id).then(apply);
+export const revertAutopilotOptimization = (id, decisionId) => api.autopilotRevertOptimization(id, decisionId).then(apply);
 
 export function startAutopilotSync() {
   api.onAutopilot(snapshot => {

@@ -7,6 +7,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
+const { collectLearning, publicLearning, retentionFocus } = require('./learning');
+const { learnPostingTimes } = require('./timing');
+const { auditCampaign } = require('./insights');
+const { evaluateOptimization, pickRunSettings, recordExperimentClips, revertDecision, publicOptimization } = require('./optimizer');
 
 const FILE = 'autopilot.json';
 const SUPPORTED_PLATFORMS = ['youtube', 'instagram', 'facebook', 'twitter'];
@@ -18,10 +22,27 @@ const MAX_ACTIVITY = 200;
 const MAX_EXCLUDE = 800;
 const MAX_SLOT_DAYS = 60;
 const BACKLOG_DAYS = 7;
+const MAX_CLIPS = 10;
+const MAX_VIDEOS_PER_RUN = 10;
+const MAX_FILL_VIDEOS = 10;
+const DEFAULT_POST_TIMES = {
+  1: ['19:00'],
+  2: ['12:00', '19:00'],
+  3: ['10:00', '14:00', '19:00'],
+  4: ['09:00', '13:00', '17:00', '21:00'],
+  5: ['09:00', '12:00', '15:00', '18:00', '21:00'],
+  6: ['08:00', '11:00', '14:00', '17:00', '20:00', '22:00'],
+  7: ['08:00', '10:30', '13:00', '15:30', '18:00', '20:30', '22:30'],
+  8: ['07:00', '09:30', '12:00', '14:30', '17:00', '19:30', '21:30', '23:30']
+};
 const SLOT_LEAD_MS = 20 * 60_000;
 const RETRY_SLOT_LEAD_MS = 5 * 60_000;
+const FOREIGN_SLOT_GAP_MS = 90 * 60_000;
 const RESUME_DELAY_MS = 15_000;
 const HOUR_MS = 3_600_000;
+const LEARNING_CLIP_LIMIT = 120;
+const TIMING_MS = 24 * HOUR_MS;
+const TIMING_RETRY_MS = 6 * HOUR_MS;
 const NOTIFY_MS = 120;
 const VIDEO_ID = /^[\w-]{11}$/;
 const HANDLE = /^@[\p{L}\p{N}_.-]{3,100}$/u;
@@ -40,10 +61,12 @@ const PROGRESS = [
   [/Downloading the YouTube video/i, () => 'Downloading the video'],
   [/^Download progress: (\d+)%/i, match => `Downloading the video · ${match[1]}%`],
   [/Transcribing speech/i, () => 'Transcribing speech'],
+  [/Using \d+ timed captions/i, () => 'Using captions from the original upload'],
   [/^Transcription progress: (\d+)%/i, match => `Transcribing speech · ${match[1]}%`],
   [/^Selecting highlights/i, () => 'Finding the strongest moments'],
   [/^Analyzing transcript window (\d+) of (\d+)/i, match => `Finding highlights · part ${match[1]} of ${match[2]}`],
   [/Found (\d+) highlight/i, match => `${match[1]} moment${match[1] === '1' ? '' : 's'} found`],
+  [/^Checking related YouTube search results for SEO/i, () => 'Checking YouTube search results for SEO'],
   [/^Writing (subtitles and SEO|subtitles|SEO) for clip (\d+)/i, match => `Writing ${match[1]} for clip ${match[2]}`],
   [/Rendering clip (\d+) of (\d+)/i, match => `Rendering clip ${match[1]} of ${match[2]}`]
 ];
@@ -105,7 +128,10 @@ function checkProfile(input, presets, previous) {
   const channels = [...new Set(list(input.channels, 20, 'List up to 20 channels.').map(channelUrl))];
   const keywords = list(input.keywords, 10, 'List up to 10 searches.')
     .map(keyword => text(keyword, 1, 80, 'Keep each search between 1 and 80 characters.'));
-  if (!channels.length && !keywords.length) fail('Add at least one channel or search.');
+  const niche = text(input.niche ?? '', 0, 80, 'Describe the niche in 80 characters or fewer.');
+  if (!channels.length && !keywords.length && !niche) fail('Enter a niche, channel, or YouTube search.');
+  const listedChannelsOnly = input.listedChannelsOnly === true;
+  if (listedChannelsOnly && !channels.length) fail('Add a channel to limit where Autopilot searches.');
   const minMinutes = integer(input.minMinutes, 1, 239, 5, 'Choose a minimum video length from 1 to 239 minutes.');
   const maxMinutes = integer(input.maxMinutes, 2, 240, 240, 'Choose a maximum video length from 2 to 240 minutes.');
   if (minMinutes >= maxMinutes) fail('The longest video must be longer than the shortest video.');
@@ -131,23 +157,44 @@ function checkProfile(input, presets, previous) {
   const mode = publishInput.mode === 'schedule' ? 'schedule' : 'review';
   const platforms = [...new Set(Array.isArray(publishInput.platforms) ? publishInput.platforms : [])];
   if (platforms.some(platform => !SUPPORTED_PLATFORMS.includes(platform))) fail('Choose supported platforms.');
+  const queueDays = integer(publishInput.queueDays, 1, BACKLOG_DAYS, BACKLOG_DAYS,
+    `Choose 1 to ${BACKLOG_DAYS} days to schedule ahead.`);
+  const rawTimes = publishInput.times ?? (publishInput.postsPerDay !== undefined
+    ? defaultPostingTimes(publishInput.postsPerDay)
+    : ['10:00', '14:00', '19:00']);
+  const timingMode = mode === 'schedule' && publishInput.timingMode === 'auto' ? 'auto' : 'custom';
+  const learn = publishInput.learn === true;
+  const autoOptimize = publishInput.autoOptimize === true;
   const publish = {
     mode,
+    learn,
+    timingMode,
+    // yt-plan: learn the posting hours from the channel's own YouTube history. Only YouTube reports it.
+    smartTimes: (timingMode === 'auto' || publishInput.smartTimes === true) && mode === 'schedule' && platforms.includes('youtube'),
+    autoOptimize: autoOptimize && mode === 'schedule' && platforms.includes('youtube') && learn,
+    fillDaily: publishInput.fillDaily === true && mode === 'schedule',
+    queueDays,
     profileId: typeof publishInput.profileId === 'string' ? publishInput.profileId.slice(0, 64) : '',
     platforms,
-    times: postTimes(publishInput.times ?? ['10:00', '14:00', '19:00'])
+    times: postTimes(rawTimes)
   };
   if (mode === 'schedule' && !publish.profileId) fail('Choose the publishing profile Autopilot posts with.');
   if (mode === 'schedule' && !platforms.length) fail('Choose at least one platform to schedule posts on.');
+  if (publish.learn && (mode !== 'schedule' || !platforms.includes('youtube'))) {
+    fail('Choose Schedule posts and YouTube to collect performance.');
+  }
+  if (autoOptimize && (mode !== 'schedule' || !platforms.includes('youtube') || !learn)) {
+    fail('Choose Schedule posts, YouTube, and Collect YouTube performance to turn on auto-optimization.');
+  }
 
   const now = new Date().toISOString();
   return {
     id: previous?.id || randomUUID(),
     name: text(input.name, 1, 60, 'Enter a name of 1 to 60 characters.'),
-    niche: text(input.niche ?? '', 0, 80, 'Describe the niche in 80 characters or fewer.'),
-    channels, keywords,
-    videosPerRun: integer(input.videosPerRun, 1, 5, 2, 'Choose 1 to 5 videos per run.'),
-    minMinutes, maxMinutes, ranking,
+    niche,
+    channels, keywords, listedChannelsOnly,
+    videosPerRun: integer(input.videosPerRun, 1, MAX_VIDEOS_PER_RUN, 2, `Choose 1 to ${MAX_VIDEOS_PER_RUN} videos per run.`),
+    minMinutes, maxMinutes, ranking, creativeCommons: input.creativeCommons === true,
     maxAgeDays: integer(input.maxAgeDays, 1, 3650, 60, 'Choose a video age of 1 to 3650 days.'),
     clips, length, subtitles: subtitleStyle, layout, language,
     provider: input.provider, seoProvider, hook: input.hook !== false,
@@ -157,6 +204,12 @@ function checkProfile(input, presets, previous) {
 }
 
 /* ───────── Scheduling ───────── */
+
+/** Default evenly spaced posting times (at least 2 hours apart so yt-plan spacing stays satisfied). */
+function defaultPostingTimes(count) {
+  const total = integer(count, 1, 8, 3, 'Choose 1 to 8 Shorts per day.');
+  return [...DEFAULT_POST_TIMES[total]];
+}
 
 /** The first posting time at least SLOT_LEAD_MS ahead that no earlier post already uses. */
 function nextSlot(times, used, now) {
@@ -174,6 +227,134 @@ function nextSlot(times, used, now) {
   return fail(`Every posting time in the next ${MAX_SLOT_DAYS} days is taken.`);
 }
 
+/** All free posting times from SLOT_LEAD_MS ahead across the next `days` 24-hour periods. */
+function openSlots(times, used, now, days = BACKLOG_DAYS) {
+  const start = now + SLOT_LEAD_MS;
+  const end = start + days * 24 * HOUR_MS;
+  const timeSet = new Set(times);
+  const taken = new Set();
+  const bookedByDay = new Map();
+  for (const iso of used) {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) continue;
+    const minute = Math.floor(ms / 60_000);
+    if (taken.has(minute)) continue;
+    taken.add(minute);
+    const date = new Date(ms);
+    const key = localDayKey(date);
+    const hhmm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    if (!bookedByDay.has(key)) bookedByDay.set(key, []);
+    bookedByDay.get(key).push({ ms, foreign: !timeSet.has(hhmm) });
+  }
+  const seen = new Set();
+  const candidatesByDay = new Map();
+  const maxDay = Math.min(MAX_SLOT_DAYS, days + 2);
+  for (let day = 0; day <= maxDay; day++) {
+    for (const time of times) {
+      const [hours, minutes] = time.split(':').map(Number);
+      const slot = new Date(now);
+      slot.setDate(slot.getDate() + day);
+      slot.setHours(hours, minutes, 0, 0);
+      const at = slot.getTime();
+      const minute = Math.floor(at / 60_000);
+      if (at >= start && at < end && !taken.has(minute) && !seen.has(minute)) {
+        seen.add(minute);
+        const key = localDayKey(slot);
+        if (!candidatesByDay.has(key)) candidatesByDay.set(key, []);
+        candidatesByDay.get(key).push(slot);
+      }
+    }
+  }
+  const slots = [];
+  for (const [dayKey, candidates] of candidatesByDay) {
+    const dayBooked = bookedByDay.get(dayKey) || [];
+    const allowance = Math.max(0, times.length - dayBooked.length);
+    if (!allowance) continue;
+    let available = [...candidates].sort((a, b) => a.getTime() - b.getTime());
+    const foreign = dayBooked.filter(item => item.foreign);
+    if (foreign.length) {
+      // Drop any candidate slot too close (<90m) to an existing booking at a different hour (e.g. legacy 19:00 vs 18:00).
+      const covered = new Set();
+      for (const existing of foreign) {
+        let closest = null;
+        let closestGap = FOREIGN_SLOT_GAP_MS;
+        for (const cand of available) {
+          if (covered.has(cand)) continue;
+          const gap = Math.abs(cand.getTime() - existing.ms);
+          if (gap < closestGap) {
+            closestGap = gap;
+            closest = cand;
+          }
+        }
+        if (closest) covered.add(closest);
+      }
+      available = available.filter(cand => !covered.has(cand));
+      // Never exceed `times.length` total posts on a day; if still over allowance, drop slots closest to foreign bookings.
+      while (available.length > allowance) {
+        let dropIdx = 0;
+        let minGap = Infinity;
+        for (let i = 0; i < available.length; i++) {
+          const gap = Math.min(...foreign.map(item => Math.abs(available[i].getTime() - item.ms)));
+          if (gap < minGap) {
+            minGap = gap;
+            dropIdx = i;
+          }
+        }
+        available.splice(dropIdx, 1);
+      }
+    }
+    slots.push(...available.slice(0, allowance));
+  }
+  return slots.sort((a, b) => a.getTime() - b.getTime());
+}
+
+function localDayKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Pick `count` slots from `open`, filling the earliest day with open slots first so today's daily quota
+ * is never skipped for future dates, while avoiding back-to-back clips from `sourceId` within each day.
+ * `booked` is an array of { at: number, sourceId: string }.
+ */
+function chooseSpreadSlots(open, booked, count, sourceId, { preferSpread = true } = {}) {
+  if (!preferSpread || !sourceId || count <= 0 || open.length <= count) return open.slice(0, count);
+  const timeline = [
+    ...booked.filter(item => Number.isFinite(item.at)).map(item => ({ at: item.at, sourceId: item.sourceId || '' })),
+    ...open.map(slot => ({ at: slot.getTime(), sourceId: '' }))
+  ].sort((a, b) => a.at - b.at);
+  const slotByMinute = new Map(timeline.map((item, idx) => [Math.floor(item.at / 60_000), { item, idx }]));
+  const dayOrder = [...new Set(open.map(localDayKey))];
+  const dayRank = new Map(dayOrder.map((key, idx) => [key, idx]));
+  const remaining = open.map((slot, index) => ({
+    slot, index, dayRank: dayRank.get(localDayKey(slot)) ?? index, minute: Math.floor(slot.getTime() / 60_000)
+  }));
+  const picked = [];
+  while (picked.length < count && remaining.length) {
+    let bestPos = 0;
+    let bestScore = null;
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const entry = slotByMinute.get(cand.minute);
+      const prev = entry && entry.idx > 0 ? timeline[entry.idx - 1] : null;
+      const next = entry && entry.idx + 1 < timeline.length ? timeline[entry.idx + 1] : null;
+      const adjacentSame = (prev?.sourceId === sourceId || next?.sourceId === sourceId) ? 1 : 0;
+      const score = [cand.dayRank, adjacentSame, cand.index];
+      if (!bestScore || score[0] < bestScore[0] ||
+          (score[0] === bestScore[0] && score[1] < bestScore[1]) ||
+          (score[0] === bestScore[0] && score[1] === bestScore[1] && score[2] < bestScore[2])) {
+        bestScore = score;
+        bestPos = i;
+      }
+    }
+    const [chosen] = remaining.splice(bestPos, 1);
+    picked.push(chosen.slot);
+    const entry = slotByMinute.get(chosen.minute);
+    if (entry) entry.item.sourceId = sourceId;
+  }
+  return picked;
+}
+
 /** The engine's last meaningful line, without the Python traceback around it. */
 function engineMessage(error) {
   const lines = String(error?.message || error || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -182,6 +363,22 @@ function engineMessage(error) {
     : [...lines].reverse().find(line => /^(?:[\w.]*(?:Error|Exception)|ERROR):/.test(line)) || lines.at(-1) || 'The run stopped.';
   message = message.replace(/^(?:(?:[\w.]*(?:Error|Exception)|ERROR):\s*)+/, '').trim();
   return message.length > 220 ? message.slice(0, 217) + '…' : message;
+}
+
+/** The posting times a run uses, and the channel evidence behind them, for the renderer. */
+function publicTiming(timing, profile) {
+  const base = profile.publish.times;
+  const explore = profile.publish.timingMode === 'auto';
+  const current = timing && timing.accountId === profile.publish.accountIds?.youtube &&
+    JSON.stringify(timing.base) === JSON.stringify(base) &&
+    Boolean(timing.explore) === explore;
+  if (!current) return { times: base, learned: false, pending: true, posts: 0, best: [], changes: [], exploring: null, weekdays: null };
+  return {
+    times: timing.learned ? timing.times : base, learned: timing.learned, pending: false, posts: timing.posts,
+    needed: timing.needed, best: timing.best || [], changes: timing.changes || [],
+    exploring: timing.exploring || null, weekdays: timing.weekdays || null,
+    computedAt: timing.computedAt, error: timing.error || ''
+  };
 }
 
 const compact = value => Number.isFinite(value)
@@ -193,7 +390,7 @@ const plural = (count, word, many = word + 's') => `${count} ${count === 1 ? wor
 /* ───────── Runner ───────── */
 
 function createAutomation({
-  storage, presets, findVideos, generate, cancel, listClips, accounts, publish,
+  storage, presets, findVideos, generate, cancel, listClips, accounts, publish, youtubeLearning, youtubeHistory,
   notify = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout
 }) {
   const file = path.join(storage, FILE);
@@ -202,9 +399,11 @@ function createAutomation({
   let writing = Promise.resolve();
   let changing = Promise.resolve();
   let notifyTimer;
+  let learningTimer;
   let suspended = false;
   const live = new Map();
   const jobs = new Map();
+  const learningSyncs = new Map();
 
   function load() {
     if (data) return Promise.resolve(data);
@@ -263,12 +462,34 @@ function createAutomation({
 
   function snapshot() {
     const at = now();
+    const dayStart = new Date(at);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    const startMs = dayStart.getTime();
+    const endMs = dayEnd.getTime();
     return {
       profiles: data.profiles.map(profile => {
         const run = record(profile.id);
         const current = state(profile.id);
+        const timing = profile.publish.smartTimes ? publicTiming(run.timing, profile) : null;
+        const activeTimes = timing?.learned ? timing.times : profile.publish.times;
         const dates = [...run.slots, ...data.bookings.filter(item => item.profileId === profile.id).map(item => item.date)];
-        const upcoming = [...new Set(dates.map(date => Date.parse(date)))].filter(date => date > at).sort((a, b) => a - b);
+        const uniqueDates = new Map();
+        for (const date of dates) {
+          const ms = Date.parse(date);
+          if (Number.isFinite(ms)) uniqueDates.set(Math.floor(ms / 60_000), ms);
+        }
+        const booked = [...uniqueDates.values()].sort((a, b) => a - b);
+        const upcoming = booked.filter(date => date > at);
+        const scheduledToday = booked.filter(date => date >= startMs && date < endMs).length;
+        const queueDays = profile.publish.queueDays ?? BACKLOG_DAYS;
+        const windowEnd = at + SLOT_LEAD_MS + queueDays * 24 * HOUR_MS;
+        const queuedInWindow = upcoming.filter(date => date < windowEnd).length;
+        const posts = learningHistory(profile)?.posts || [];
+        const optimization = profile.publish.autoOptimize || run.optimization?.decisions?.length
+          ? publicOptimization(run.optimization, posts)
+          : null;
         return {
           ...profile,
           state: {
@@ -276,9 +497,19 @@ function createAutomation({
             status: current.running ? current.status : run.enabled ? 'waiting' : 'idle',
             step: current.running ? current.step : '', detail: current.running ? current.detail : '',
             jobId: current.jobId,
+            clipJobs: [...new Set(Object.values(run.processed).map(entry => entry.jobId).filter(Boolean))],
             lastRunAt: run.lastRunAt, nextRunAt: run.enabled && !current.running ? run.nextRunAt : null,
             lastError: run.lastError, processed: Object.values(run.processed).filter(entry => entry.clips > 0).length,
-            scheduled: upcoming.length, nextPostAt: upcoming.length ? new Date(upcoming[0]).toISOString() : null,
+            scheduled: upcoming.length,
+            queuedInWindow,
+            scheduledToday,
+            dailyTarget: profile.publish.mode === 'schedule' ? activeTimes.length : 0,
+            queueDays: profile.publish.mode === 'schedule' ? queueDays : 0,
+            nextPostAt: upcoming.length ? new Date(upcoming[0]).toISOString() : null,
+            learning: profile.publish.learn ? publicLearning(learningHistory(profile), learningSyncs.has(profile.id), current.learningError) : null,
+            timing,
+            optimization,
+            insights: current.insights || null,
             activity: run.activity.slice(-60).reverse()
           }
         };
@@ -311,6 +542,123 @@ function createAutomation({
     return data.profiles.find(profile => profile.id === id);
   }
 
+  function learningHistory(profile) {
+    return record(profile.id).learning?.find(item => item.accountId === profile.publish.accountIds?.youtube);
+  }
+
+  /** Phase 4: evaluate any running auto-experiment against 1-day YouTube results, or launch the next one. */
+  async function syncOptimization(id) {
+    const savedProfile = find(id);
+    if (!savedProfile?.publish.autoOptimize || !savedProfile.publish.learn) return;
+    const run = record(id);
+    const posts = learningHistory(savedProfile)?.posts || [];
+    const { state: nextState, apply, event } = evaluateOptimization(run.optimization, savedProfile, posts, now());
+    if (!event && JSON.stringify(nextState) === JSON.stringify(run.optimization || null)) return;
+    const previousState = run.optimization;
+    const previousValue = apply ? savedProfile[apply.field] : undefined;
+    const previousUpdated = savedProfile.updatedAt;
+    run.optimization = nextState;
+    if (apply) {
+      savedProfile[apply.field] = apply.value;
+      savedProfile.updatedAt = new Date(now()).toISOString();
+    }
+    try { await save(); }
+    catch (error) {
+      run.optimization = previousState;
+      if (apply) {
+        savedProfile[apply.field] = previousValue;
+        savedProfile.updatedAt = previousUpdated;
+      }
+      throw error;
+    }
+    if (event?.kind === 'applied') {
+      const { decision } = event;
+      log(id, 'ok', `Auto-optimize adopted ${decision.toLabel} over ${decision.fromLabel} (${decision.ratio}× median 1-day views across ${decision.variantCount} vs ${decision.baselineCount} Shorts).`);
+    } else if (event?.kind === 'kept-baseline') {
+      const { decision } = event;
+      log(id, 'info', `Auto-optimize kept ${decision.fromLabel} after testing ${decision.toLabel} (${decision.ratio}× median 1-day views across ${decision.variantCount} vs ${decision.baselineCount} Shorts).`);
+    } else if (event?.kind === 'started') {
+      const { experiment } = event;
+      log(id, 'info', `Auto-optimize started testing ${experiment.toLabel} against ${experiment.fromLabel} (50/50 split).`);
+    } else if (event?.kind === 'cancelled') {
+      const { experiment } = event;
+      log(id, 'info', `Auto-optimize ended the ${experiment.toLabel} test because you changed that setting.`);
+    }
+  }
+
+  async function refreshLearning(profile, verifyAccess) {
+    const id = profile.id;
+    const accountId = profile.publish.accountIds?.youtube;
+    const publishingProfileId = profile.publish.profileId;
+    const current = () => {
+      const saved = find(id);
+      return !suspended && saved?.publish.learn && saved.publish.profileId === publishingProfileId &&
+        saved.publish.accountIds?.youtube === accountId;
+    };
+    state(id).learningError = '';
+    try {
+      const run = record(id);
+      const jobs = new Set(Object.values(run.processed).filter(entry => entry.jobId).map(entry => entry.jobId));
+      const clips = (await listClips()).filter(clip => jobs.has(clip.jobId))
+        .sort((a, b) => b.createdAt - a.createdAt).slice(0, LEARNING_CLIP_LIMIT);
+      if (!current()) return;
+      const source = await youtubeLearning(publishingProfileId, accountId, clips);
+      if (!current()) return;
+      const previousHistory = learningHistory(profile);
+      let accessVerifiedAt = previousHistory?.accessVerifiedAt;
+      if (!source.posts.length && !previousHistory?.posts?.length && (verifyAccess || !accessVerifiedAt)) {
+        await source.checkAccess();
+        if (!current()) return;
+        accessVerifiedAt = new Date(now()).toISOString();
+      }
+      const history = await collectLearning(previousHistory, source.posts, source.readPerformance, now(), source.readRetention);
+      if (!current()) return;
+      const previous = run.learning;
+      run.learning = [...(previous || []).filter(item => item.accountId !== accountId), { accountId, ...history, accessVerifiedAt }];
+      try { await save(); }
+      catch (error) { run.learning = previous; throw error; }
+      if (current()) await syncOptimization(id);
+    } catch (error) {
+      if (current()) state(id).learningError = engineMessage(error);
+    }
+  }
+
+  async function syncLearning(id, verifyAccess = true) {
+    await load();
+    const profile = find(id);
+    if (!profile?.publish.learn) fail('Turn on YouTube performance for this Autopilot first.');
+    if (!profile.publish.accountIds?.youtube || !youtubeLearning) fail('Save the YouTube destination before syncing performance.');
+    if (!learningSyncs.has(id)) {
+      learningSyncs.set(id, refreshLearning(profile, verifyAccess).finally(async () => {
+        learningSyncs.delete(id);
+        await refreshInsights(id);
+        emit();
+      }));
+      emit();
+    }
+    await learningSyncs.get(id);
+    return snapshot();
+  }
+
+  function armLearning(delay) {
+    if (learningTimer || suspended || !data.profiles.some(profile => profile.publish.learn)) return;
+    learningTimer = setTimer(async () => {
+      const timer = learningTimer;
+      try {
+        for (const profile of data.profiles.filter(item => item.publish.learn)) {
+          if (suspended) break;
+          await syncLearning(profile.id, false).catch(error => console.warn('Could not sync Autopilot performance:', error.message));
+        }
+      } finally {
+        if (learningTimer === timer) {
+          learningTimer = null;
+          armLearning(HOUR_MS);
+        }
+      }
+    }, delay);
+    learningTimer?.unref?.();
+  }
+
   function arm(id, at) {
     const current = state(id);
     clearTimer(current.timer);
@@ -325,8 +673,11 @@ function createAutomation({
 
   /* One run: plan from the finder, clip each pick, then hand clips to review or the schedule. */
   async function runOnce(id, current) {
-    const profile = structuredClone(find(id));
     const run = record(id);
+    if (find(id)?.publish.autoOptimize && find(id)?.publish.learn) {
+      await syncOptimization(id);
+    }
+    const profile = structuredClone(find(id));
     log(id, 'info', `Run started for ${profile.name}.`);
 
     const scheduling = profile.publish.mode === 'schedule';
@@ -342,17 +693,44 @@ function createAutomation({
         try { await save(); }
         catch (error) { delete savedProfile.publish.accountIds; throw error; }
       }
+      if (profile.publish.smartTimes) profile.publish.times = await postingTimes(id, profile);
+      if (current.stopping) return;
     }
 
     const publishTarget = scheduling ? JSON.stringify([target.id, Object.entries(destinationIds(profile, target)).sort()]) : null;
+    const retention = profile.publish.learn ? retentionFocus(learningHistory(profile)?.posts || []) : '';
+    const queueDays = profile.publish.queueDays ?? BACKLOG_DAYS;
+    const fillDaily = scheduling && profile.publish.fillDaily === true;
+    let scheduledInRun = 0;
+    let halted = false;
     async function finishClips(entry, clips) {
       entry.clips = clips.length;
-      const ready = clips.filter(clip => clip.status === 'ready').sort((a, b) => (a.startSec ?? 0) - (b.startSec ?? 0));
+      let ready = clips.filter(clip => clip.status === 'ready').sort((a, b) => (a.startSec ?? 0) - (b.startSec ?? 0));
+      if (scheduling) {
+        const length = presets.lengths[entry.length || profile.length];
+        const checked = ready.filter(clip =>
+          (!profile.creativeCommons || clip.source?.license === 'https://creativecommons.org/licenses/by/3.0/') &&
+          (!length?.minimum || (clip.durationSec >= length.minimum && clip.durationSec <= length.maximum)));
+        if (checked.length !== ready.length) {
+          log(id, 'warn', `${plural(ready.length - checked.length, 'clip')} kept for review because its license or duration could not be verified.`);
+        }
+        ready = checked.filter(clip => {
+          const issues = clip.packaging?.reviewIssues;
+          if (Array.isArray(issues) && !issues.length) return true;
+          if (!Array.isArray(issues) && !entry.reviewPackaging) return true;
+          log(id, 'warn', `Kept “${clip.title}” for review. ${issues?.[0] || 'The publishing checks did not complete.'}`);
+          return false;
+        });
+      }
       const targetChanged = entry.publishTarget && entry.publishTarget !== publishTarget;
       let keepGoing = true;
       if (scheduling && ready.length && !targetChanged) {
         await save();
-        keepGoing = await schedule(id, profile, ready, current, target);
+        const sourceId = entry.sourceId || ready[0]?.source?.key || '';
+        const result = await schedule(id, profile, ready, current, target, sourceId);
+        keepGoing = result.keepGoing;
+        scheduledInRun += result.scheduled;
+        if (result.halted) halted = true;
       } else if (scheduling && ready.length && targetChanged) {
         log(id, 'warn', `The publishing destination changed after clipping “${entry.title}”. Its clips stay in the Library.`);
       }
@@ -373,26 +751,34 @@ function createAutomation({
         if (!await finishClips(entry, clips)) return;
       }
     }
-    if (scheduling && !postingSlot(profile, target)) {
-      log(id, 'warn', 'The next seven days of posting times are booked. Skipping this run.');
+    const initialOpen = scheduling ? freeSlots(profile, target) : [];
+    if (scheduling && !initialOpen.length) {
+      log(id, 'warn', queueDays === BACKLOG_DAYS
+        ? 'The next seven days of posting times are booked. Skipping this run.'
+        : `All ${plural(profile.publish.times.length, 'daily posting time')} for the next ${plural(queueDays, 'day')} are booked. Skipping this run.`);
       return;
     }
 
+    const searches = profile.channels.length || profile.keywords.length ? profile.keywords : [profile.niche];
     progress(id, { status: 'finding', step: 'Finding videos', detail: [
       profile.channels.length && plural(profile.channels.length, 'channel'),
-      profile.keywords.length && plural(profile.keywords.length, 'search', 'searches')
+      searches.length && plural(searches.length, 'search', 'searches')
     ].filter(Boolean).join(' · ') });
     const processed = Object.entries(run.processed)
       .filter(([, entry]) => entry.done !== false)
-      .sort((a, b) => b[1].at - a[1].at).map(([videoId]) => videoId);
+      .sort((a, b) => b[1].at - a[1].at);
     const finder = current.finder = new AbortController();
     let found;
     try {
       found = await findVideos({
-        channels: profile.channels, keywords: profile.keywords, recent: 30, searchLimit: 12,
+        channels: profile.channels, keywords: searches, recent: 30, searchLimit: 12,
         minDuration: Math.min(profile.minMinutes, 239) * 60, maxDuration: (profile.maxMinutes ?? 240) * 60,
         maxAgeDays: profile.maxAgeDays, ranking: profile.ranking ?? 'outliers',
-        exclude: processed.filter(videoId => VIDEO_ID.test(videoId)).slice(0, MAX_EXCLUDE)
+        creativeCommons: profile.creativeCommons === true,
+        listedChannelsOnly: profile.listedChannelsOnly === true,
+        exclude: processed.map(([videoId]) => videoId).filter(videoId => VIDEO_ID.test(videoId)).slice(0, MAX_EXCLUDE),
+        excludeTitles: processed.map(([, entry]) => entry.title).filter(title => typeof title === 'string')
+          .slice(0, 80).map(title => title.slice(0, 120))
       }, {
         signal: finder.signal,
         onProgress: detail => {
@@ -409,23 +795,65 @@ function createAutomation({
         : `${channel.name}: too few uploads with view counts to rank against.`);
     }
     for (const warning of found.warnings) log(id, 'warn', warning);
+    // yt-viral: name the ONE shape the breakout titles share, and let the packaging try it when it fits.
+    const pattern = found.pattern;
+    const trend = pattern?.name ? {
+      formula: pattern.name,
+      examples: (pattern.examples || []).map(title => String(title).replace(/[\p{C}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 100))
+        .filter(Boolean).slice(0, 3)
+    } : null;
+    if (trend) {
+      log(id, 'info', `What’s working: ${pattern.count} of ${pattern.of} breakout uploads use “${pattern.name}” titles. ` +
+        'New titles try that shape when it fits the clip.');
+    }
+    if (retention) log(id, 'info', retention === 'opening'
+      ? 'Audience retention shows repeated early drop-offs. This run prioritizes clips that get to the premise faster.'
+      : 'Audience retention shows repeated drops after the opening. This run prioritizes clips with tighter pacing.');
 
-    const picks = found.videos.filter(video => !run.processed[video.id] || run.processed[video.id].done === false).slice(0, profile.videosPerRun);
+    const available = found.videos.filter(video => !run.processed[video.id] || run.processed[video.id].done === false);
+    const maxVideos = fillDaily
+      ? Math.min(available.length, Math.max(profile.videosPerRun, MAX_FILL_VIDEOS))
+      : profile.videosPerRun;
+    const picks = available.slice(0, maxVideos);
     if (!picks.length) {
+      const hint = [
+        profile.maxAgeDays <= 60 && `widen “Uploaded within” beyond ${plural(profile.maxAgeDays, 'day')}`,
+        profile.listedChannelsOnly && 'turn off “Search listed channels only”',
+        profile.channels.length <= 2 && 'add more channels'
+      ].filter(Boolean).join(', ');
       log(id, 'info', found.considered
         && profile.ranking !== 'eligible'
         ? `Found ${plural(found.considered, 'new video')}, but none reached ${found.minMultiple}× its channel median. Try a wider upload window or “All eligible uploads”.`
-        : 'No new videos matched the filters this time.');
+        : 'No new videos matched the filters this time.' + (hint ? ` Try to ${hint}.` : ''));
       return;
     }
-    log(id, 'info', `Plan: clip ${plural(picks.length, 'video')}. ` + picks.map(video => `“${video.title}” (${
-      video.multiple ? `${video.multiple}× its channel median` : `${compact(video.views)} views`}, ${Math.ceil(video.duration / 60)} min)`).join(', ') + '.');
+    const describeVideo = video => `“${video.title}” (${
+      video.multiple ? `${video.multiple}× its channel median` : `${compact(video.views)} views`}, ${Math.ceil(video.duration / 60)} min${
+      video.formula && video.formula !== 'Unclassified' ? `, title pattern: ${video.formula}` : ''})`;
+    if (fillDaily) {
+      log(id, 'info', `Plan: fill ${plural(initialOpen.length, 'open posting slot')} (${plural(profile.publish.times.length, 'Short')}/day, ${plural(queueDays, 'day')} ahead) using up to ${plural(picks.length, 'video')}. ` +
+        picks.slice(0, 3).map(describeVideo).join(', ') + (picks.length > 3 ? `, and ${picks.length - 3} more.` : '.'));
+    } else {
+      log(id, 'info', `Plan: clip ${plural(picks.length, 'video')}. ` + picks.map(describeVideo).join(', ') + '.');
+    }
 
+    const previousJobs = new Set(Object.values(run.processed).map(entry => entry.jobId).filter(Boolean));
+    let recentTitles = previousJobs.size ? (await listClips()).filter(clip => previousJobs.has(clip.jobId))
+      .sort((a, b) => b.createdAt - a.createdAt).map(clip => clip.title).filter(Boolean).slice(0, 10) : [];
     let made = 0;
     for (const [index, video] of picks.entries()) {
       if (current.stopping) break;
+      const remainingSlots = fillDaily ? freeSlots(profile, target).length : 0;
+      if (fillDaily && !remainingSlots) break;
+      const requestedClips = !fillDaily ? profile.clips
+        : profile.clips === 'auto' ? Math.min(MAX_CLIPS, remainingSlots)
+        : Math.min(profile.clips, remainingSlots);
+      const runSettings = profile.publish.autoOptimize
+        ? pickRunSettings(run.optimization, profile)
+        : { arm: null, experimentId: null, length: profile.length, hook: profile.hook, subtitles: profile.subtitles };
       const jobId = randomBytes(16).toString('hex');
-      const entry = { at: now(), title: video.title, channel: video.channel, clips: 0, done: false, jobId, publishTarget };
+      const entry = { at: now(), title: video.title, channel: video.channel, sourceId: video.id,
+        length: runSettings.length, clips: 0, done: false, jobId, publishTarget, reviewPackaging: true };
       run.processed[video.id] = entry;
       try { await save(); }
       catch (error) { delete run.processed[video.id]; throw error; }
@@ -435,12 +863,16 @@ function createAutomation({
         break;
       }
       jobs.set(jobId, id);
-      progress(id, { status: 'clipping', jobId, step: `Video ${index + 1} of ${picks.length}: ${video.title}`, detail: 'Waiting for a generation slot' });
+      progress(id, { status: 'clipping', jobId,
+        step: fillDaily ? `Filling schedule (${plural(remainingSlots, 'slot')} left): ${video.title}` : `Video ${index + 1} of ${picks.length}: ${video.title}`,
+        detail: 'Waiting for a generation slot' });
       try {
-        await generate(jobId, video.url, profile.clips, profile.provider, profile.language,
-          profile.seoProvider || profile.provider, profile.length,
-          { mode: 'auto', orientation: 'auto', layout: profile.layout, subtitles: profile.subtitles,
-            niche: profile.niche, hook: profile.hook, fastProcessing: true },
+        await generate(jobId, video.url, requestedClips, profile.provider, profile.language,
+          profile.seoProvider || profile.provider, runSettings.length,
+          { mode: 'auto', orientation: 'auto', layout: profile.layout, subtitles: runSettings.subtitles,
+            niche: profile.niche, hook: runSettings.hook, fastProcessing: true,
+            ...(trend && { trend }), ...(retention && { retention }), ...(recentTitles.length && { recentTitles }),
+            ...(profile.creativeCommons && { creativeCommons: true }) },
           { label: video.title, autopilot: profile.name });
       } catch (error) {
         const message = engineMessage(error);
@@ -448,6 +880,7 @@ function createAutomation({
           // Stopped by the person, or the CLI or network failed: the video is fine, so offer it again next run.
           await save();
           if (!current.stopping) {
+            halted = true;
             run.lastError = message;
             log(id, 'error', `Paused this run: ${message} “${video.title}” will be tried again next run.`);
           }
@@ -466,9 +899,21 @@ function createAutomation({
         log(id, 'warn', `No moment in “${video.title}” was strong enough to clip.`);
       } else {
         made += clips.length;
+        recentTitles = [...clips.map(clip => clip.title).filter(Boolean), ...recentTitles].slice(0, 10);
+        if (runSettings.experimentId && runSettings.arm) {
+          recordExperimentClips(run.optimization, runSettings.experimentId, runSettings.arm, clips.map(clip => clip.id));
+        }
         log(id, 'ok', `${plural(clips.length, 'clip')} ready from “${video.title}”.`);
       }
       if (!await finishClips(entry, clips)) break;
+    }
+    if (fillDaily && !current.stopping && !halted) {
+      const left = freeSlots(profile, target).length;
+      if (!left) {
+        log(id, 'ok', `Schedule filled: ${plural(profile.publish.times.length, 'Short')}/day booked for the next ${plural(queueDays, 'day')}.`);
+      } else if (scheduledInRun > 0) {
+        log(id, 'warn', `Scheduled ${plural(scheduledInRun, 'Short')}; ${plural(left, 'posting slot')} still open for the next ${plural(queueDays, 'day')}. Add more channels or searches, or run again to top up.`);
+      }
     }
     if (profile.publish.mode === 'review' && made) log(id, 'info', `${plural(made, 'new clip')} in the Library for review.`);
   }
@@ -494,50 +939,153 @@ function createAutomation({
     return { ...target, destinationAccounts, sharedProfiles };
   }
 
-  function postingSlot(profile, target) {
-    const at = now();
-    const used = data.profiles
-      .filter(item => target.sharedProfiles.has(item.publish.profileId))
-      .flatMap(item => record(item.id).slots);
-    for (const booking of data.bookings) {
-      if (booking.accounts.some(account => target.destinationAccounts.includes(account)) ||
-          (!booking.accounts.length && booking.publishingProfileId === target.id)) used.push(booking.date);
+  /**
+   * yt-plan: post when the channel's own analytics say is best. Reads the YouTube history once a day and
+   * keeps the person's times until the evidence is clear (see timing.js). Never stops a run.
+   */
+  async function postingTimes(id, profile) {
+    const run = record(id);
+    const base = profile.publish.times;
+    const explore = profile.publish.timingMode === 'auto';
+    const accountId = profile.publish.accountIds?.youtube;
+    const saved = run.timing;
+    const age = now() - Date.parse(saved?.computedAt || '');
+    if (saved && saved.accountId === accountId && JSON.stringify(saved.base) === JSON.stringify(base) &&
+        Boolean(saved.explore) === explore && age >= 0 && age < (saved.error ? TIMING_RETRY_MS : TIMING_MS)) {
+      return saved.learned ? saved.times : base;
     }
-    const slot = nextSlot(profile.publish.times, used, at);
-    return slot.getTime() < at + BACKLOG_DAYS * 24 * HOUR_MS ? slot : null;
+    if (!accountId || !youtubeHistory) {
+      log(id, 'warn', 'Save this Autopilot with a YouTube destination to learn posting times. Using your posting times.');
+      return base;
+    }
+    progress(id, { status: 'publishing', step: 'Reading your channel’s posting history', detail: 'Last 90 days on YouTube' });
+    const computedAt = new Date(now()).toISOString();
+    let timing;
+    try {
+      const learned = learnPostingTimes(await youtubeHistory(profile.publish.profileId, accountId), base, { now: now(), explore });
+      timing = { accountId, base, explore, computedAt, ...learned };
+      const list = timing.times.join(', ');
+      if (!learned.learned) {
+        log(id, 'info', `${learned.posts} of ${learned.needed} settled Shorts needed to learn posting times. Using ${base.join(', ')} for now.`);
+      } else if (learned.changes.length) {
+        log(id, 'ok', `Posting times from ${plural(learned.posts, 'Short')} on your channel: ${list}. ` + learned.changes.map(change =>
+          `${change.from} moved to ${change.to} (${change.now}× the channel median vs ${change.was}×, ${plural(change.posts, 'Short')})`).join('; ') + '.');
+      } else {
+        log(id, 'info', `Your posting times ${list} already match your channel’s best hours (${plural(learned.posts, 'Short')} checked).`);
+      }
+      if (learned.exploring) {
+        log(id, 'info', `Exploring ${learned.exploring.time} in place of ${learned.exploring.from} (${learned.exploring.posts} of ${learned.exploring.needed} settled Shorts needed).`);
+      }
+    } catch (error) {
+      timing = { accountId, base, explore, computedAt, learned: false, times: base, posts: 0, best: [], changes: [], exploring: null, weekdays: null, error: engineMessage(error) };
+      log(id, 'warn', `Could not read the channel’s posting history: ${timing.error} Using your posting times.`);
+    }
+    const previous = run.timing;
+    run.timing = timing;
+    try { await save(); }
+    catch (error) { run.timing = previous; throw error; }
+    return timing.learned ? timing.times : base;
   }
 
-  /** Returns false when scheduling cannot continue this run (the remaining clips stay in the Library). */
-  async function schedule(id, profile, clips, current, target) {
+  /** yt-audit for the campaign: one fix, what works, what not to change yet. Shown on the Insights tab. */
+  async function refreshInsights(id) {
+    const profile = find(id);
+    if (!profile) return;
     const run = record(id);
+    const campaignJobs = new Set(Object.values(run.processed).map(entry => entry.jobId).filter(Boolean));
+    let clips;
+    try { clips = (await listClips()).filter(clip => campaignJobs.has(clip.jobId)); }
+    catch (error) {
+      console.warn('Could not read clips for Autopilot insights:', error.message);
+      return;
+    }
+    if (!find(id)) return;
+    const at = now();
+    const upcoming = [...run.slots, ...data.bookings.filter(item => item.profileId === id).map(item => item.date)]
+      .map(date => Date.parse(date)).filter(date => date > at).sort((a, b) => a - b);
+    state(id).insights = auditCampaign({
+      clips: clips.sort((a, b) => b.createdAt - a.createdAt), posts: learningHistory(profile)?.posts || [],
+      timing: profile.publish.smartTimes ? publicTiming(run.timing, profile) : null,
+      scheduling: profile.publish.mode === 'schedule', learning: profile.publish.learn,
+      enabled: run.enabled && profile.repeatHours > 0, upcoming, now: at
+    });
+    emit();
+  }
+
+  function bookedEntries(target) {
+    const entries = [];
+    for (const item of data.profiles.filter(entry => target.sharedProfiles.has(entry.publish.profileId))) {
+      for (const date of record(item.id).slots) {
+        const at = Date.parse(date);
+        if (Number.isFinite(at)) entries.push({ at, date, sourceId: '' });
+      }
+    }
+    for (const booking of data.bookings) {
+      if (booking.accounts.some(account => target.destinationAccounts.includes(account)) ||
+          (!booking.accounts.length && booking.publishingProfileId === target.id)) {
+        const at = Date.parse(booking.date);
+        if (Number.isFinite(at)) entries.push({ at, date: booking.date, sourceId: booking.sourceId || '' });
+      }
+    }
+    return entries;
+  }
+
+  function usedSlots(target) {
+    return bookedEntries(target).map(item => item.date);
+  }
+
+  function freeSlots(profile, target) {
+    const days = profile.publish.queueDays ?? BACKLOG_DAYS;
+    return openSlots(profile.publish.times, usedSlots(target), now(), days);
+  }
+
+  function postingSlot(profile, target) {
+    return freeSlots(profile, target)[0] || null;
+  }
+
+  /** Returns { keepGoing, scheduled, halted }; when keepGoing is false, remaining clips stay in the Library. */
+  async function schedule(id, profile, clips, current, target, sourceId = '') {
+    const run = record(id);
+    const queueDays = profile.publish.queueDays ?? BACKLOG_DAYS;
+    let scheduled = 0;
     const report = message => {
       if (!current.stopping) {
         run.lastError = message;
         log(id, 'error', message);
       }
-      return false;
+      return { keepGoing: false, scheduled, halted: true };
     };
     const platforms = profile.publish.platforms;
     const names = platforms.map(platform => platformNames[platform] || platform).join(', ');
+    const preferSpread = profile.publish.fillDaily === true && Boolean(sourceId);
+    const pendingFor = clip => data.bookings.find(item => item.pending && item.clipId === clip.id && item.profileId === id &&
+      item.publishingProfileId === target.id && Date.parse(item.date) > now() + RETRY_SLOT_LEAD_MS);
+    const freshCount = clips.filter(clip => !pendingFor(clip)).length;
+    const plannedSlots = preferSpread && freshCount > 0
+      ? chooseSpreadSlots(freeSlots(profile, target), bookedEntries(target), freshCount, sourceId, { preferSpread: true })
+      : [];
+    let plannedIndex = 0;
     for (const clip of clips) {
-      if (current.stopping) return false;
-      const prior = data.bookings.find(item => item.pending && item.clipId === clip.id && item.profileId === id &&
-        item.publishingProfileId === target.id && Date.parse(item.date) > now() + RETRY_SLOT_LEAD_MS);
-      const slot = prior ? new Date(prior.date) : postingSlot(profile, target);
+      if (current.stopping) return { keepGoing: false, scheduled, halted: true };
+      const prior = pendingFor(clip);
+      const planned = !prior && preferSpread ? plannedSlots[plannedIndex++] || null : null;
+      const slot = prior ? new Date(prior.date) : (planned || postingSlot(profile, target));
       if (!slot) {
-        log(id, 'warn', 'The next seven days of posting times are booked. The remaining clips are in the Library.');
-        return false;
+        log(id, 'warn', queueDays === BACKLOG_DAYS
+          ? 'The next seven days of posting times are booked. The remaining clips are in the Library.'
+          : `All posting times for the next ${plural(queueDays, 'day')} are booked. The remaining clips are in the Library.`);
+        return { keepGoing: false, scheduled, halted: false };
       }
       const reservation = slot.toISOString();
       const reserved = prior || { date: reservation, accounts: target.destinationAccounts, clipId: clip.id, profileId: id,
-        publishingProfileId: target.id, pending: true };
+        publishingProfileId: target.id, ...(sourceId && { sourceId }), pending: true };
       progress(id, { status: 'publishing', step: `Scheduling “${clip.title}”`, detail: `${when(slot)} · ${names}` });
       if (!prior) data.bookings.push(reserved);
       let dates = [];
       let bookings;
       try {
         await save();
-        if (current.stopping) return false;
+        if (current.stopping) return { keepGoing: false, scheduled, halted: true };
         const published = await publish(clip.id, platforms, { title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost },
           target.id, slot.toISOString().replace(/\.\d{3}Z$/, 'Z'), target.connectionId);
         dates = published?.scheduledDates ?? [reservation];
@@ -555,12 +1103,13 @@ function createAutomation({
         data.bookings.push(...confirmed.filter(item => Date.parse(item.date) > cutoff));
         await save();
       }
+      scheduled++;
       const upcoming = dates.filter(date => Date.parse(date) > now());
       log(id, 'ok', upcoming.length
         ? `Scheduled “${clip.title}” for ${upcoming.map(when).join(', ')} on ${names}.`
         : `Zernio already accepted “${clip.title}” on ${names}.`);
     }
-    return true;
+    return { keepGoing: true, scheduled, halted: false };
   }
 
   async function execute(id) {
@@ -602,6 +1151,7 @@ function createAutomation({
         }
       } finally {
         if (!profile) live.delete(id);
+        else void refreshInsights(id);
         emit();
       }
     }
@@ -611,6 +1161,9 @@ function createAutomation({
 
   async function list() {
     await load();
+    const unread = data.profiles.filter(profile => state(profile.id).insights === undefined);
+    for (const profile of unread) state(profile.id).insights = null;
+    await Promise.all(unread.map(profile => refreshInsights(profile.id)));
     return snapshot();
   }
 
@@ -627,6 +1180,9 @@ function createAutomation({
       const target = (await accounts()).profiles.find(item => item.id === profile.publish.profileId);
       if (input.publish.connectionId && target?.connectionId !== input.publish.connectionId) {
         fail('The publishing account changed. Refresh the profiles and review the destinations before saving.');
+      }
+      if (profile.publish.learn && (target?.needsKey || !target?.accounts?.youtube)) {
+        fail('Connect a YouTube account in Publishing before turning on performance.');
       }
       if (Object.keys(target?.accounts || {}).length) profile.publish.accountIds = destinationIds(profile, target);
     }
@@ -649,6 +1205,9 @@ function createAutomation({
     if (previous && run.enabled && !state(profile.id).running && previous.repeatHours !== profile.repeatHours) {
       if (profile.repeatHours) arm(profile.id, Date.parse(run.lastRunAt || new Date(now()).toISOString()) + profile.repeatHours * HOUR_MS);
     }
+    state(profile.id).learningError = '';
+    armLearning(RESUME_DELAY_MS);
+    await refreshInsights(profile.id);
     return snapshot();
   }
 
@@ -717,12 +1276,17 @@ function createAutomation({
     return snapshot();
   }
 
-  /** Window closed or app quitting: stop work but keep each profile's on/off choice for next time. */
+  /**
+   * Window closed or app quitting: stop work but keep each profile's on/off choice for next time.
+   * Resolves (never rejects) once the settings are written, so quitting can wait for the save.
+   */
   function suspend() {
     suspended = true;
-    if (!data) return;
+    clearTimer(learningTimer);
+    learningTimer = null;
+    if (!data) return Promise.resolve();
     for (const profile of data.profiles) void halt(profile.id, { disable: false });
-    void save().catch(() => {});
+    return save().catch(() => {});
   }
 
   /** On launch: profiles that were on carry on, starting with any run that came due while the app was closed. */
@@ -737,6 +1301,7 @@ function createAutomation({
       arm(profile.id, Math.max(due, now() + RESUME_DELAY_MS));
       log(profile.id, 'info', `Autopilot is on. Next run ${when(run.nextRunAt)}.`);
     }
+    armLearning(RESUME_DELAY_MS);
     emit();
   }
 
@@ -751,12 +1316,80 @@ function createAutomation({
     }
   }
 
+  async function revertOptimization(id, decisionId) {
+    await load();
+    const profile = find(id);
+    if (!profile) fail('That autopilot profile no longer exists.');
+    if (state(id).running) fail('Stop this autopilot before reverting an optimization change.');
+    const run = record(id);
+    const { state: nextState, restore, decision } = revertDecision(run.optimization, decisionId, now());
+    const previousState = run.optimization;
+    const previousValue = profile[restore.field];
+    const previousUpdated = profile.updatedAt;
+    run.optimization = nextState;
+    profile[restore.field] = restore.value;
+    profile.updatedAt = new Date(now()).toISOString();
+    log(id, 'info', `Reverted auto-optimize change back to ${decision.fromLabel}.`);
+    try { await save(); }
+    catch (error) {
+      run.optimization = previousState;
+      profile[restore.field] = previousValue;
+      profile.updatedAt = previousUpdated;
+      throw error;
+    }
+    await refreshInsights(id);
+    emit();
+    return snapshot();
+  }
+
+  async function rescheduleBooking({ clipId, accountId, previousScheduleDate = null, scheduleDate = null, status = 'scheduled' } = {}) {
+    await load();
+    if (!clipId) return false;
+    const nextDate = status === 'published' ? new Date(now()).toISOString() : scheduleDate;
+    if (!nextDate || !Number.isFinite(Date.parse(nextDate))) return false;
+    let changed = false;
+    const touchedProfiles = new Set();
+    for (const booking of data.bookings) {
+      const sameAccount = !accountId || !booking.accounts?.length || booking.accounts.includes(accountId);
+      if (booking.clipId !== clipId || !sameAccount) continue;
+      if (booking.date !== nextDate || booking.pending) {
+        booking.date = nextDate;
+        booking.pending = false;
+        changed = true;
+        if (booking.profileId) touchedProfiles.add(booking.profileId);
+      }
+    }
+    // Also update legacy pre-booking slot lists when no per-clip booking matched.
+    if (!changed && previousScheduleDate && Number.isFinite(Date.parse(previousScheduleDate))) {
+      const prevMinute = Math.floor(Date.parse(previousScheduleDate) / 60_000);
+      for (const profile of data.profiles) {
+        const accountIds = Object.values(profile.publish?.accountIds || {});
+        if (accountId && accountIds.length && !accountIds.includes(accountId)) continue;
+        const run = record(profile.id);
+        const index = run.slots.findIndex(date => Math.floor(Date.parse(date) / 60_000) === prevMinute);
+        if (index >= 0) {
+          run.slots[index] = nextDate;
+          changed = true;
+          touchedProfiles.add(profile.id);
+        }
+      }
+    }
+    if (!changed) return false;
+    await save();
+    for (const profileId of touchedProfiles) await refreshInsights(profileId);
+    emit();
+    return true;
+  }
+
   const active = () => Boolean(data?.profiles.some(profile => record(profile.id).enabled || state(profile.id).running));
 
   return {
-    list, save: input => change(saveProfile, input), start: id => change(start, id),
-    stop: id => change(stop, id), remove: id => change(remove, id), suspend, resume, onJobLog, active
+    list, syncLearning, save: input => change(saveProfile, input), start: id => change(start, id),
+    stop: id => change(stop, id), remove: id => change(remove, id),
+    revertOptimization: (id, decisionId) => change(revertOptimization, id, decisionId),
+    rescheduleBooking: update => change(rescheduleBooking, update),
+    suspend, resume, onJobLog, active
   };
 }
 
-module.exports = { createAutomation, checkProfile, channelUrl, nextSlot, engineMessage };
+module.exports = { createAutomation, checkProfile, channelUrl, defaultPostingTimes, nextSlot, openSlots, chooseSpreadSlots, engineMessage };

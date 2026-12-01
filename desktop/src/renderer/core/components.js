@@ -42,9 +42,14 @@ export function setBusy(btn, busy, label) {
   }
 }
 
-/** chip('3 ready', { kind: 'ready'|'ok'|'warn'|'bad', icon, dot, media, small }) */
-export function chip(text, { kind, icon: iconName, fill, dot, media, small, title } = {}) {
-  const classes = ['chip', kind && 'chip--' + kind, dot && 'chip--dot', media && 'chip--media', small && 'chip--sm'].filter(Boolean).join(' ');
+/**
+ * chip('3 ready', { kind, icon, dot, live, media, small })
+ * kind: 'ready' (blue) | 'scheduled' (violet) | 'ok' (green) | 'warn' (amber) | 'bad' (red); none is grey.
+ * live: the dot pulses, for work happening right now.
+ */
+export function chip(text, { kind, icon: iconName, fill, dot, live, media, small, title } = {}) {
+  const classes = ['chip', kind && 'chip--' + kind, dot && 'chip--dot', live && 'chip--live', media && 'chip--media', small && 'chip--sm']
+    .filter(Boolean).join(' ');
   return h('span', { class: classes, title }, iconName && icon(iconName, { fill }), text !== undefined && text !== '' && h('span', { text }));
 }
 

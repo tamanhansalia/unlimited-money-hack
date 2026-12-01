@@ -53,39 +53,39 @@
     position: relative; display: block; width: 100%; align-self: start;
     aspect-ratio: 9 / 16; padding: 0;
     border-radius: 21px; overflow: hidden;
-    text-align: left;
+    text-align: left; user-select: none;
     /* Use white over imagery. */
     color: #fff;
     content-visibility: auto; contain-intrinsic-size: auto 160px auto 285px;
     transition: transform var(--d) var(--ease), box-shadow var(--d) var(--ease), border-color var(--d) var(--ease);
   }
-  .src-tile:hover, .src-tile:focus-visible { transform: translateY(-4px); border-color: var(--stroke-2); box-shadow: var(--hi), var(--shadow-2); }
+  .src-tile:hover, .src-tile:focus-visible { transform: translateY(-4px); border-color: color-mix(in oklab, var(--accent) 52%, var(--stroke-2)); box-shadow: var(--hi), var(--shadow-2); }
   .src-tile:active { transform: translateY(-2px) scale(0.985); }
 
   .src-tile__media { position: absolute; inset: 0; }
   .src-tile .poster { -webkit-user-drag: none; transition: opacity 0.4s var(--ease), transform 0.7s var(--ease); }
   .src-tile:hover .poster, .src-tile:focus-visible .poster { transform: scale(1.04); }
-  .src-tile__scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 5, 5, 0.45) 0%, rgba(5, 5, 5, 0) 24%, rgba(5, 5, 5, 0) 46%, rgba(5, 5, 5, 0.88) 100%); }
+  .src-tile__scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 5, 5, 0.52) 0%, rgba(5, 5, 5, 0) 26%, rgba(5, 5, 5, 0.14) 56%, rgba(5, 5, 5, 0.92) 100%); }
 
   .src-tile__status, .src-tile__pos { position: absolute; top: 9.5px; }
   .src-tile__status { left: 9.5px; }
   .src-tile__pos { right: 9.5px; }
   /* Many tiles on screen: drop the chip blur from ui.css and use a denser fill instead. */
-  .src-tile .chip--media { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(8, 8, 8, 0.62); }
-  .src-tile__status .chip--ok::before { background: color-mix(in srgb, var(--ok) 55%, white); }
-  .src-tile__status .chip--ready::before { background: color-mix(in srgb, var(--accent) 55%, white); }
+  .src-tile .chip--media { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(8, 8, 8, 0.66); }
+  .src-tile__status .chip--ok::before { background: var(--ok); }
+  .src-tile__status .chip--ready::before { background: var(--accent); }
 
   .src-tile__play {
     position: absolute; left: 50%; top: 44%;
-    display: grid; place-items: center; width: 48px; height: 48px; margin: -30px 0 0 -30px;
-    border-radius: 50%; font-size: 21.5px; color: #101010;
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 9.5px 25.5px -8px rgba(0, 0, 0, 0.6);
-    opacity: 0; transform: scale(0.6); pointer-events: none;
+    display: grid; place-items: center; width: 48px; height: 48px;
+    border-radius: 50%; font-size: 21.5px; color: var(--btn-fg);
+    background: color-mix(in oklab, var(--accent-solid) 92%, white 8%);
+    box-shadow: 0 9.5px 25.5px -6px rgba(36, 99, 235, 0.65), 0 2px 8px rgba(0, 0, 0, 0.5);
+    opacity: 0; transform: translate(-50%, -50%) scale(0.6); pointer-events: none;
     transition: opacity var(--d) var(--ease), transform var(--d-slow) var(--spring);
   }
   .src-tile__play .ph-fill { margin-left: 2.5px; }
-  .src-tile:hover .src-tile__play, .src-tile:focus-visible .src-tile__play { opacity: 1; transform: scale(1); }
+  .src-tile:hover .src-tile__play, .src-tile:focus-visible .src-tile__play { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 
   .src-tile__info { position: absolute; inset: auto 0 0 0; display: grid; gap: 4px; padding: 11px 12px 12px; }
   .src-tile__title { font-size: 13.5px; font-weight: 600; line-height: 1.28; letter-spacing: -0.015em; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5); }

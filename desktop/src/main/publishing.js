@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const { openAsBlob } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
+const { youtubeIdFromUrl } = require('./library');
 
 const SUPPORTED = ['youtube', 'instagram', 'facebook', 'twitter'];
 const API = 'https://zernio.com/api/v1';
@@ -13,6 +14,10 @@ const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const REQUEST_MS = 120_000;
 const PUBLISH_NOW_MS = 15 * 60_000; // publishNow uploads to the platform inside the request
 const UPLOAD_MS = 30 * 60_000;
+const ANALYTICS_MS = 12_000;
+const HISTORY_DAYS = 90;
+const HISTORY_PAGE = 50;
+const HISTORY_PAGES = 4;
 const IDEMPOTENCY_MS = 24 * 60 * 60_000;
 const FACEBOOK_REEL_SECONDS = 60;
 const X_LIMIT = 280;
@@ -67,7 +72,8 @@ async function call(key, endpoint, { method = 'GET', body, headers = {}, timeout
     });
   } catch (cause) {
     // The request may still have reached Zernio, so callers keep their idempotency key.
-    throw new Error(cause?.name === 'TimeoutError' ? 'Zernio did not answer in time. The post may still be processing.'
+    throw new Error(cause?.name === 'TimeoutError' ? 'Zernio did not answer in time. ' +
+      (method === 'POST' && endpoint === '/posts' ? 'The post may still be processing.' : 'Try again.')
       : 'Could not reach Zernio. Check your internet connection and try again.');
   }
   const data = await response.json().catch(() => ({}));
@@ -97,15 +103,21 @@ async function upload(key, video) {
   return publicUrl;
 }
 
-/** YouTube allows 100 characters per tag and 500 in total. */
+/** YouTube counts the separating commas and quotes around tags that contain spaces. */
 function youtubeTags(value) {
   const tags = [];
+  const used = new Set();
   let total = 0;
-  for (const tag of String(value || '').split(',').map(item => item.trim()).filter(Boolean)) {
-    if (tag.length > 100 || tags.some(item => item.toLowerCase() === tag.toLowerCase())) continue;
-    if (total + tag.length > YOUTUBE_TAGS) break;
+  const terms = (Array.isArray(value) ? value : [value]).filter(item => typeof item === 'string').flatMap(item => item.split(','));
+  for (const term of terms) {
+    const tag = term.trim().replace(/^#+\s*/, '').replace(/\s+/g, ' ');
+    const key = tag.toLowerCase().replace(/(?<=[\p{L}\p{N}])\s*[-‐‑–—]\s*(?=[\p{L}\p{N}])/gu, ' ');
+    if (!tag || tag.length > 100 || used.has(key)) continue;
+    const cost = tag.length + Number(tags.length > 0) + (tag.includes(' ') ? 2 : 0);
+    if (total + cost > YOUTUBE_TAGS) break;
     tags.push(tag);
-    total += tag.length;
+    used.add(key);
+    total += cost;
   }
   return tags;
 }
@@ -145,17 +157,21 @@ async function clipDuration(file, id) {
   }
 }
 
-function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveClip, listClips }) {
+function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveClip, listClips, notifyJobs = () => {} }) {
   const profilesFile = path.join(storage, 'publishing-profiles.json');
   const receiptDir = path.join(storage, 'publish-receipts');
   let operations = Promise.resolve();
   let receiptOperations = Promise.resolve();
+  const sending = new Map();
+  const checkedPosts = new Map();
 
   // Local receipt identity follows the clip and external account, including across credential rotation.
   const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
   const receiptKey = (platform, accountId) => `${platform}:${accountId}`;
+  const jobKey = (clipId, destination) => JSON.stringify([clipId, destination]);
   const receiptFile = version => path.join(receiptDir, `destinations-${digest(version)}.json`);
   const legacyReceipt = (version, key, profileId) => path.join(receiptDir, `${digest([...version, key, profileId])}.json`);
+  const clipVersion = clip => [engineDir, clip.id, clip.fileSizeBytes, clip.updatedAt, SERVICE];
 
   function withReceipts(operation) {
     const result = receiptOperations.then(operation);
@@ -180,13 +196,98 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     });
   }
 
-  function saveReceipt(file, destination, receipt) {
+  function saveReceipt(file, destination, receipt, activity) {
     return withReceipts(async () => {
       const saved = await readJson(file) || {};
       // A null entry also prevents a superseded legacy receipt from being imported again.
       saved[destination] = receipt;
+      if (activity) (saved.jobs ||= {})[destination] = activity;
       await saveJson(file, saved);
     });
+  }
+
+  async function publishingJobs(refreshProvider = false) {
+    const files = new Set(await fs.readdir(receiptDir).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }));
+    const profiles = (await loadProfiles()).profiles.filter(profile => profile.service === SERVICE);
+    const needsLegacy = [...files].some(name => /^[a-f0-9]{64}\.json$/.test(name));
+    const credentialsById = new Map();
+    async function forProfile(profile) {
+      if (!credentialsById.has(profile.id)) credentialsById.set(profile.id, credentials(profile).catch(() => null));
+      return credentialsById.get(profile.id);
+    }
+    const rows = new Map();
+    const readStored = file => files.has(path.basename(file)) ? readJson(file) : null;
+    for (const clip of await listClips()) {
+      const version = clipVersion(clip);
+      const saved = await readStored(receiptFile(version)) || {};
+      const attempts = saved.jobs || {};
+      const sources = new Map([...new Set([...Object.keys(saved), ...Object.keys(attempts)])]
+        .filter(key => key.includes(':')).map(key => [key, saved[key]]));
+      if (needsLegacy) {
+        for (const profile of profiles) {
+          const auth = await forProfile(profile);
+          if (!auth) continue;
+          const older = await readStored(legacyReceipt(version, auth.key, auth.zernioProfileId));
+          for (const [platform, receipt] of Object.entries(older || {})) {
+            const account = receipt.accountId || receipt.body?.platforms?.[0]?.accountId || (profile.accountPins || profile.accounts)?.[platform];
+            const key = receiptKey(platform, account);
+            if (account && !sources.has(key)) sources.set(key, receipt);
+          }
+        }
+      }
+      for (const [destination, receipt] of sources) {
+        const [platform, accountId] = destination.split(':');
+        const attempt = attempts[destination];
+        if (!SUPPORTED.includes(platform) || !accountId || (!receipt && !attempt)) continue;
+        const profile = profiles.find(item => item.accounts?.[platform] === accountId);
+        const id = jobKey(clip.id, destination);
+        const observed = checkedPosts.get(receipt?.id);
+        rows.set(id, {
+          id, clipId: clip.id, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId,
+          title: attempt?.title || clip.title || clip.id, destination: attempt?.destination || profile?.destinations?.[platform] || '',
+          status: receipt?.status || (receipt ? 'unconfirmed' : 'failed'),
+          scheduleDate: receipt?.scheduleDate || attempt?.scheduleDate || null,
+          postId: receipt?.id || '', updatedAt: attempt?.updatedAt || receipt?.createdAt || clip.createdAt || clip.updatedAt,
+          error: attempt?.error || '', ...observed
+        });
+      }
+    }
+
+    let warning = '';
+    if (refreshProvider === true) {
+      const recent = [...rows.values()].filter(row => row.postId && !sending.has(row.id))
+        .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
+      for (let index = 0; index < recent.length; index += 4) {
+        await Promise.all(recent.slice(index, index + 4).map(async row => {
+          const profile = profiles.find(item => item.accounts?.[row.platform] === row.accountId);
+          const auth = profile && await forProfile(profile);
+          try {
+            if (!auth) throw new Error('The publishing profile is unavailable.');
+            const { data } = await call(auth.key, '/posts/' + encodeURIComponent(row.postId), { timeout: ANALYTICS_MS });
+            const { post } = data;
+            const target = post?.platforms?.find(item => item.platform === row.platform &&
+              (item.accountId?._id || item.accountId) === row.accountId);
+            if (!target) throw new Error('Unexpected Zernio destination.');
+            const status = ['published', 'failed', 'cancelled'].includes(target.status) ? target.status : post.status;
+            if (!['draft', 'scheduled', 'publishing', 'published', 'failed', 'cancelled'].includes(status)) return;
+            const date = target.scheduledFor || post.scheduledFor;
+            const observed = {
+              status, scheduleDate: Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : row.scheduleDate,
+              error: String(target.errorMessage || '').replaceAll(auth.key, '[redacted]').slice(0, 240)
+            };
+            checkedPosts.set(row.postId, observed);
+            Object.assign(row, observed);
+          } catch {
+            warning = 'Some posts could not be checked in Zernio. Their last known status is shown.';
+          }
+        }));
+      }
+    }
+    for (const [id, job] of sending) rows.set(id, { ...rows.get(id), ...job });
+    return { jobs: [...rows.values()], warning };
   }
 
   async function encryptKey(key) {
@@ -370,12 +471,157 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     const legacy = new Set(files.filter(name => /^[a-f0-9]{64}\.json$/.test(name)));
     if (!legacy.size) return;
     for (const clip of await listClips()) {
-      const version = [engineDir, clip.id, clip.fileSizeBytes, clip.updatedAt, SERVICE];
+      const version = clipVersion(clip);
       const previous = legacyReceipt(version, key, zernioProfileId);
       if (legacy.has(path.basename(previous))) {
         await loadReceipts(receiptFile(version), previous, profile.accountPins || profile.accounts || {}, digest([key]));
       }
     }
+  }
+
+  async function youtubeLearning(profileId, expectedAccountId, clips) {
+    const { key, zernioProfileId, accountId } = await withProfiles(async registry => {
+      const profile = findProfile(registry, profileId);
+      const accountId = profile.accounts?.youtube;
+      if (!accountId || accountId !== expectedAccountId) {
+        throw new Error('Review the YouTube publishing destination and save this Autopilot before syncing.');
+      }
+      return { ...await credentials(profile), accountId };
+    });
+    const posts = [];
+    for (const clip of clips) {
+      const version = clipVersion(clip);
+      const current = await readJson(receiptFile(version));
+      const destination = receiptKey('youtube', accountId);
+      const receipt = current && Object.hasOwn(current, destination) ? current[destination]
+        : (await readJson(legacyReceipt(version, key, zernioProfileId)))?.youtube;
+      const knownAccount = receipt?.accountId || receipt?.body?.platforms?.[0]?.accountId;
+      if (typeof receipt?.id !== 'string' || !receipt.id || (knownAccount && knownAccount !== accountId)) continue;
+      posts.push({
+        postId: receipt.id, clipId: clip.id, title: clip.title, sourceKey: clip.source?.key || '',
+        startSec: clip.startSec, endSec: clip.endSec, durationSec: clip.durationSec,
+        hookText: clip.hookText, hookShown: clip.hookShown, subtitleStyle: clip.subtitleStyle, layout: clip.layout,
+        createdAt: clip.createdAt ? new Date(clip.createdAt).toISOString() : null, scheduledAt: receipt.scheduleDate
+      });
+    }
+    return {
+      posts,
+      async checkAccess() {
+        const { status, data } = await readYoutubeAnalytics(key, accountId, { limit: '1' });
+        if (status !== 202 && !Array.isArray(data.posts)) throw new Error('Zernio returned an unexpected analytics response.');
+      },
+      readPerformance: id => youtubePerformance(key, accountId, id),
+      async readRetention(videoId) {
+        if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Could not identify the published YouTube Short.');
+        const query = new URLSearchParams({ accountId, videoId });
+        let response;
+        try {
+          response = await call(key, '/analytics/youtube/video-retention?' + query, { timeout: ANALYTICS_MS });
+        } catch (error) {
+          if (error.code === 'youtubeanalyticsscope_missing' || error.status === 412) {
+            throw new Error('Reconnect YouTube in Zernio with Analytics access to measure audience retention.');
+          }
+          throw error;
+        }
+        const { data, status } = response;
+        if (status === 202) return null;
+        if (data.accountId !== accountId || data.videoId !== videoId || !Array.isArray(data.retentionCurve)) {
+          throw new Error('Could not verify the YouTube audience retention data for this Short.');
+        }
+        return { durationSec: data.durationSeconds, points: data.retentionCurve };
+      }
+    };
+  }
+
+  /**
+   * The channel's own YouTube posts from the last 90 days, including ones published outside Zernio, as
+   * { publishedAt, views, durationSec }. Autopilot learns posting times from them. Read-only.
+   */
+  async function youtubeHistory(profileId, expectedAccountId) {
+    const { key, accountId } = await withProfiles(async registry => {
+      const profile = findProfile(registry, profileId);
+      const accountId = profile.accounts?.youtube;
+      if (!accountId || accountId !== expectedAccountId) {
+        throw new Error('Review the YouTube publishing destination and save this Autopilot again.');
+      }
+      return { ...await credentials(profile), accountId };
+    });
+    const fromDate = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const posts = [];
+    for (let page = 1; page <= HISTORY_PAGES; page++) {
+      const { status, data } = await readYoutubeAnalytics(key, accountId,
+        { source: 'all', fromDate, view: 'summary', sortBy: 'date', limit: String(HISTORY_PAGE), page: String(page) });
+      if (status === 202) {
+        if (page === 1) throw new Error('Zernio is still syncing your YouTube history.');
+        break; // Partial pages arrived; use what is ready.
+      }
+      if (!Array.isArray(data.posts)) throw new Error('Zernio returned an unexpected analytics response.');
+      for (const item of data.posts) {
+        const post = historyPost(item, accountId);
+        if (post) posts.push(post);
+      }
+      if (data.posts.length < HISTORY_PAGE) break;
+    }
+    return posts;
+  }
+
+  function historyPost(item, accountId) {
+    if (!item || typeof item !== 'object' || (item.status && item.status !== 'published')) return null;
+    const youtube = Array.isArray(item.platformAnalytics)
+      ? item.platformAnalytics.find(entry => entry?.platform === 'youtube') : null;
+    if (youtube && (youtube.accountId !== accountId || (youtube.status && youtube.status !== 'published'))) return null;
+    const metrics = youtube?.analytics || item.analytics;
+    const publishedAt = youtube?.publishedAt || item.publishedAt;
+    const views = metrics?.views;
+    if (!Number.isSafeInteger(views) || views < 0 || !Number.isFinite(Date.parse(publishedAt))) return null;
+    const duration = metrics?.videoDurationSeconds;
+    return { publishedAt: new Date(publishedAt).toISOString(), views,
+      durationSec: Number.isFinite(duration) && duration > 0 ? duration : null };
+  }
+
+  async function readYoutubeAnalytics(key, accountId, filter) {
+    const query = new URLSearchParams({ ...filter, accountId, platform: 'youtube' });
+    try {
+      return await call(key, '/analytics?' + query, { timeout: ANALYTICS_MS });
+    } catch (error) {
+      if (error.code === 'analytics_addon_required' || error.status === 402) {
+        throw new Error('Enable Analytics for this account in Zernio, then sync again.');
+      }
+      throw error;
+    }
+  }
+
+  async function youtubePerformance(key, accountId, postId) {
+    let response;
+    try {
+      response = await readYoutubeAnalytics(key, accountId, { postId });
+    } catch (error) {
+      if (error.status === 424) return { status: 'failed' };
+      if (error.status === 404) return { status: 'pending' };
+      throw error;
+    }
+    const { data, status } = response;
+    if (status === 202) return { status: 'pending' };
+    if (['failed', 'cancelled'].includes(data.status)) return { status: 'failed' };
+    const youtube = Array.isArray(data.platformAnalytics) && data.platformAnalytics.find(item =>
+      item?.platform === 'youtube' && item.accountId === accountId);
+    if (!youtube || youtube.status !== 'published') {
+      throw new Error('Could not verify the YouTube account for this Zernio post.');
+    }
+    const videoId = /^[\w-]{11}$/.test(youtube.platformPostId || '') ? youtube.platformPostId
+      : youtubeIdFromUrl(youtube.platformPostUrl);
+    const publishedAt = youtube.publishedAt || data.publishedAt;
+    const metrics = youtube.analytics;
+    const syncStatus = youtube.syncStatus || data.syncStatus;
+    const synced = !syncStatus || syncStatus === 'synced';
+    const validCount = value => Number.isSafeInteger(value) && value >= 0;
+    if (!videoId || !Number.isFinite(Date.parse(publishedAt)) || !synced || !validCount(metrics?.views) ||
+        !Number.isFinite(Date.parse(metrics?.lastUpdated))) return { status: 'pending', videoId, publishedAt };
+    return {
+      status: 'published', videoId, publishedAt, measuredAt: metrics.lastUpdated,
+      metrics: { views: metrics.views, likes: validCount(metrics.likes) ? metrics.likes : null,
+        comments: validCount(metrics.comments) ? metrics.comments : null }
+    };
   }
 
   function readPost(post, { platform, accountId }, { existing = false, waiting = false, scheduleDate = null } = {}) {
@@ -434,7 +680,7 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     if (scheduleDate !== null && (typeof scheduleDate !== 'string' || !(Date.parse(scheduleDate) > Date.now() + 5 * 60_000))) {
       throw new Error('Choose a posting time at least five minutes from now.');
     }
-    const { key, zernioProfileId, platforms, accounts, accountPins } = await withProfiles(async registry => {
+    const { key, zernioProfileId, platforms, accounts, accountPins, labels } = await withProfiles(async registry => {
       const profile = findProfile(registry, profileId);
       if (!automated && (profile.id !== registry.activeId || profile.connectionId !== connectionId)) {
         throw new Error('Your publishing profile changed. Review the destinations and confirm again.');
@@ -443,7 +689,7 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
         throw new Error('The publishing profile changed during this run. Review the destinations before starting Autopilot again.');
       }
       return { ...await credentials(profile), platforms: profile.platforms || [], accounts: profile.accounts || {},
-        accountPins: profile.accountPins || profile.accounts || {} };
+        accountPins: profile.accountPins || profile.accounts || {}, labels: profile.destinations || {} };
     });
     if (!Array.isArray(requested) || !requested.length || requested.some(p => !platforms.includes(p) || !accounts[p])) {
       throw new Error('Select a connected platform.');
@@ -471,14 +717,19 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     for (const platform of destinations) {
       const accountId = accounts[platform];
       const destination = { platform, accountId };
-      const store = async receipt => {
+      const keyForAccount = receiptKey(platform, accountId);
+      const idForJob = jobKey(id, keyForAccount);
+      const activity = { title, destination: labels[platform] || '', scheduleDate, updatedAt: Date.now() };
+      const store = async (receipt, error = '') => {
         receipts[platform] = receipt;
-        await saveReceipt(fileName, receiptKey(platform, accountId), receipt);
+        await saveReceipt(fileName, keyForAccount, receipt, { ...activity, error });
       };
       let receipt = receipts[platform];
       const scheduled = ['publishing', 'scheduled'].includes(receipt?.status);
       const check = receipt?.id && (!receipt.accepted || receipt.checkAccount || (scheduled && !(Date.parse(receipt.scheduleDate) > Date.now())));
       if (receipt?.accepted && !check) continue;
+      sending.set(idForJob, { id: idForJob, clipId: id, platform, accountId, status: 'sending', ...activity, error: '' });
+      notifyJobs();
       let newSubmission = false;
       try {
         if (receipt && !check && (!receipt.createdAt || !receipt.body?.externalId)) {
@@ -505,13 +756,19 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
             ? 'X is waiting for funds. Add funds in Zernio Billing, then retry to check the same post.'
             : 'Zernio is still processing this post. Retry to check its status.');
         }
+        checkedPosts.delete(post.id);
         await store({ ...post, accepted: true });
       } catch (error) {
         // A read error or a rejection of a replay does not settle the original submission.
-        if (error.terminal || (newSubmission && error.rejected)) await store(null);
+        const message = String(error.message || '').replaceAll(key, '[redacted]').slice(0, 240);
+        if (error.terminal || (newSubmission && error.rejected)) await store(null, message);
+        else await store(receipts[platform] || null, message).catch(() => {});
         const sent = destinations.filter(name => receipts[name]?.accepted);
         throw Object.assign(new Error(platform + ': ' + error.message + (sent.length ? ' Already accepted: ' + sent.join(', ') + '.' : '')),
           scheduleInfo());
+      } finally {
+        sending.delete(idForJob);
+        notifyJobs();
       }
     }
     try { await moveClip(id, 'ready', 'completed'); }
@@ -523,9 +780,111 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     return { message: message + destinations.join(', ') + '.', ...result };
   }
 
+  async function reschedulePublishingJob({ clipId, platform, accountId, postId, scheduleDate = null, publishNow = false } = {}) {
+    if (typeof clipId !== 'string' || !clipId.trim() || !SUPPORTED.includes(platform) ||
+        typeof accountId !== 'string' || !accountId.trim() || typeof postId !== 'string' || !postId.trim()) {
+      throw new Error('The reschedule request is incomplete.');
+    }
+    const immediate = publishNow === true;
+    let requestedSchedule = null;
+    if (!immediate) {
+      const targetMs = typeof scheduleDate === 'string' ? Date.parse(scheduleDate) : NaN;
+      if (!Number.isFinite(targetMs) || !(targetMs > Date.now() + 5 * 60_000)) {
+        throw new Error('Choose a posting time at least five minutes from now.');
+      }
+      requestedSchedule = new Date(targetMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+    const { key, zernioProfileId, accountPins, label } = await withProfiles(async registry => {
+      const profile = registry.profiles.find(item => item.service === SERVICE && item.accounts?.[platform] === accountId) ||
+        registry.profiles.find(item => item.service === SERVICE && item.accountPins?.[platform] === accountId);
+      if (!profile) throw new Error('The publishing profile for this destination is no longer connected.');
+      return {
+        ...await credentials(profile),
+        accountPins: profile.accountPins || profile.accounts || {},
+        label: profile.destinations?.[platform] || ''
+      };
+    });
+    const clip = (await listClips()).find(item => item.id === clipId);
+    if (!clip) throw new Error('That clip is no longer in your library.');
+    const version = clipVersion(clip);
+    const fileName = receiptFile(version);
+    const credential = digest([key]);
+    const keyForAccount = receiptKey(platform, accountId);
+    const saved = await loadReceipts(fileName, legacyReceipt(version, key, zernioProfileId), accountPins, credential);
+    const receipt = saved[keyForAccount];
+    const attempt = saved.jobs?.[keyForAccount];
+    if (!receipt || receipt.id !== postId) {
+      throw new Error('Could not find the saved Zernio post for this clip. Refresh status and try again.');
+    }
+    const observed = checkedPosts.get(postId);
+    const knownStatus = observed?.status || receipt.status;
+    if (knownStatus === 'published') throw new Error('This post has already been published and cannot be rescheduled.');
+    const idForJob = jobKey(clipId, keyForAccount);
+    if (knownStatus === 'publishing' || sending.has(idForJob)) throw new Error('This post is already being published.');
+
+    const previousScheduleDate = observed?.scheduleDate || receipt.scheduleDate || attempt?.scheduleDate || null;
+    const title = attempt?.title || clip.title || clip.id;
+    const destinationLabel = attempt?.destination || label;
+    const destination = { platform, accountId };
+    sending.set(idForJob, {
+      id: idForJob, clipId, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId, postId,
+      title, destination: destinationLabel, status: immediate ? 'publishing' : 'sending',
+      scheduleDate: immediate ? previousScheduleDate : requestedSchedule, updatedAt: Date.now(), error: ''
+    });
+    notifyJobs();
+    try {
+      const body = immediate
+        ? { publishNow: true, isDraft: false }
+        : { scheduledFor: requestedSchedule, isDraft: false };
+      const response = await call(key, '/posts/' + encodeURIComponent(postId), {
+        method: 'PUT', body, timeout: immediate ? PUBLISH_NOW_MS : REQUEST_MS
+      });
+      const post = readPost(response.data.post, destination, {
+        existing: true, waiting: response.status === 202, scheduleDate: immediate ? null : requestedSchedule
+      });
+      if (post.status === 'failed') {
+        const message = String(post.message || 'The platform did not accept this post.').replaceAll(key, '[redacted]').slice(0, 240);
+        checkedPosts.set(post.id, { status: 'failed', scheduleDate: previousScheduleDate, error: message });
+        await saveReceipt(fileName, keyForAccount, { ...receipt, id: post.id, status: 'failed', accepted: false }, {
+          title, destination: destinationLabel, scheduleDate: previousScheduleDate, updatedAt: Date.now(), error: message
+        });
+        throw new Error(message);
+      }
+      if (post.status === 'waiting') {
+        const message = 'X is waiting for funds. Add funds in Zernio Billing, then try again.';
+        checkedPosts.set(post.id, { status: 'waiting', scheduleDate: previousScheduleDate, error: message });
+        await saveReceipt(fileName, keyForAccount, { ...receipt, ...post, accepted: false }, {
+          title, destination: destinationLabel, scheduleDate: post.scheduleDate || previousScheduleDate, updatedAt: Date.now(), error: message
+        });
+        throw new Error(message);
+      }
+      const finalScheduleDate = post.scheduleDate || (immediate ? new Date().toISOString() : requestedSchedule);
+      checkedPosts.set(post.id, { status: post.status, scheduleDate: finalScheduleDate, error: '' });
+      await saveReceipt(fileName, keyForAccount, { ...receipt, ...post, scheduleDate: finalScheduleDate, accepted: true }, {
+        title, destination: destinationLabel, scheduleDate: finalScheduleDate, updatedAt: Date.now(), error: ''
+      });
+      if (!immediate && post.status === 'published') {
+        throw new Error('This post was already published and could not be rescheduled.');
+      }
+      return {
+        id: idForJob, clipId, platform, accountId, postId: post.id, status: post.status,
+        previousScheduleDate, scheduleDate: finalScheduleDate
+      };
+    } catch (error) {
+      if (error.status === 404) {
+        throw new Error('This post was no longer found in Zernio. Refresh status to see its latest state.');
+      }
+      throw error;
+    } finally {
+      sending.delete(idForJob);
+      notifyJobs();
+    }
+  }
+
   return {
     accounts: () => withProfiles(summary), addProfile, selectProfile, renameProfile, removeProfile,
-    verifyProfile, updateProfileKeys, zernioProfiles, publishClip
+    verifyProfile, updateProfileKeys, zernioProfiles, publishClip, reschedulePublishingJob,
+    youtubeLearning, youtubeHistory, publishingJobs
   };
 }
 

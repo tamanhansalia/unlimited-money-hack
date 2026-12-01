@@ -16,7 +16,9 @@ Submit another video as soon as the first one starts. Two jobs can run at once, 
 
 Open **Settings** to choose the default **Generation CLI** for highlights and subtitles, the **SEO CLI** for titles, descriptions, tags and X posts, the source language, and the clip length. Choose **Same as generation** to use one CLI for both. Open **Advanced** in Generate to change either CLI for a single run.
 
-Use **Delete clip** in the clip preview or **Delete group** on its source page to move generated files to the system Trash. You can also delete a group from its Library card. The confirmation lists the Ready and Completed clips included in the deletion. To recover them, copy the videos and their metadata from the `2PixelHack deleted clips` folder in Trash to the corresponding `ready` and `completed` library folders.
+Use **Delete clip** in the clip preview or **Delete group** on its source page to move generated files to the system Trash. You can also delete a group from its Library card. The confirmation lists the Ready and Completed clips included in the deletion. To recover them, copy the videos and their metadata from the `2PixelHack deleted clips` folder in Trash to the corresponding `ready` and `completed` library folders. The app never deletes clips permanently. They stay in Trash until you empty it. Posts already sent to Zernio are not affected.
+
+Deleting an Autopilot or removing a publishing profile only changes 2PixelHack's own settings. Clips stay in the Library, and your Zernio account and its scheduled posts are not affected. A publishing profile can't be removed while an Autopilot is running with it.
 
 ## Repository layout
 
@@ -77,6 +79,8 @@ npm start
 | Muse Code | `muse` |
 
 Each selected CLI uses its own account and model access to process the transcript. From `engine/`, run `python autoclipper.py --list-clis` to see the provider IDs or `python autoclipper.py --test-cli <provider-id>` to test one.
+
+Open **AI Chat** in the sidebar to plan clips, draft titles and descriptions, or ask about a YouTube channel. Choose an installed CLI and send a message. Chat uses the selected CLI and keeps the conversation for the current app session. When you provide a YouTube video link, the assistant can offer to open a **Generate** draft for that video. It can also open **YouTube Studio** in your default browser for channel work.
 
 ## Scripts
 

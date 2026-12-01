@@ -1,5 +1,6 @@
 """Build the ASS overlay used by clip exports and subtitle samples."""
 
+import re
 import shutil
 import unicodedata
 from pathlib import Path
@@ -40,6 +41,20 @@ WHITE = r"{\1c&HFFFFFF&}"
 HOOK_SECONDS = 2.5
 HOOK_FADE = r"{\fad(120,220)}"
 
+# Captions are rebuilt from one word stream per clip, so a sentence that crosses transcript
+# segments still reads as one line, and exactly one caption is on screen at a time.
+# Per style: most characters, most words, and the extra characters allowed to finish a sentence.
+CHUNK_LIMITS = {
+    "classic": (56, 14, 10), "clean": (56, 14, 10), "box": (48, 12, 8),
+    "karaoke": (26, 4, 6), "punch": (19, 3, 4), "spotlight": (12, 1, 0),
+}
+SENTENCE_END = re.compile(r"[.?!…।]+[\"'”’)\]]*$")
+CLAUSE_END = re.compile(r"[,;:–—]+[\"'”’)\]]*$")
+PAUSE_SECONDS = 0.6         # a longer silence always starts a new caption
+HOLD_SECONDS = 0.5          # bridge shorter gaps so captions don't flicker between phrases
+LINGER_SECONDS = 0.3        # keep the last words readable after they are spoken
+MIN_CAPTION_SECONDS = 0.7
+
 
 def ass_time(centiseconds):
     minutes, remainder = divmod(centiseconds, 6000)
@@ -61,41 +76,128 @@ def spoken_key(text):
     return "".join(character for character in normalized if character.isalnum())
 
 
+def along(spans, fraction):
+    """Map a fraction of the spoken time onto the clock, skipping pauses between words."""
+    target = fraction * sum(b - a for a, b in spans)
+    for a, b in spans:
+        if target <= b - a:
+            return a + target
+        target -= b - a
+    return spans[-1][1]
+
+
 def timed_words(words, start, end, spoken):
     keys = [spoken_key(word) for word in words]
-    source = [(a, b, key) for a, b, text in spoken if (key := spoken_key(text))]
-    if all(keys) and keys == [key for _, _, key in source]:
-        offsets = [(max(start, min(a, end)), max(start, min(b, end))) for a, b, _ in source]
-        boundaries = [a for a, _ in offsets[1:]] + [end]
-        matched = [(a, min(b, boundary), word) for (a, b), boundary, word in zip(offsets, boundaries, words)]
+    source = [(max(start, min(a, end)), max(start, min(b, end)), key)
+              for a, b, text in sorted(spoken) if (key := spoken_key(text))]
+    if source and (len(source) == len(words) or (all(keys) and keys == [key for _, _, key in source])):
+        # Same words, or a romanization that kept the word count: use each spoken word's own time.
+        boundaries = [a for a, _, _ in source[1:]] + [end]
+        matched = [(a, min(b, boundary), word) for (a, b, _), boundary, word in zip(source, boundaries, words)]
         if all(a < b for a, b, _ in matched):
             return matched
 
-    # A translation may change word order or count. Keep the original segment's
-    # timing and pace its written words by length.
+    # A translation may change word order or count. Pace its written words by length
+    # through the time the speaker is actually talking, or through the segment.
+    spans = [(a, b) for a, b, _ in source if a < b] or [(start, end)]
     weights = [max(2, len(key)) for key in keys]
     total = sum(weights)
     elapsed = 0
     timings = []
     for word, weight in zip(words, weights):
-        timings.append((start + (end - start) * elapsed / total,
-                        start + (end - start) * (elapsed + weight) / total, word))
+        timings.append((along(spans, elapsed / total), along(spans, (elapsed + weight) / total), word))
         elapsed += weight
     return timings
 
 
-def phrases(words, word_limit, char_limit):
-    phrase = []
-    size = 0
-    for word in words:
-        length = len(word[2])
-        if phrase and (len(phrase) == word_limit or size + 1 + length > char_limit):
-            yield phrase
-            phrase, size = [], 0
-        size += length + bool(phrase)
-        phrase.append(word)
-    if phrase:
-        yield phrase
+def caption_words(group, interval, word_times):
+    """One time-ordered word stream for the clip. Each word is [start, end, text, ends_segment]."""
+    clip_start, clip_end = interval
+    spoken = sorted(word for words in (word_times or {}).values() for word in words
+                    if word[1] > clip_start - 1 and word[0] < clip_end + 1)
+    stream = []
+    for start, end, text in group:
+        words = text.split()
+        if start >= clip_end or end <= clip_start or not words:
+            continue
+        # Look spoken words up by time, so segments trimmed to a manual range still find theirs.
+        inside = [word for word in spoken if start <= (word[0] + word[1]) / 2 < end]
+        timings = timed_words(words, start, end, inside)
+        stream.extend([a, b, word, index == len(timings) - 1] for index, (a, b, word) in enumerate(timings))
+    stream.sort(key=lambda word: word[0])
+    # Overlapping source segments must never put two lines on screen at once.
+    for word, following in zip(stream, stream[1:]):
+        word[1] = min(word[1], following[0])
+    words = []
+    for a, b, text, boundary in stream:
+        a, b = max(clip_start, a), min(clip_end, b)
+        if a < clip_end and b > clip_start:
+            words.append([a, max(a, b), text, boundary])
+    return words
+
+
+def text_size(words):
+    return sum(len(word[2]) for word in words) + len(words) - 1
+
+
+def ends_sentence(words, index):
+    word = words[index]
+    if SENTENCE_END.search(word[2]):
+        return True
+    # Captions may skip the full stop. A segment whose next line opens with a capital starts a new sentence.
+    following = words[index + 1] if index + 1 < len(words) else None
+    return bool(word[3] and following and following[2][:1].isupper() and not CLAUSE_END.search(word[2]))
+
+
+def break_point(cue, max_chars):
+    """Where to end a caption that is too long: a sentence or clause, then a transcript segment break."""
+    shortest = max_chars * .35
+    for wanted in (lambda cut: ends_sentence(cue, cut - 1) or CLAUSE_END.search(cue[cut - 1][2]),
+                   lambda cut: cue[cut - 1][3]):
+        for cut in range(len(cue), 0, -1):
+            if wanted(cut) and text_size(cue[:cut]) >= shortest:
+                return cut
+    return len(cue)
+
+
+def caption_chunks(words, max_chars, max_words, slack):
+    """Group the word stream into readable captions that end at sentences and pauses."""
+    def fits(cue, word, finishes_sentence):
+        chars, count = text_size(cue) + 1 + len(word[2]), len(cue) + 1
+        # Let a caption run a little long rather than strand the last word of a sentence.
+        return (chars <= max_chars and count <= max_words) or bool(
+            slack and finishes_sentence and chars <= max_chars + slack and count <= max_words + 1)
+
+    cue = []
+    for index, word in enumerate(words):
+        sentence = ends_sentence(words, index)
+        while cue and not fits(cue, word, sentence):
+            cut = break_point(cue, max_chars)
+            yield cue[:cut]
+            cue = cue[cut:]
+        cue.append(word)
+        if index + 1 == len(words):
+            yield cue
+            break
+        following = words[index + 1]
+        # A pause ends the caption too, unless the next word completes the sentence after a beat.
+        if sentence or (following[0] - word[1] >= PAUSE_SECONDS
+                        and not (ends_sentence(words, index + 1) and fits(cue, following, True))):
+            yield cue
+            cue = []
+
+
+def caption_windows(chunks, clip_end):
+    """Give each caption a screen time that never reaches into the next one."""
+    windows = []
+    for index, cue in enumerate(chunks):
+        start = cue[0][0]
+        following = chunks[index + 1][0][0] if index + 1 < len(chunks) else clip_end
+        end = max(cue[-1][1] + LINGER_SECONDS, start + MIN_CAPTION_SECONDS)
+        if following - end < HOLD_SECONDS:
+            end = following
+        windows.append((start, min(end, following, clip_end), cue))
+    return windows
 
 
 def scale_for(words, limit):
@@ -104,31 +206,30 @@ def scale_for(words, limit):
     return min(100, limit * 100 // length)
 
 
-def motion_events(style, timings, emit):
-    if style == "spotlight":
-        for start, end, word in timings:
-            word = word.upper()
+def caption_events(style, windows, emit):
+    for start, end, cue in windows:
+        if style == "spotlight":
+            word = " ".join(word[2] for word in cue).upper()
             emit(start, end, rf"{{\fscx{scale_for([word], 12)}}}" + caption_text(word))
-    elif style == "punch":
-        for phrase in phrases(timings, 3, 19):
-            start, end = phrase[0][0], phrase[-1][1]
-            words = [word.upper() for _, _, word in phrase]
+        elif style == "punch":
+            words = [word[2].upper() for word in cue]
             scale = scale_for(words, 10)
             rise = min(80, round((end - start) * 500))
             settle = rise * 2
             pop = rf"{{\fscx{round(scale * .78)}\fscy78\t(0,{rise},\fscx{round(scale * 1.06)}\fscy106)\t({rise},{settle},\fscx{scale}\fscy100)}}"
             emit(start, end, pop + caption_text(" ".join(words)))
-    elif style == "karaoke":
-        for phrase in phrases(timings, 4, 26):
-            words = [caption_text(word) for _, _, word in phrase]
+        elif style == "karaoke":
+            words = [caption_text(word[2]) for word in cue]
             scale = rf"{{\fscx{scale_for(words, 13)}}}"
-            plain = scale + " ".join(words)
-            for index, (start, end, _) in enumerate(phrase):
+            # The spoken word stays lit until the next one starts, so the line never blinks.
+            for index in range(len(cue)):
+                lit = start if index == 0 else cue[index][0]
+                until = cue[index + 1][0] if index + 1 < len(cue) else end
                 highlighted = words[:]
                 highlighted[index] = MINT + highlighted[index] + WHITE
-                emit(start, end, scale + " ".join(highlighted))
-                if index + 1 < len(phrase):
-                    emit(end, phrase[index + 1][0], plain)
+                emit(lit, until, scale + " ".join(highlighted))
+        else:
+            emit(start, end, caption_text(" ".join(word[2] for word in cue)))
 
 
 def write_caption_filter(workdir, group, interval, layout, style, *, creator="", word_times=None, hook=""):
@@ -148,15 +249,16 @@ def write_caption_filter(workdir, group, interval, layout, style, *, creator="",
         last = round(min(HOOK_SECONDS, clip_end - clip_start) * 100)
         events.append(dialogue(0, last, HOOK_FADE + caption_text(hook), "Hook"))
     if style != "off":
-        for start, end, text in group:
-            if start >= clip_end or end <= clip_start:
-                continue
-            if style in MOTION_STYLES:
-                spoken = () if word_times is None else word_times.get((start, end), ())
-                timings = timed_words(text.split(), start, end, spoken)
-                motion_events(style, timings, emit)
-            else:
-                emit(start, end, caption_text(text))
+        words = caption_words(group, interval, word_times)
+        chunks = list(caption_chunks(words, *CHUNK_LIMITS[style]))
+        captions = []
+        caption_events(style, caption_windows(chunks, clip_end),
+                       lambda start, end, text: captions.append([start, end, text]))
+        # Final guard: a caption always ends before the next one begins.
+        for caption, following in zip(captions, captions[1:]):
+            caption[1] = min(caption[1], following[0])
+        for start, end, text in captions:
+            emit(start, end, text)
     if not events:
         return ""
 

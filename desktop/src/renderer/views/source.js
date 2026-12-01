@@ -195,12 +195,6 @@ export function createSourceView() {
       h('div', { class: 'src-stats' }, stats.clips.el, stats.ready.el, stats.completed.el, stats.length.el),
       h('div', { class: 'src-actions' }, generateBtn, youtubeBtn, bulkBtn, folderBtn, deleteBtn)));
 
-  const doneEl = h('div', { class: 'callout callout--ok src-done', hidden: true },
-    icon('confetti'),
-    h('div', { class: 'callout__body' },
-      h('strong', { text: 'All clips from this video are done' }),
-      h('span', { text: 'Everything here is marked completed. Generate more to keep going.' })));
-
   /* Toolbar */
   const filterRefs = FILTERS.map(({ id, label }) => {
     const count = h('span', { class: 'seg__count num', text: '0' });
@@ -224,17 +218,15 @@ export function createSourceView() {
   const emptyNodes = new Map([
     ['ready', emptyState({
       icon: 'tray', title: 'No ready clips',
-      text: 'Every clip from this video is completed. Restore one if you want to review it again.',
       actions: [button({ label: 'Show completed clips', icon: 'check-circle', onClick: () => setFilter('completed') })]
     })],
     ['completed', emptyState({
       icon: 'seal-check', title: 'No completed clips',
-      text: 'Mark clips completed once you have published them and they will be listed here.',
       actions: [button({ label: 'Show ready clips', icon: 'play-circle', onClick: () => setFilter('ready') })]
     })]
   ]);
   const emptyEl = h('div', { class: 'src-empty surface' }, [...emptyNodes.values()]);
-  const contentEl = h('div', { class: 'src-content' }, headEl, refreshNotice, doneEl, toolbarEl, grid, emptyEl, statusEl);
+  const contentEl = h('div', { class: 'src-content' }, headEl, refreshNotice, toolbarEl, grid, emptyEl, statusEl);
 
   /* Loading, error and not-found states */
   const loadingEl = buildSkeleton();
@@ -249,7 +241,6 @@ export function createSourceView() {
   const errorEl = h('div', { class: 'src-state surface' }, errorEmpty);
   const missingEl = h('div', { class: 'src-state surface' }, emptyState({
     icon: 'video-camera-slash', title: 'Source not found',
-    text: 'None of the clips from this video are in your library any more. They may have been moved or deleted.',
     actions: [backButton()]
   }));
   const modes = { loading: loadingEl, error: errorEl, missing: missingEl, content: contentEl };
@@ -307,7 +298,6 @@ export function createSourceView() {
     generateBtn.title = src.url ? 'Open the library with this video link filled in' : 'Open the library to add more videos';
     paintBulk(bulkPlan(src, choice.filter));
 
-    doneEl.hidden = !(src.total > 0 && src.completedCount === src.total);
   }
 
   /** Shimmer the fallback title for a short grace period while the real title is fetched. */

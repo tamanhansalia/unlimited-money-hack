@@ -14,7 +14,6 @@ import { confirmDeleteClips } from './delete-clips.js';
 /* ───────── Constants and helpers ───────── */
 
 const PREF = { sort: 'vc:library:sort', filter: 'vc:library:filter' };
-const URL_HINT = 'Works with youtube.com and youtu.be links.';
 const FRESH_MS = 2000;
 const FRESH_WINDOW_MS = 60000;
 
@@ -51,11 +50,11 @@ function writePref(key, value) {
   try { localStorage.setItem(key, String(value)); } catch { /* storage unavailable */ }
 }
 /** Only touch the DOM when the message really changed, so live regions do not re-announce. */
-function paintField(field, input, level, text, fallback = '') {
-  const signature = `${level}|${text}|${fallback}`;
+function paintField(field, input, level, text) {
+  const signature = `${level}|${text}`;
   if (field._sig === signature) return;
   field._sig = signature;
-  setFieldState(field, input, level, text, fallback);
+  setFieldState(field, input, level, text);
 }
 
 function kindIcon(kind) {
@@ -72,7 +71,7 @@ function kindLabel(kind) {
 /* ───────── Page head ───────── */
 
 function summaryText(sources) {
-  if (!sources.length) return state.clipsError ? 'Your clips could not be loaded' : 'No clips yet';
+  if (!sources.length) return '';
   const clips = sources.reduce((sum, source) => sum + source.total, 0);
   const ready = sources.reduce((sum, source) => sum + source.readyCount, 0);
   return `${plural(sources.length, 'source')} · ${plural(clips, 'clip')} · ${ready} ready`;
@@ -94,6 +93,7 @@ async function refresh() {
 function createHead() {
   const skeleton = h('span', { class: 'skeleton skeleton--line lib-summary-skel', 'aria-hidden': 'true' });
   const summary = h('span', { class: 'num' });
+  const subtitle = h('p', { class: 'page-sub' }, skeleton, summary);
   const folderBtn = h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => openFolder(folderBtn) },
     icon('folder-open'), h('span', { class: 'btn__label', text: 'Open folder' }));
   const refreshBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Refresh library', title: 'Refresh library', onclick: refresh },
@@ -101,7 +101,7 @@ function createHead() {
   const el = h('header', { class: 'page-head lib-head' },
     h('div', null,
       h('h1', { class: 'page-title', text: 'Library' }),
-      h('p', { class: 'page-sub' }, skeleton, summary)),
+      subtitle),
     h('div', { class: 'lib-head__actions' }, folderBtn, refreshBtn));
 
   function render() {
@@ -109,6 +109,7 @@ function createHead() {
     const loading = !state.clipsLoaded && !all.length && !state.clipsError;
     skeleton.hidden = !loading;
     summary.hidden = loading;
+    subtitle.hidden = !loading && !all.length;
     setText(summary, summaryText(all));
     refreshBtn.classList.toggle('is-spinning', state.clipsRefreshing);
     refreshBtn.setAttribute('aria-busy', String(state.clipsRefreshing));
@@ -135,8 +136,8 @@ function createComposer() {
 
   function check(submitting = false) {
     const result = validateYouTube(input.value);
-    paintField(field, input, result.ok ? 'ok' : submitting || !result.empty ? 'error' : '',
-      result.ok ? 'YouTube video detected' : submitting || !result.empty ? result.message : '', URL_HINT);
+    const invalid = !result.ok && (submitting || !result.empty);
+    paintField(field, input, invalid ? 'error' : '', invalid ? result.message : '');
     return result;
   }
 
@@ -167,7 +168,7 @@ function createComposer() {
       const source = await api.chooseVideo();
       if (source && state.route.name === 'library') openGeneration({ source, kind: 'file' });
     } catch (error) {
-      paintField(field, input, 'error', errorMessage(error), URL_HINT);
+      paintField(field, input, 'error', errorMessage(error));
     } finally { setBusy(browse, false); }
   };
   check();
@@ -403,37 +404,24 @@ function createSources() {
     if (screen === 'error') {
       return emptyState({
         icon: 'warning-circle', tone: 'bad', title: 'Could not load your library',
-        text: `${sentence(state.clipsError)} Check that the clips folder is available, then try again.`,
+        text: state.clipsError,
         actions: [button({ label: 'Try again', icon: 'arrow-clockwise', variant: 'primary', onClick: event => retryLoad(event.currentTarget) })]
       });
     }
-    if (screen === 'empty') return buildExplainer();
+    if (screen === 'empty') {
+      const empty = emptyState({ icon: 'film-strip', title: 'No clips yet' });
+      empty.classList.add('surface');
+      return empty;
+    }
     const filterName = FILTERS.find(filter => filter.id === view.filter).label.toLowerCase();
     let text;
     if (view.terms.length && view.filter !== 'all') text = `Nothing matches "${view.query}" among ${filterName} sources.`;
-    else if (view.terms.length) text = `Nothing matches "${view.query}". Try a different word or clear the search.`;
+    else if (view.terms.length) text = `Nothing matches "${view.query}".`;
     else text = view.filter === 'ready' ? 'No source has ready clips right now.' : 'No source has all of its clips completed yet.';
     return emptyState({
       icon: 'magnifying-glass', title: 'No sources match', text,
       actions: [button({ label: 'Clear filters', icon: 'x', onClick: clearFilters })]
     });
-  }
-
-  function buildExplainer() {
-    const steps = [
-      { icon: icon('link'), title: 'Paste a link', text: 'Drop in a YouTube URL, or pick a video file from your computer.' },
-      { icon: icon('sparkle'), title: 'We find the highlights', text: 'The engine transcribes the video and cuts the strongest moments into vertical clips.' },
-      { icon: icon('paper-plane-tilt'), title: 'Review and publish', text: 'Preview each clip, polish the title and post it to your connected accounts.' }
-    ];
-    return h('div', { class: 'lib-how surface' },
-      h('div', { class: 'lib-how__head' },
-        h('h2', { text: 'Your library is empty' }),
-        h('p', { text: 'Clips you generate show up here, grouped by the video they came from.' })),
-      h('ol', { class: 'lib-how__steps' }, steps.map((step, index) => h('li', { class: 'lib-how__step' },
-        h('span', { class: 'lib-how__num num', text: String(index + 1) }),
-        h('span', { class: 'lib-how__icon' }, step.icon),
-        h('h3', { text: step.title }),
-        h('p', { text: step.text })))));
   }
 
   function paintStatus(screen) {

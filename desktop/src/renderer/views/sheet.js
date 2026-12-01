@@ -10,15 +10,17 @@ import { hrefFor, navigate } from '../core/router.js';
 import { moveClips, findClip } from '../core/library.js';
 import { refreshAccount, reverifyAccount, platformInfo } from '../core/account.js';
 import { LIMITS, parseTags, validateDetails, getDraft, setDraft, clearDraft, publishClip } from '../core/publish.js';
+import { canRescheduleJob, postingTime, publishingStatus } from '../core/publishing-jobs.js';
 import { openProfileDialog } from './connect.js';
 import { createProfileSelect } from './profiles.js';
 import { confirmDeleteClips } from './delete-clips.js';
+import { openRescheduleDialog } from './reschedule.js';
 
 const FIELDS = [
-  { name: 'title', label: 'Title', required: true, tag: 'input', placeholder: 'Give the clip a title', hint: 'The YouTube title. Other platforms show it above the description.' },
-  { name: 'description', label: 'Description', tag: 'textarea', rows: 5, placeholder: 'Tell viewers what the clip is about', hint: 'Posted under the title as the caption.' },
-  { name: 'tags', label: 'Tags', tag: 'input', placeholder: 'comedy, standup, shorts', hint: 'Separate tags with commas. Only YouTube uses them.' },
-  { name: 'xPost', label: 'Post for X', tag: 'textarea', rows: 3, placeholder: 'Leave empty to post the title and description', hint: 'Leave empty to post your title and description.' }
+  { name: 'title', label: 'Title', required: true, tag: 'input' },
+  { name: 'description', label: 'Description', tag: 'textarea', rows: 5 },
+  { name: 'tags', label: 'YouTube tags', tag: 'input', hint: 'Separate tags with commas.' },
+  { name: 'xPost', label: 'Post for X', tag: 'textarea', rows: 3, hint: 'Uses the title and description when blank.' }
 ];
 const FIELD_NAMES = FIELDS.map(field => field.name);
 
@@ -35,7 +37,7 @@ const VIDEO_ERRORS = {
 const NOTE_TEXT = {
   loading: 'Checking publishing profiles…',
   error: 'Couldn’t load your publishing profiles. Try again.',
-  empty: 'No YouTube, Instagram, Facebook or X account is connected in Zernio for this profile. Connect one there, then refresh.',
+  empty: 'Link a destination in Zernio, then verify again.',
   legacy: 'This publishing profile was set up for Ayrshare. Add a Zernio API key to post with it.'
 };
 const NOTE_MODES = new Set(Object.keys(NOTE_TEXT));
@@ -183,7 +185,7 @@ function buildSide() {
     h('div', { class: 'sheet-form__head' },
       h('div', { class: 'sheet-form__title' },
         h('h3', { id: 'sheet-form-heading', text: 'Publishing details' }),
-        h('p', { class: 'sheet-form__note', text: 'Edits are kept while the app is open and used when you publish.' })),
+        h('p', { class: 'sheet-form__note', text: 'Edits are kept until you close the app.' })),
       ui.reset),
     ui.fields);
 
@@ -195,7 +197,7 @@ function buildSide() {
 
 function buildField(def) {
   const id = 'sheet-' + def.name.toLowerCase();
-  const input = h(def.tag, { class: 'input', id, name: def.name, rows: def.rows, placeholder: def.placeholder, autocomplete: 'off', 'aria-describedby': id + '-msg', dataset: { field: def.name } });
+  const input = h(def.tag, { class: 'input', id, name: def.name, rows: def.rows, autocomplete: 'off', 'aria-describedby': id + '-msg', dataset: { field: def.name } });
   input.spellcheck = def.name !== 'tags';
   const counter = h('span', { class: 'field__counter num' });
   const preview = def.name === 'tags' ? h('ul', { class: 'sheet-tags', 'aria-label': 'Parsed tags' }) : null;
@@ -226,21 +228,18 @@ function buildFooter() {
   ui.destsLabel = h('span', { class: 'sheet-dests__label', id: 'sheet-dests-label' });
   ui.dests = h('div', { class: 'sheet-dests', role: 'group', 'aria-labelledby': 'sheet-dests-label' });
   ui.destsRow = h('div', { class: 'sheet-foot__dests' }, ui.destsLabel, ui.dests);
+  ui.schedules = h('ul', { class: 'sheet-schedules', 'aria-label': 'Scheduled posts', hidden: true });
   ui.profile = createProfileSelect();
   ui.publishLabel = h('span', { class: 'btn__label' });
   ui.publish = h('button', { class: 'btn btn--primary', type: 'button', onclick: () => startPublish() }, icon('paper-plane-tilt', { fill: true }), ui.publishLabel);
   ui.connect = h('button', { class: 'btn sheet-connect', type: 'button', onclick: () => openProfileDialog() },
     icon('plugs-connected'), h('span', { class: 'btn__label', text: 'Add publishing profile' }));
   ui.note = h('div', { class: 'sheet-note', role: 'status' });
-  ui.done = h('div', { class: 'callout callout--ok sheet-done', tabindex: '-1' },
-    icon('seal-check', { fill: true }),
-    h('div', { class: 'callout__body' }, h('strong', { text: 'Completed' }), h('span', { text: 'Restore it to Ready to choose publishing destinations.' })));
-
   ui.main = h('div', { class: 'sheet-foot__main fade-in' },
-    ui.profile.el, ui.destsRow,
+    ui.schedules, ui.profile.el, ui.destsRow,
     h('div', { class: 'sheet-foot__bar' },
       h('div', { class: 'sheet-foot__left' }, ui.complete, ui.restore, ui.reveal, ui.delete),
-      h('div', { class: 'sheet-foot__right' }, ui.publish, ui.connect, ui.note, ui.done)));
+      h('div', { class: 'sheet-foot__right' }, ui.publish, ui.connect, ui.note)));
 
   ui.confirmText = h('p', { class: 'sheet-confirm__text' });
   ui.cancel = button({ label: 'Cancel', onClick: () => cancelConfirm() });
@@ -369,7 +368,46 @@ function paintFooter() {
     const names = chosenPlatforms().map(key => destinationLabel(key, S.confirmAccount));
     setText(ui.confirmText, `Publish as “${S.confirmAccount.name}” to ${joinNames(names)}? The post will be public.`);
   }
+  paintSchedules();
   paintPublishArea();
+}
+
+function paintSchedules() {
+  const posts = state.publishingJobs.items.filter(item => item.clipId === S.clip.id && canRescheduleJob(item));
+  ui.schedules.hidden = !posts.length;
+  if (!posts.length) return;
+  reconcile(ui.schedules, posts, item => item.id, createScheduleRow, paintScheduleRow);
+}
+
+function createScheduleRow(post) {
+  const statusSlot = h('span', { class: 'sheet-schedule__status' });
+  const text = h('span', { class: 'sheet-schedule__meta truncate num' });
+  const action = button({ label: 'Reschedule', icon: 'calendar-dots', size: 'sm', onClick: () => {
+    if (row.post) void openRescheduleDialog(row.post);
+  } });
+  const actionLabel = action.querySelector('.btn__label');
+  const row = h('li', { class: 'sheet-schedule' }, statusSlot, text, action);
+  row.refs = { statusSlot, text, action, actionLabel };
+  paintScheduleRow(row, post);
+  return row;
+}
+
+function paintScheduleRow(row, post) {
+  const { statusSlot, text, action, actionLabel } = row.refs;
+  const status = publishingStatus(post);
+  const platform = platformInfo(post.platform);
+  const when = ['draft', 'cancelled', 'failed'].includes(post.status) ? '' : postingTime(post.scheduleDate);
+  row.post = post;
+  if (row.statusLabel !== status.label) {
+    row.statusLabel = status.label;
+    statusSlot.replaceChildren(chip(status.label, { kind: status.tone, live: status.live, dot: true, small: true }));
+  }
+  const detail = [platform.name, post.destination, when].filter(Boolean).join(' · ');
+  setText(text, detail);
+  text.title = detail;
+  const label = post.status === 'scheduled' ? 'Reschedule' : 'Schedule';
+  setText(actionLabel, label);
+  action.setAttribute('aria-label', `${label} on ${platform.name}`);
 }
 
 function paintPublishArea() {
@@ -377,7 +415,6 @@ function paintPublishArea() {
   const ready = mode === 'ready';
   ui.profile.el.hidden = mode === 'done' || !state.account;
   ui.profile.paint();
-  ui.done.hidden = mode !== 'done';
   ui.destsRow.hidden = !ready;
   ui.publish.hidden = !ready;
   ui.connect.hidden = mode !== 'connect';
@@ -507,6 +544,7 @@ function onStore(changed) {
   if (!S.open || !S.clip) return;
   if (changed.has('clips')) syncClip();
   else if (changed.has('sourceInfo')) paintHeader();
+  if (changed.has('publishingJobs') && S.open && S.clip) paintSchedules();
   if (['account', 'accountStatus', 'accountPending'].some(key => changed.has(key)) && S.open && S.clip) {
     const id = state.account?.id;
     if (id !== S.profileId) S.error = '';
@@ -641,7 +679,7 @@ function finishPublish(id, message) {
   syncClip();
   if (!dialog.open || S.clip?.id !== id) return;
   if (message) ui.retry.focus();
-  else (ui.done.offsetParent ? ui.done : ui.close).focus({ preventScroll: true });
+  else (ui.restore.offsetParent ? ui.restore : ui.close).focus({ preventScroll: true });
 }
 
 /* ───────── Move and reveal ───────── */
@@ -864,7 +902,7 @@ export function openClipSheet(sourceKey, clipId) {
   S.sourceKey = sourceKey;
   S.clipId = clip.id;
   S.profileId = state.account?.id;
-  offStore = subscribe(['clips', 'sourceInfo', 'account', 'accountStatus', 'accountPending'], onStore);
+  offStore = subscribe(['clips', 'sourceInfo', 'account', 'accountStatus', 'accountPending', 'publishingJobs'], onStore);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('close', onNestedClose, true);
   window.addEventListener('hashchange', onHashChange);

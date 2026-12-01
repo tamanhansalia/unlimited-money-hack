@@ -15,6 +15,7 @@ export const state = {
   jobs: [],
   jobsStatus: 'idle',
   jobsError: '',
+  publishingJobs: { items: [], status: 'idle', message: '', checking: false },
   autopilot: { profiles: [], status: 'idle', error: '' },
   generationPrefill: null  // Source and optional settings handed to Generate from another view
 };

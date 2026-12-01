@@ -9,6 +9,7 @@ import { refreshAccount } from './core/account.js';
 import { isActiveJob, startJobsSync } from './core/jobs.js';
 import { createLibraryView } from './views/library.js';
 import { createGenerateView } from './views/generate.js';
+import { createChatView } from './views/chat.js';
 import { createJobsView } from './views/jobs.js';
 import { createSourceView } from './views/source.js';
 import { createPublishingView } from './views/publishing.js';
@@ -16,10 +17,11 @@ import { mountProfilePicker } from './views/profiles.js';
 import { createSettingsView } from './views/settings.js';
 import { createAutopilotView } from './views/autopilot.js';
 import { startAutopilotSync } from './core/autopilot.js';
+import { isPublishingActive, startPublishingJobsSync } from './core/publishing-jobs.js';
 
 /* ───────── Views ───────── */
 const views = {
-  library: createLibraryView, generate: createGenerateView, jobs: createJobsView,
+  library: createLibraryView, generate: createGenerateView, chat: createChatView, jobs: createJobsView,
   source: createSourceView, publishing: createPublishingView, settings: createSettingsView, autopilot: createAutopilotView
 };
 for (const [name, create] of Object.entries(views)) registerView(name, create);
@@ -65,20 +67,21 @@ const jobsButton = $('#sidebar-jobs');
 
 function renderJobsButton() {
   const active = state.jobs.filter(isActiveJob);
-  const count = active.length;
+  const count = active.length + state.publishingJobs.items.filter(isPublishingActive).length;
   const ring = $('#sidebar-jobs-ring');
   const badge = $('#sidebar-jobs-count');
-  $('#sidebar-jobs-icon').hidden = Boolean(count);
-  ring.hidden = badge.hidden = !count;
+  $('#sidebar-jobs-icon').hidden = Boolean(active.length);
+  ring.hidden = !active.length;
+  badge.hidden = !count;
   if (count) {
-    setProgress(ring, active.reduce((sum, job) => sum + job.progress, 0) / count);
+    if (active.length) setProgress(ring, active.reduce((sum, job) => sum + job.progress, 0) / active.length);
     badge.textContent = count > 99 ? '99+' : String(count);
   }
   const label = count ? `Jobs, ${count} active` : 'Jobs';
   jobsButton.setAttribute('aria-label', label);
   jobsButton.title = label;
 }
-subscribe('jobs', renderJobsButton);
+subscribe(['jobs', 'publishingJobs'], renderJobsButton);
 
 function renderAccountDot() {
   const missing = state.accountStatus === 'ready' && !state.account;
@@ -124,6 +127,7 @@ startRouter($('#stage'), $('#views'));
 startLibrarySync();
 refreshAccount();
 startJobsSync();
+startPublishingJobsSync();
 startAutopilotSync();
 renderJobsButton();
 renderAccountDot();

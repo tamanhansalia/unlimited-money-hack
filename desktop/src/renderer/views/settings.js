@@ -4,11 +4,11 @@ import { CLIP_LENGTHS, clipLengthById, readGenerationSettings, validDuration, wr
 import { createCliFields, sourceLanguageSelect } from './cli-fields.js';
 import { toast } from '../core/toast.js';
 
-function cardHeading(id, title, detail, symbol, action) {
+function cardHeading(id, title, symbol, action, detail) {
   return h('header', { class: 'settings-card__head' },
     h('span', { class: 'settings-card__icon' }, symbol),
     h('div', { class: 'settings-card__heading' },
-      h('h2', { id, text: title }), h('p', { text: detail })), action);
+      h('h2', { id, text: title }), detail && h('p', { text: detail })), action);
 }
 
 function defaultRow(control, label, hint) {
@@ -47,23 +47,22 @@ export function createSettingsView() {
     onChange: edit, onUpdate: paint });
 
   const providers = h('section', { class: 'settings-card glass', 'aria-labelledby': 'settings-providers-title' },
-    cardHeading('settings-providers-title', 'AI providers', 'Choose the CLI for each part of clip generation.', icon('cpu')),
+    cardHeading('settings-providers-title', 'AI providers', icon('cpu')),
     h('div', { class: 'settings-card__rows' }, cli.generation, cli.seo));
   const defaults = h('section', { class: 'settings-card glass', 'aria-labelledby': 'settings-defaults-title' },
-    cardHeading('settings-defaults-title', 'Generation defaults', 'Starting options for new clips.', icon('sliders-horizontal')),
+    cardHeading('settings-defaults-title', 'Generation defaults', icon('sliders-horizontal')),
     h('div', { class: 'settings-card__rows' },
-      defaultRow(language, 'Spoken language', h('p', { class: 'settings-row__hint', text: 'The language Whisper listens for in the source video.' })),
+      defaultRow(language, 'Spoken language'),
       defaultRow(length, 'Clip length', lengthHint),
       durationFields,
-      h('div', { class: 'settings-row' }, h('div', null,
-        h('strong', { text: 'Output language' }), h('p', { class: 'settings-row__hint', text: 'Used for generated subtitles and publishing copy.' })),
+      h('div', { class: 'settings-row' }, h('strong', { text: 'Output language' }),
         h('span', { class: 'settings-output-language', text: 'Roman Hinglish' }))));
   const devices = h('aside', { class: 'settings-card glass settings-device', 'aria-labelledby': 'settings-device-title' },
-    cardHeading('settings-device-title', 'Local CLIs', 'Install and sign in through your terminal.', icon('terminal-window'), cli.rescan),
+    cardHeading('settings-device-title', 'Local CLIs', icon('terminal-window'), cli.rescan, 'Install and sign in through your terminal.'),
     cli.notice, inventory);
   const form = h('form', { class: 'settings', 'aria-labelledby': heading.id },
     h('header', { class: 'page-head settings-head' },
-      h('div', null, heading, h('p', { class: 'page-sub', text: 'Manage the defaults used when you generate clips.' })),
+      heading,
       h('div', { class: 'settings-actions' }, feedback, discard, save)),
     h('div', { class: 'settings-grid' }, h('div', { class: 'settings-column' }, providers, defaults), devices));
 
