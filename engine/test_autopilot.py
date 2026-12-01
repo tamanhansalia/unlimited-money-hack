@@ -244,7 +244,7 @@ class FinderTests(unittest.TestCase):
                    "upload_date": "20270101", "channel": "Small", "channel_url": "https://www.youtube.com/@Small"}
 
         def extract(url, options):
-            if url.startswith("ytsearch"):
+            if "youtube.com/results?" in url:
                 return search
             if "watch?v=" in url:
                 return details
@@ -279,7 +279,7 @@ class FinderTests(unittest.TestCase):
         own, reaction = "original001", "reaction001"
 
         def extract(url, options):
-            if url.startswith("ytsearch"):
+            if "youtube.com/results?" in url:
                 return {"entries": [{"id": own, "duration": 600}, {"id": reaction, "duration": 600}]}
             if "watch?v=" in url:
                 normal = url.endswith(own)
@@ -295,6 +295,53 @@ class FinderTests(unittest.TestCase):
             result = finder.find_videos({"channels": ["@Creator"], "keywords": ["Hindi stand up"],
                                          "ranking": "eligible", "listedChannelsOnly": True}, now=NOW)
         self.assertEqual([video["id"] for video in result["videos"]], [own])
+
+    def test_open_discovery_combines_trending_and_relevant_searches_and_spreads_creators(self):
+        self.assertEqual(finder.youtube_search_sp(max_age_days=30), "EgQIBBAB")
+        self.assertEqual(finder.youtube_search_sp(max_age_days=30, sort_by_views=True), "CAMSBAgEEAE=")
+        self.assertEqual(finder.youtube_search_sp(max_age_days=90), "EgQIBRAB")
+        self.assertEqual(finder.youtube_search_sp(max_age_days=30, creative_commons=True), "EgYIBBABMAE=")
+        self.assertEqual(finder.trending_age_days(90), 30)
+        self.assertEqual(finder.trending_age_days(7), 7)
+
+        ch_a = "UC" + "A" * 22
+        ch_b = "UC" + "B" * 22
+        seen_urls = []
+
+        def flat(vid, title, views, ch_id, ch_name):
+            return {"id": vid, "title": title, "view_count": views, "duration": 900,
+                    "timestamp": NOW - 5 * DAY, "channel": ch_name, "channel_id": ch_id}
+
+        def extract(url, options):
+            seen_urls.append(url)
+            if "youtube.com/results?" in url:
+                if "sp=CAMSBAgEEAE%3D" in url:
+                    return {"entries": [
+                        flat("offtopic001", "Unrelated rap battle episode", 9_000_000, "UC" + "Z" * 22, "Offtopic"),
+                        flat("viralA00001", "Stand-up viral hit one", 800_000, ch_a, "Creator A"),
+                        flat("viralA00002", "Stand-up viral hit two", 600_000, ch_a, "Creator A"),
+                        flat("viralA00003", "Stand-up viral hit three", 500_000, ch_a, "Creator A"),
+                    ]}
+                return {"entries": [
+                    flat("risingB0001", "Rising B breakout set", 90_000, ch_b, "Creator B"),
+                ]}
+            if url.endswith(f"/channel/{ch_a}/videos"):
+                return {**listing("Creator A", [(f"normA{i:06d}", f"Norm A {i}", 100_000, 900, NOW - 10 * DAY) for i in range(4)]),
+                        "channel_id": ch_a}
+            if url.endswith(f"/channel/{ch_b}/videos"):
+                return {**listing("Creator B", [(f"normB{i:06d}", f"Norm B {i}", 20_000, 900, NOW - 10 * DAY) for i in range(4)]),
+                        "channel_id": ch_b}
+            raise AssertionError(f"Should not need slow watch?v= lookup when flat details exist: {url}")
+
+        with patch("finder.extract", side_effect=extract):
+            result = finder.find_videos({"channels": [], "keywords": ["Hindi stand up"],
+                                         "maxAgeDays": 90, "ranking": "outliers"}, now=NOW)
+        self.assertTrue(any("sp=EgQIBRAB" in u for u in seen_urls), "uses recent relevance search")
+        self.assertTrue(any("sp=CAMSBAgEEAE%3D" in u for u in seen_urls), "uses This-month view-sorted trending search")
+        self.assertFalse(any("watch?v=" in u for u in seen_urls), "skips redundant watch?v= fetches")
+        # Creator A capped at 2 search hits, and top picks spread across creators before Creator A's 2nd hit.
+        self.assertEqual([v["id"] for v in result["videos"]], ["viralA00001", "risingB0001", "viralA00002"])
+        self.assertEqual([v["multiple"] for v in result["videos"]], [8.0, 4.5, 6.0])
 
     def test_duplicate_upload_titles_count_once_and_respect_history(self):
         title = "Ravi Gupta on office life and overtime"

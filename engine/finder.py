@@ -10,6 +10,7 @@ as `pattern`. It is a judgement about the wording, never a claim about why a vid
 Public listings only. Nothing here signs in or uses the viewer's account.
 """
 
+import base64
 import re
 import statistics
 import time
@@ -28,9 +29,10 @@ MIN_MEDIAN_VIDEOS = 4
 MIN_MULTIPLE = 1.5
 MAX_RESULTS = 20
 PATTERN_SAMPLE = 10  # yt-viral reads the top outliers as a set before naming what they share.
-MAX_SEARCH_CHANNELS = 8
-MAX_SEARCH_VIDEOS = 24
-WORKERS = 4
+MAX_SEARCH_CHANNELS = 16
+MAX_SEARCH_VIDEOS = 36
+MAX_SEARCH_HITS_PER_CHANNEL = 2
+WORKERS = 6
 BLOCKED_AVAILABILITY = {"subscriber_only", "premium_only", "needs_auth", "private"}
 BLOCKED_LIVE = {"is_live", "is_upcoming", "post_live"}
 CC_BY_LICENSE = "https://creativecommons.org/licenses/by/3.0/"
@@ -100,13 +102,96 @@ def channel_uploads(page, recent):
     }
 
 
-def search_results(query, limit, creative_commons=False):
-    url = f"ytsearch{limit}:{query}"
+def youtube_search_sp(max_age_days=None, sort_by_views=False, creative_commons=False):
+    """Build YouTube's protobuf `sp` search filter (videos only, optional upload window, view sort, CC)."""
+    sub = bytearray()
+    if max_age_days is not None:
+        if max_age_days <= 1:
+            sub += bytes([0x08, 2])      # Today
+        elif max_age_days <= 7:
+            sub += bytes([0x08, 3])      # This week
+        elif max_age_days <= 31:
+            sub += bytes([0x08, 4])      # This month
+        elif max_age_days <= 366:
+            sub += bytes([0x08, 5])      # This year
+    sub += bytes([0x10, 1])              # Type: Video
     if creative_commons:
-        url = "https://www.youtube.com/results?" + urlencode({"search_query": query, "sp": "EgIwAQ%3D%3D"})
+        sub += bytes([0x30, 1])          # Feature: Creative Commons
+    msg = bytearray()
+    if sort_by_views:
+        msg += bytes([0x08, 3])          # Sort by view count
+    if sub:
+        msg += bytes([0x12, len(sub)]) + sub
+    return base64.b64encode(bytes(msg)).decode("ascii")
+
+
+def trending_age_days(max_age_days):
+    """Cap high-view trending passes at This month for 8–90 day windows so recent breakouts beat older hits."""
+    if max_age_days is not None and 8 <= max_age_days <= 90:
+        return 30
+    return max_age_days
+
+
+def flat_channel_page(entry):
+    channel_id = entry.get("channel_id") or ""
+    raw = (f"https://www.youtube.com/channel/{channel_id}" if CHANNEL_ID.fullmatch(channel_id)
+           else entry.get("channel_url") or entry.get("uploader_url") or "")
+    if not raw:
+        return ""
+    try:
+        return channel_page(raw)
+    except ValueError:
+        return ""
+
+
+def has_search_details(entry, settings):
+    if settings["creativeCommons"]:
+        return False
+    if not (entry.get("title") and entry.get("views") and entry.get("duration") and entry.get("channelPage")):
+        return False
+    if settings["maxAgeDays"] and not entry.get("timestamp"):
+        return False
+    return True
+
+
+GENERIC_QUERY_WORDS = frozenset({
+    "hindi", "english", "indian", "india", "full", "best", "latest",
+    "viral", "trending", "video", "videos", "shorts", "new", "top",
+})
+
+
+def query_matches_title(query, title, channel=""):
+    """Ensure view-sorted trending results match the search topic instead of a stray language/tag hit."""
+    haystack = re.sub(r"[\s_-]+", "", f"{title} {channel}".casefold())
+    if not haystack:
+        return True
+    words = [w for w in re.findall(r"[^\W_]+", query.casefold()) if len(w) >= 4]
+    if not words:
+        return True
+    terms = [w for w in words if w not in GENERIC_QUERY_WORDS] or words
+    return any(term in haystack for term in terms)
+
+
+def spread_by_channel(videos):
+    """Interleave creators' best picks first so one creator cannot take every top slot in open discovery."""
+    buckets = {}
+    for video in videos:
+        key = (video.get("channel") or "").strip().casefold() or video["id"]
+        buckets.setdefault(key, []).append(video)
+    return [video for row in zip_longest(*buckets.values()) for video in row if video is not None]
+
+
+def search_results(query, limit, creative_commons=False, max_age_days=None, sort_by_views=False):
+    sp = youtube_search_sp(max_age_days=max_age_days, sort_by_views=sort_by_views, creative_commons=creative_commons)
+    url = "https://www.youtube.com/results?" + urlencode({"search_query": query, "sp": sp})
     info = extract(url, {**LISTING_OPTIONS, "playlistend": limit})
-    return [{"id": entry["id"], "duration": count(entry.get("duration")), "timestamp": count(entry.get("timestamp"))}
-            for entry in info.get("entries") or [] if entry and VIDEO_ID.fullmatch(str(entry.get("id", "")))]
+    return [{
+        "id": entry["id"], "title": entry.get("title") or "", "views": count(entry.get("view_count")),
+        "duration": count(entry.get("duration")), "timestamp": count(entry.get("timestamp")),
+        "live": entry.get("live_status"), "availability": entry.get("availability"),
+        "channel": entry.get("channel") or entry.get("uploader") or "",
+        "channelPage": flat_channel_page(entry), "license": "",
+    } for entry in info.get("entries") or [] if entry and VIDEO_ID.fullmatch(str(entry.get("id", "")))]
 
 
 def seo_search_examples(source_id, title, creator):
@@ -264,9 +349,11 @@ def find_videos(options, now=None, progress=lambda message: None):
         except Exception as error:  # yt-dlp raises many types; one bad channel must not stop the run.
             return f"Could not read {page.rsplit('/', 1)[-1]}: {short_error(error)}"
 
-    def read_search(query):
+    def read_search(task):
+        query, sort_by_views, age_days = task
         try:
-            return search_results(query, settings["searchLimit"], settings["creativeCommons"])
+            return search_results(query, settings["searchLimit"], settings["creativeCommons"],
+                                  max_age_days=age_days, sort_by_views=sort_by_views)
         except Exception as error:
             return f"Search “{query}” failed: {short_error(error)}"
 
@@ -317,27 +404,56 @@ def find_videos(options, now=None, progress=lambda message: None):
                     channel = channels.get(page) or aliases.get(page) or {"name": item["channel"], "median": item["median"]}
                     found[item["id"]] = candidate(detail, channel, "channel")
 
-        results = collect(pool, searches, read_search, "Searching YouTube")
+        open_discovery = not settings["listedChannelsOnly"] and not settings["creativeCommons"]
+        search_tasks = []
+        for query in searches:
+            search_tasks.append((query, False, settings["maxAgeDays"]))
+            if open_discovery:
+                search_tasks.append((query, True, trending_age_days(settings["maxAgeDays"])))
+        results = collect(pool, search_tasks, read_search, "Searching YouTube")
         groups = []
-        for query, result in zip(searches, results):
+        for (query, sort_by_views, _age_days), result in zip(search_tasks, results):
             if isinstance(result, str):
                 warnings.append(result)
             else:
-                groups.append([(query, hit) for hit in result])
+                filtered = [
+                    hit for hit in result
+                    if not sort_by_views or not hit.get("title")
+                    or query_matches_title(query, hit["title"], hit.get("channel", ""))
+                ]
+                groups.append([(query, hit) for hit in filtered])
         hits = {}
+        hit_entries = {}
+        hits_per_channel = {}
         for row in zip_longest(*groups):
             for query, result in filter(None, row):
                 duration = result["duration"]
-                if (result["id"] not in exclude and result["id"] not in found
+                if (result["id"] not in exclude and result["id"] not in found and result["id"] not in hits
+                        and result.get("live") not in BLOCKED_LIVE and result.get("availability") not in BLOCKED_AVAILABILITY
                         and (not duration or settings["minDuration"] <= duration <= settings["maxDuration"])
                         and is_recent(result, settings, now)):
-                    hits.setdefault(result["id"], query)
+                    page = result.get("channelPage") or ""
+                    if open_discovery and page and hits_per_channel.get(page, 0) >= MAX_SEARCH_HITS_PER_CHANNEL:
+                        continue
+                    hits[result["id"]] = query
+                    hit_entries[result["id"]] = result
+                    if page:
+                        hits_per_channel[page] = hits_per_channel.get(page, 0) + 1
         if len(hits) > MAX_SEARCH_VIDEOS:
             warnings.append(f"Checked the top {MAX_SEARCH_VIDEOS} of {len(hits)} search matches. Use fewer or more specific searches for deeper coverage.")
 
-        lookups = collect(pool, list(hits)[:MAX_SEARCH_VIDEOS], read_video, "Checking matching videos")
-        details = [video for video in lookups if isinstance(video, dict)]
-        failed = [error for error in lookups if isinstance(error, str)]
+        selected_ids = list(hits)[:MAX_SEARCH_VIDEOS]
+        need_lookup = [vid for vid in selected_ids if not has_search_details(hit_entries[vid], settings)]
+        lookups = collect(pool, need_lookup, read_video, "Checking matching videos") if need_lookup else []
+        looked_up = dict(zip(need_lookup, lookups))
+        details = []
+        failed = []
+        for vid in selected_ids:
+            entry = looked_up[vid] if vid in looked_up else hit_entries[vid]
+            if isinstance(entry, dict):
+                details.append(entry)
+            else:
+                failed.append(entry)
         if failed:
             warnings.append(f"Could not read {len(failed)} search matches. {failed[0]}")
         details = [video for video in details if eligible(video, settings, exclude, now)]
@@ -371,6 +487,8 @@ def find_videos(options, now=None, progress=lambda message: None):
         distinct.append(video)
     ranked = distinct if settings["ranking"] == "eligible" else [
         video for video in distinct if (video["multiple"] or 0) >= MIN_MULTIPLE]
+    if not settings["listedChannelsOnly"]:
+        ranked = spread_by_channel(ranked)
     outliers = [video["title"] for video in ranked if (video["multiple"] or 0) >= MIN_MULTIPLE][:PATTERN_SAMPLE]
     pattern = shared_formula(outliers)
     if pattern:
