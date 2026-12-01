@@ -1086,7 +1086,8 @@ function createAutomation({
       try {
         await save();
         if (current.stopping) return { keepGoing: false, scheduled, halted: true };
-        const published = await publish(clip.id, platforms, { title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost },
+        const published = await publish(clip.id, platforms,
+          { title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost, niche: profile.niche },
           target.id, slot.toISOString().replace(/\.\d{3}Z$/, 'Z'), target.connectionId);
         dates = published?.scheduledDates ?? [reservation];
         bookings = published?.bookings;

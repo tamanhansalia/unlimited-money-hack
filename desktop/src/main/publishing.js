@@ -22,6 +22,22 @@ const IDEMPOTENCY_MS = 24 * 60 * 60_000;
 const FACEBOOK_REEL_SECONDS = 60;
 const X_LIMIT = 280;
 const YOUTUBE_TAGS = 500;
+const YOUTUBE_CATEGORY_IDS = new Set(['1', '2', '10', '15', '17', '19', '20', '22', '23', '24', '25', '26', '27', '28', '29']);
+const YOUTUBE_CATEGORY_RULES = [
+  ['23', /\b(comedy|comedian|stand[\s-]?up|crowd[\s-]?work|jokes?|funny|humou?r|roast|skits?|memes?|satire|parody|comic|mimicry)\b/i],
+  ['20', /\b(gaming|gamer|gameplay|esports|minecraft|valorant|fortnite|pubg|bgmi|gta|playstation|xbox|nintendo|twitch)\b/i],
+  ['10', /\b(music|songs?|singer|rapper|hip[\s-]?hop|guitar|piano|concert|lyrics|remix)\b/i],
+  ['17', /\b(sports?|cricket|football|soccer|basketball|nba|ipl|ufc|mma|boxing|tennis|fitness|workout|gym)\b/i],
+  ['28', /\b(tech|technology|coding|programming|software|artificial intelligence|gadgets?|smartphones?|iphone|android|developer|science|robotics)\b/i],
+  ['27', /\b(education|tutorials?|lessons?|courses?|study|exams?|upsc|jee|neet|explainer|investing|finance)\b/i],
+  ['25', /\b(news|politics|election|geopolitics|current affairs|journalism)\b/i],
+  ['26', /\b(how[\s-]?to|diy|recipes?|cooking|makeup|skincare|fashion|style|life hacks?)\b/i],
+  ['19', /\b(travel|vlogs?|backpacking|tourism)\b/i],
+  ['2', /\b(cars?|supercars?|motorcycles?|automotive|automobile)\b/i],
+  ['15', /\b(pets?|dogs?|cats?|puppy|kitten|wildlife|animals?)\b/i],
+  ['1', /\b(movies?|cinema|anime|animation|trailers?|bollywood|hollywood)\b/i],
+  ['24', /\b(entertainment|podcasts?|celebrity|interviews?|talk show|reaction)\b/i]
+];
 const LEGACY_MESSAGE = 'This profile was set up for Ayrshare. Add a Zernio API key to it in Publishing to keep using it.';
 // Accepted on Zernio's side: published now, scheduled for later, or still uploading to the platform.
 const ACCEPTED = new Set(['published', 'scheduled', 'publishing']);
@@ -122,6 +138,24 @@ function youtubeTags(value) {
   return tags;
 }
 
+function matchYoutubeCategory(text) {
+  const sample = String(text || '').trim();
+  if (!sample) return '';
+  for (const [id, pattern] of YOUTUBE_CATEGORY_RULES) {
+    if (pattern.test(sample)) return id;
+  }
+  return '';
+}
+
+function youtubeCategoryId(details) {
+  const explicit = String(details?.categoryId ?? '').trim();
+  if (YOUTUBE_CATEGORY_IDS.has(explicit)) return explicit;
+  const fromNiche = matchYoutubeCategory(details?.niche);
+  if (fromNiche) return fromNiche;
+  const tags = Array.isArray(details?.tags) ? details.tags.join(' ') : String(details?.tags || '');
+  return matchYoutubeCategory([details?.title, details?.description, tags].filter(Boolean).join(' '));
+}
+
 function clip(text, limit) {
   return text.length <= limit ? text : text.slice(0, limit - 1).trimEnd() + '…';
 }
@@ -135,7 +169,11 @@ function postBody(platform, accountId, details, mediaUrl, scheduleDate, duration
   const body = { content: caption, mediaItems: [{ type: 'video', url: mediaUrl }], platforms: [entry] };
   if (platform === 'youtube') {
     body.content = description || title;
-    entry.platformSpecificData = { title: title.slice(0, 100), visibility: 'public', madeForKids: false };
+    const categoryId = youtubeCategoryId(details);
+    entry.platformSpecificData = {
+      title: title.slice(0, 100), visibility: 'public', madeForKids: false,
+      ...(categoryId && { categoryId })
+    };
     const tags = youtubeTags(details.tags);
     if (tags.length) body.tags = tags;
   } else if (platform === 'twitter') {
@@ -888,4 +926,4 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
   };
 }
 
-module.exports = { createPublishing, postBody, youtubeTags };
+module.exports = { createPublishing, postBody, youtubeCategoryId, youtubeTags };

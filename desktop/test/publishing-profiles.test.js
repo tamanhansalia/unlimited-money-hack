@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { test } = require('node:test');
-const { createPublishing, postBody, youtubeTags } = require('../src/main/publishing');
+const { createPublishing, postBody, youtubeCategoryId, youtubeTags } = require('../src/main/publishing');
 
 const key = 'sk_' + 'a'.repeat(64);
 const otherKey = 'sk_' + 'b'.repeat(64);
@@ -312,7 +312,7 @@ test('publishes one post per platform with its own idempotency key and skips acc
 
   const [youtube, facebook] = calls.posts;
   assert.deepEqual(youtube.body.platforms, [{ platform: 'youtube', accountId: 'yt0000000000000000000001',
-    platformSpecificData: { title: 'Gaadi ka hisaab', visibility: 'public', madeForKids: false } }]);
+    platformSpecificData: { title: 'Gaadi ka hisaab', visibility: 'public', madeForKids: false, categoryId: '23' } }]);
   assert.equal(youtube.body.content, 'Roti band karo wali comedy.');
   assert.deepEqual(youtube.body.tags, ['comedy', 'hindi stand up']);
   assert.deepEqual(youtube.body.mediaItems, [{ type: 'video', url: 'https://media.zernio.com/sample.mp4' }]);
@@ -517,6 +517,12 @@ test('post bodies respect each platform’s limits', () => {
   assert.equal(postBody('twitter', 'tw1', { title: 'T', xPost: 'Short post' }, 'https://m/v.mp4', null, 30).content, 'Short post');
   assert.equal(postBody('facebook', 'fb1', { title: 'T' }, 'https://m/v.mp4', null, 65).platforms[0].platformSpecificData, undefined);
   assert.equal(postBody('youtube', 'yt1', { title: 'y'.repeat(150) }, 'https://m/v.mp4', null, 30).platforms[0].platformSpecificData.title.length, 100);
+  assert.equal(youtubeCategoryId({ niche: 'Indian Hindi stand-up comedy', title: 'Cricket match story' }), '23', 'niche takes priority over clip topic words');
+  assert.equal(youtubeCategoryId({ title: 'Tihar Jail ke paas ghar', tags: ['Aakash Gupta', 'Hindi stand-up'] }), '23');
+  assert.equal(youtubeCategoryId({ niche: 'Tech tutorials', categoryId: '27' }), '27', 'explicit categoryId wins');
+  assert.equal(youtubeCategoryId({ title: 'Plain untagged clip' }), '', 'unknown clips omit categoryId');
+  assert.equal(postBody('youtube', 'yt1', { title: 'Plain clip' }, 'https://m/v.mp4', null, 30).platforms[0].platformSpecificData.categoryId, undefined);
+  assert.equal(postBody('youtube', 'yt1', { title: 'Tihar Jail', niche: 'Stand-up comedy' }, 'https://m/v.mp4', null, 30).platforms[0].platformSpecificData.categoryId, '23');
   const leading = Array.from({ length: 4 }, (_, index) => `${index} ${'x'.repeat(98)}`);
   const final = `4 ${'y'.repeat(84)}`;
   assert.deepEqual(youtubeTags([...leading, final, 'extra']), [...leading, final]);

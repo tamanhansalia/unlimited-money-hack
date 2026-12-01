@@ -228,6 +228,7 @@ test('a scheduled run clips the top picks and books one slot per clip', async t 
   assert.equal(clipId, 'clip_' + jobId + '_01');
   assert.deepEqual(platforms, ['youtube']);
   assert.equal(details.title, 'Clip of aaaaaaaaaaa');
+  assert.equal(details.niche, 'Hindi stand-up comedy');
   assert.equal(profileId, 'pub-1');
   assert.match(firstSlot, /^\d{4}-\d\d-\d\dT\d\d:\d\d:00Z$/);
   assert.notEqual(calls.publish[1][4], firstSlot);
