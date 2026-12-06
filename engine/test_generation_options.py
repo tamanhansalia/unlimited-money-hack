@@ -85,12 +85,12 @@ class ExportTests(unittest.TestCase):
                                interval, "split", 0.5, [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], "box")
             info = probe(output)
             self.assertEqual(info["video_duration"], 13)
-            self.assertEqual((info["width"], info["height"]), (720, 1280))
+            self.assertEqual((info["width"], info["height"]), (1080, 1920))
             frame = workdir / "frame.rgb"
             run_tool(["ffmpeg", "-v", "error", "-i", str(output), "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", str(frame)])
             pixels = frame.read_bytes()
-            top = (320 * 720 + 360) * 3
-            bottom = (960 * 720 + 360) * 3
+            top = (480 * 1080 + 540) * 3
+            bottom = (1440 * 1080 + 540) * 3
             self.assertGreater(pixels[top], 220)
             self.assertGreater(pixels[bottom + 2], 220)
 

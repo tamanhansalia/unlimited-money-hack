@@ -133,21 +133,21 @@ class CaptionExportTests(unittest.TestCase):
                         source, group, {"description": ""}, style, workdir, "test", "codex", "codex",
                         (0, 1.12), "fill", 0.5, None, style, word_times=words)
                     self.assertEqual(json.loads(metadata.read_text())["subtitleStyle"], style)
-                    pixels = self.frame(video, "0.40", "crop=720:110:0:830")
+                    pixels = self.frame(video, "0.40", "crop=1080:165:0:1245")
                     if style == "off":
                         self.assertFalse(any(max(rgb) > 50 for rgb in pixels))
-                        credit = self.frame(video, "0.40", "crop=720:75:0:0")
+                        credit = self.frame(video, "0.40", "crop=1080:112:0:0")
                         self.assertTrue(any(min(rgb) > 210 for rgb in credit))
                     else:
-                        self.assertGreater(len(self.color_pixels(pixels, match_colors[style])), 40)
+                        self.assertGreater(len(self.color_pixels(pixels, match_colors[style])), 90)
                     if style == "karaoke":
-                        previous = self.frame(video, "0.16", "crop=720:110:0:830")
-                        previous_x = min(self.color_pixels(previous, match_colors[style])) % 720
-                        current_x = min(self.color_pixels(pixels, match_colors[style])) % 720
-                        self.assertGreater(current_x, previous_x + 30)
+                        previous = self.frame(video, "0.16", "crop=1080:165:0:1245")
+                        previous_x = min(self.color_pixels(previous, match_colors[style])) % 1080
+                        current_x = min(self.color_pixels(pixels, match_colors[style])) % 1080
+                        self.assertGreater(current_x, previous_x + 45)
                     if style == "punch":
-                        first = self.frame(video, "0", "crop=720:110:0:830")
-                        pop = self.frame(video, "0.08", "crop=720:110:0:830")
+                        first = self.frame(video, "0", "crop=1080:165:0:1245")
+                        pop = self.frame(video, "0.08", "crop=1080:165:0:1245")
                         self.assertGreater(len(self.color_pixels(pop, match_colors[style])),
                                            len(self.color_pixels(first, match_colors[style])) * 1.3)
 

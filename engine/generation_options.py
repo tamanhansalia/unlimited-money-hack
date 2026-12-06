@@ -10,7 +10,7 @@ from clip_ai import PRESETS, assert_source_can_fit, duration_range, length_spec,
 
 
 FPS = 25
-WIDTH, HEIGHT = 720, 1280
+WIDTH, HEIGHT = 1080, 1920
 
 
 def parse_options(options, length):

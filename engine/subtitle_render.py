@@ -6,7 +6,11 @@ import unicodedata
 from pathlib import Path
 
 from clip_ai import PRESETS
-from generation_options import HEIGHT, WIDTH
+
+# Keep the ASS script coordinate space at 720x1280 with ScaledBorderAndShadow: yes so libass
+# vector-renders TrueType fonts, outlines, and margins natively at full 1080x1920 output resolution
+# while staying 1:1 with the UI preview's subtitleMargins coordinate system.
+ASS_WIDTH, ASS_HEIGHT = 720, 1280
 
 
 ASS_HEADER = """[Script Info]
@@ -268,7 +272,7 @@ def write_caption_filter(workdir, group, interval, layout, style, *, creator="",
     # In the camera + screen layout the top panel is the camera, so the hook sits lower over the seam.
     hook_margin = 560 if layout == "split" else 150
     (workdir / "captions.ass").write_text(
-        ASS_HEADER.format(width=WIDTH, height=HEIGHT, caption_style=line, hook_margin=hook_margin)
+        ASS_HEADER.format(width=ASS_WIDTH, height=ASS_HEIGHT, caption_style=line, hook_margin=hook_margin)
         + "".join(events), encoding="utf-8")
     fonts = workdir / "fonts"
     source = Path(__file__).with_name("fonts")
