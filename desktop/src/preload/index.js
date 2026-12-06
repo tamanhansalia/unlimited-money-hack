@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('studio', {
   zernioProfiles: key => invoke('zernioProfiles', key),
   publishClip: (id, platforms, details, profileId, connectionId) => invoke('publishClip', id, platforms, details, profileId, connectionId),
   reschedulePublishingJob: request => invoke('reschedulePublishingJob', request),
+  cancelPublishingJob: request => invoke('cancelPublishingJob', request),
   autopilotList: () => invoke('autopilotList'),
   autopilotSave: profile => invoke('autopilotSave', profile),
   autopilotRemove: id => invoke('autopilotRemove', id),

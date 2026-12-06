@@ -74,8 +74,8 @@ export function blankProfile() {
 
 export const hindiStandUpPreset = {
   name: 'Hindi stand-up comedy', niche: 'Indian Hindi and Hinglish stand-up comedy and crowd work',
-  videosPerRun: 1, minMinutes: 5, maxMinutes: 25, maxAgeDays: 180, ranking: 'eligible',
-  clips: 2, length: '30-60', language: 'hi', repeatHours: 0
+  videosPerRun: 1, minMinutes: 5, maxMinutes: 25, maxAgeDays: 180, ranking: 'eligible', creativeCommons: true,
+  clips: 2, length: '30-60', subtitles: 'karaoke', layout: 'reframe', language: 'hi', repeatHours: 0
 };
 
 function apply(snapshot) {

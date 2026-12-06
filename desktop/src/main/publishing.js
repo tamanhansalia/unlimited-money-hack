@@ -160,6 +160,23 @@ function clip(text, limit) {
   return text.length <= limit ? text : text.slice(0, limit - 1).trimEnd() + '…';
 }
 
+const YOUTUBE_PLAYLIST_ID = /^[A-Za-z0-9_-]{12,64}$/;
+const YOUTUBE_SHORTS_MAX_SEC = 65;
+
+function youtubeShortsHashtags(details, categoryId, durationSec) {
+  if (!(durationSec > 0 && durationSec <= YOUTUBE_SHORTS_MAX_SEC)) return [];
+  if (!details?.niche && !details?.language) return [];
+  const tags = ['#shorts'];
+  const lang = String(details.language || '').toLowerCase();
+  const niche = String(details.niche || '').toLowerCase();
+  const isHindi = lang === 'hi' || /\b(hindi|hinglish|indian|desi)\b/.test(niche);
+  const isComedy = categoryId === '23' || /\b(comedy|stand[\s-]?up|crowd[\s-]?work)\b/.test(niche);
+  if (isHindi && isComedy) tags.push('#hindicomedy', '#standupcomedy');
+  else if (isComedy) tags.push('#standupcomedy', '#comedy');
+  else if (isHindi) tags.push('#hindishorts');
+  return tags;
+}
+
 /** One post per platform, so each platform keeps its own receipt and idempotency key. */
 function postBody(platform, accountId, details, mediaUrl, scheduleDate, durationSec) {
   const title = String(details.title || '').trim();
@@ -168,11 +185,22 @@ function postBody(platform, accountId, details, mediaUrl, scheduleDate, duration
   const entry = { platform, accountId };
   const body = { content: caption, mediaItems: [{ type: 'video', url: mediaUrl }], platforms: [entry] };
   if (platform === 'youtube') {
-    body.content = description || title;
     const categoryId = youtubeCategoryId(details);
+    let ytDescription = description || title;
+    const hashtags = youtubeShortsHashtags(details, categoryId, durationSec)
+      .filter(tag => !ytDescription.toLowerCase().includes(tag.toLowerCase()));
+    if (hashtags.length) {
+      ytDescription = ytDescription ? `${ytDescription}\n\n${hashtags.join(' ')}` : hashtags.join(' ');
+    }
+    body.content = ytDescription;
+    const playlistId = typeof details.playlistId === 'string' && YOUTUBE_PLAYLIST_ID.test(details.playlistId.trim())
+      ? details.playlistId.trim() : '';
+    const firstComment = typeof details.firstComment === 'string' ? details.firstComment.trim().slice(0, 500) : '';
     entry.platformSpecificData = {
       title: title.slice(0, 100), visibility: 'public', madeForKids: false,
-      ...(categoryId && { categoryId })
+      ...(categoryId && { categoryId }),
+      ...(playlistId && { playlistId }),
+      ...(firstComment && { firstComment })
     };
     const tags = youtubeTags(details.tags);
     if (tags.length) body.tags = tags;
@@ -286,7 +314,7 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
         rows.set(id, {
           id, clipId: clip.id, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId,
           title: attempt?.title || clip.title || clip.id, destination: attempt?.destination || profile?.destinations?.[platform] || '',
-          status: receipt?.status || (receipt ? 'unconfirmed' : 'failed'),
+          status: receipt?.status || attempt?.status || (receipt ? 'unconfirmed' : 'failed'),
           scheduleDate: receipt?.scheduleDate || attempt?.scheduleDate || null,
           postId: receipt?.id || '', updatedAt: attempt?.updatedAt || receipt?.createdAt || clip.createdAt || clip.updatedAt,
           error: attempt?.error || '', ...observed
@@ -919,11 +947,104 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     }
   }
 
+  async function cancelPublishingJob({ clipId, platform, accountId, postId } = {}) {
+    if (typeof clipId !== 'string' || !clipId.trim() || !SUPPORTED.includes(platform) ||
+        typeof accountId !== 'string' || !accountId.trim() || typeof postId !== 'string' || !postId.trim()) {
+      throw new Error('The cancel request is incomplete.');
+    }
+    const { key, zernioProfileId, accountPins, label } = await withProfiles(async registry => {
+      const profile = registry.profiles.find(item => item.service === SERVICE && item.accounts?.[platform] === accountId) ||
+        registry.profiles.find(item => item.service === SERVICE && item.accountPins?.[platform] === accountId);
+      if (!profile) throw new Error('The publishing profile for this destination is no longer connected.');
+      return {
+        ...await credentials(profile),
+        accountPins: profile.accountPins || profile.accounts || {},
+        label: profile.destinations?.[platform] || ''
+      };
+    });
+    const clip = (await listClips()).find(item => item.id === clipId);
+    if (!clip) throw new Error('That clip is no longer in your library.');
+    const version = clipVersion(clip);
+    const fileName = receiptFile(version);
+    const credential = digest([key]);
+    const keyForAccount = receiptKey(platform, accountId);
+    const saved = await loadReceipts(fileName, legacyReceipt(version, key, zernioProfileId), accountPins, credential);
+    const receipt = saved[keyForAccount];
+    const attempt = saved.jobs?.[keyForAccount];
+    if (!receipt || receipt.id !== postId) {
+      throw new Error('Could not find the saved Zernio post for this clip. Refresh status and try again.');
+    }
+    const observed = checkedPosts.get(postId);
+    const knownStatus = observed?.status || receipt.status;
+    const previousScheduleDate = observed?.scheduleDate || receipt.scheduleDate || attempt?.scheduleDate || null;
+    const stillScheduledInFuture = Number.isFinite(Date.parse(previousScheduleDate)) && Date.parse(previousScheduleDate) > Date.now();
+    // Zernio uploads scheduled YouTube videos early as private with native publishAt, so a post that has not
+    // gone live yet can report status='published' and must be removed via POST /posts/:id/unpublish.
+    const unpublishPendingYoutube = platform === 'youtube' && stillScheduledInFuture;
+    if (knownStatus === 'published' && !unpublishPendingYoutube) {
+      throw new Error('This post has already been published and cannot be cancelled.');
+    }
+    const idForJob = jobKey(clipId, keyForAccount);
+    if (knownStatus === 'publishing' || sending.has(idForJob)) throw new Error('This post is already being published.');
+
+    const title = attempt?.title || clip.title || clip.id;
+    const destinationLabel = attempt?.destination || label;
+    sending.set(idForJob, {
+      id: idForJob, clipId, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId, postId,
+      title, destination: destinationLabel, status: 'sending',
+      scheduleDate: previousScheduleDate, updatedAt: Date.now(), error: ''
+    });
+    notifyJobs();
+    try {
+      const unpublish = async () => {
+        try {
+          await call(key, '/posts/' + encodeURIComponent(postId) + '/unpublish', {
+            method: 'POST', body: { platform }, timeout: REQUEST_MS
+          });
+        } catch (error) {
+          if (error.status === 404) return;
+          if (error.status === 400) {
+            await call(key, '/posts/' + encodeURIComponent(postId) + '/unpublish', {
+              method: 'POST', body: {}, timeout: REQUEST_MS
+            });
+            return;
+          }
+          throw error;
+        }
+      };
+      if (knownStatus === 'published' && unpublishPendingYoutube) {
+        await unpublish();
+      } else {
+        try {
+          await call(key, '/posts/' + encodeURIComponent(postId), { method: 'DELETE', timeout: REQUEST_MS });
+        } catch (error) {
+          if (error.status === 404) {
+            // Already deleted in Zernio.
+          } else if (unpublishPendingYoutube && /unpublish|published posts cannot be deleted/i.test(error.message || '')) {
+            await unpublish();
+          } else {
+            throw error;
+          }
+        }
+      }
+      checkedPosts.delete(postId);
+      await saveReceipt(fileName, keyForAccount, null, {
+        title, destination: destinationLabel, status: 'cancelled', scheduleDate: null, updatedAt: Date.now(), error: ''
+      });
+      return {
+        id: idForJob, clipId, platform, accountId, postId, status: 'cancelled', previousScheduleDate
+      };
+    } finally {
+      sending.delete(idForJob);
+      notifyJobs();
+    }
+  }
+
   return {
     accounts: () => withProfiles(summary), addProfile, selectProfile, renameProfile, removeProfile,
     verifyProfile, updateProfileKeys, zernioProfiles, publishClip, reschedulePublishingJob,
-    youtubeLearning, youtubeHistory, publishingJobs
+    cancelPublishingJob, youtubeLearning, youtubeHistory, publishingJobs
   };
 }
 
-module.exports = { createPublishing, postBody, youtubeCategoryId, youtubeTags };
+module.exports = { createPublishing, postBody, youtubeCategoryId, youtubeTags, youtubeShortsHashtags };

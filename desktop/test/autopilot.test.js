@@ -220,7 +220,7 @@ test('a scheduled run clips the top picks and books one slot per clip', async t 
   assert.match(jobId, /^[a-f0-9]{32}$/);
   assert.deepEqual([count, provider, language, seoProvider, length], ['auto', 'claude', 'hi', 'claude', 'auto']);
   assert.deepEqual(options, { mode: 'auto', orientation: 'auto', layout: 'auto', subtitles: 'karaoke', niche: 'Hindi stand-up comedy',
-    hook: true, fastProcessing: true });
+    hook: true, fastProcessing: true, skipProtected: true });
   assert.deepEqual(origin, { label: 'First set', autopilot: 'Stand-up' });
 
   assert.equal(calls.publish.length, 2);
@@ -807,13 +807,13 @@ test('auto timing explores new hours, spreads clips within each day, and auto-op
         .filter(item => !excluded.has(item.id));
       return { channels: [], warnings: [], videos: batch };
     },
-    generate: async (jobId, source, count, provider, language, seoProvider, length) => {
-      calls.generate.push([jobId, source, count, provider, language, seoProvider, length]);
+    generate: async (jobId, source, count, provider, language, seoProvider, length, options) => {
+      calls.generate.push([jobId, source, count, provider, language, seoProvider, length, options]);
       videoCounter++;
-      const durationSec = length === '15-30' ? 24 : 45;
+      const durationSec = 45;
       for (let k = 1; k <= count; k++) {
         const id = `clip_${jobId}_0${k}`;
-        viewsByClip.set(id, length === '15-30' ? 320 : 120);
+        viewsByClip.set(id, options?.subtitles === 'punch' ? 320 : 120);
         clips.push({
           id, jobId, status: 'ready', title: `Clip ${videoCounter}-${k}`, description: 'Desc', tags: 'comedy', xPost: '',
           startSec: k * 20, durationSec, hookShown: true, createdAt: currentNow + videoCounter * 10 + k,
@@ -837,39 +837,41 @@ test('auto timing explores new hours, spreads clips within each day, and auto-op
   });
 
   const { profiles: [profile] } = await automation.save({
-    ...base, videosPerRun: 4, clips: 1, length: '30-60', repeatHours: 0,
+    ...base, videosPerRun: 4, clips: 1, length: '30-60', subtitles: 'karaoke', repeatHours: 0,
     publish: { ...base.publish, times: times5, timingMode: 'auto', learn: true, autoOptimize: true, fillDaily: false, queueDays: 7 }
   });
 
-  // Run 1 creates 4 baseline clips (30-60s). Syncing performance establishes the baseline and launches the 15-30s experiment.
+  // Run 1 creates 4 baseline clips (30-60s). Syncing establishes the baseline and launches the captions test without changing 30-60s length.
   await automation.start(profile.id);
   await settle(automation, profile.id);
   const afterBaseline = (await automation.syncLearning(profile.id)).profiles[0];
-  assert.equal(afterBaseline.state.optimization.active.field, 'length');
-  assert.equal(afterBaseline.state.optimization.active.toLabel, '15–30s clips');
+  assert.equal(afterBaseline.state.optimization.active.field, 'subtitles');
+  assert.equal(afterBaseline.state.optimization.active.toLabel, 'Punch captions');
 
-  // Runs 2 & 3 produce 8 clips split 50/50 between 15-30s (variant) and 30-60s (baseline).
+  // Runs 2 & 3 produce 8 clips split 50/50 between punch (variant) and karaoke (baseline), all keeping 30-60s length.
   await automation.start(profile.id);
   await settle(automation, profile.id);
   await automation.start(profile.id);
   await settle(automation, profile.id);
-  const expLengths = calls.generate.slice(4, 12).map(call => call[6]);
-  assert.equal(expLengths.filter(item => item === '15-30').length, 4);
-  assert.equal(expLengths.filter(item => item === '30-60').length, 4);
+  const expCalls = calls.generate.slice(4, 12);
+  assert.ok(expCalls.every(call => call[6] === '30-60'), 'auto-optimize never shortens 30-60s clips to 15-30s');
+  assert.equal(expCalls.filter(call => call[7]?.subtitles === 'punch').length, 4);
+  assert.equal(expCalls.filter(call => call[7]?.subtitles === 'karaoke').length, 4);
 
-  // Sync performance (2 calls since POSTS_PER_SYNC=6): evaluates the 8 experiment clips and adopts 15-30s!
+  // Sync performance (2 calls since POSTS_PER_SYNC=6): evaluates the 8 experiment clips and adopts Punch captions!
   await automation.syncLearning(profile.id);
   const adopted = (await automation.syncLearning(profile.id)).profiles[0];
-  assert.equal(adopted.length, '15-30', 'auto-optimize updates the live profile to the winning clip length');
-  const decision = adopted.state.optimization.decisions.find(item => item.field === 'length');
+  assert.equal(adopted.length, '30-60');
+  assert.equal(adopted.subtitles, 'punch', 'auto-optimize updates the live profile to the winning caption style');
+  const decision = adopted.state.optimization.decisions.find(item => item.field === 'subtitles');
   assert.equal(decision.status, 'applied');
-  assert.ok(adopted.state.activity.some(item => /Auto-optimize adopted 15–30s clips/.test(item.text)));
+  assert.ok(adopted.state.activity.some(item => /Auto-optimize adopted Punch captions/.test(item.text)));
 
-  // 1-click revert restores 30-60s and marks the decision reverted.
+  // 1-click revert restores Karaoke captions and marks the decision reverted.
   const reverted = (await automation.revertOptimization(profile.id, decision.id)).profiles[0];
-  assert.equal(reverted.length, '30-60');
+  assert.equal(reverted.subtitles, 'karaoke');
   assert.equal(reverted.state.optimization.decisions.find(item => item.id === decision.id).status, 'reverted');
-  assert.ok(reverted.state.activity.some(item => /Reverted auto-optimize change back to 30–60s clips/.test(item.text)));
+  assert.ok(reverted.state.activity.some(item => /Reverted auto-optimize change back to Karaoke captions/.test(item.text)));
 });
 
 test('5 Shorts/day fills today first and respects pre-existing bookings at other hours', async t => {
@@ -958,4 +960,132 @@ test('rescheduling a booked post frees the old Autopilot slot and reserves the n
   });
   const afterPublishNow = (await automation.list()).profiles[0];
   assert.equal(afterPublishNow.state.scheduled, 1, 'only the remaining scheduled clip is upcoming');
+});
+
+test('fillDaily with auto clip count spreads clips across multiple sources instead of monopolizing with one video', async t => {
+  const start = new Date(2026, 10, 26, 8, 0, 0).getTime();
+  const sources = [
+    video('src00000001', 'Comic One', 5),
+    video('src00000002', 'Comic Two', 4),
+    video('src00000003', 'Comic Three', 3),
+    video('src00000004', 'Comic Four', 2)
+  ];
+  const { automation, calls, clips } = await setup(t, {
+    now: () => start,
+    accounts: async () => ({ profiles: [{ id: 'pub-1', name: 'Main', platforms: ['youtube'], accounts: { youtube: 'yt-1' } }] }),
+    findVideos: async () => ({ channels: [], warnings: [], videos: sources }),
+    generate: async (jobId, source, count) => {
+      calls.generate.push([jobId, source, count]);
+      for (let k = 1; k <= count; k++) {
+        clips.push({
+          id: `clip_${jobId}_0${k}`, jobId, status: 'ready', title: `${source.slice(-4)} #${k}`,
+          description: 'Desc', tags: 'comedy', xPost: '', startSec: k * 20,
+          packaging: { titleScore: 90, titleIssues: [], reviewIssues: [] }
+        });
+      }
+    }
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 2, clips: 'auto', repeatHours: 0,
+    publish: { ...base.publish, times: ['09:00', '16:00', '19:00'], fillDaily: true, queueDays: 2 }
+  });
+  await automation.start(profile.id);
+  const done = await settle(automation, profile.id);
+  // 6 open slots across 4 picks -> capped at 2 clips per source so 3 distinct videos fill the 6 slots.
+  assert.deepEqual(calls.generate.map(call => call[2]), [2, 2, 2]);
+  assert.equal(calls.publish.length, 6);
+  assert.equal(done.state.scheduled, 6);
+});
+
+test('releaseBooking frees a cancelled post slot and marks unpublished learning entries cancelled', async t => {
+  const start = new Date(2026, 7, 10, 10, 0, 0).getTime();
+  const { automation, calls } = await setup(t, { now: () => start });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 1, clips: 1, repeatHours: 0,
+    publish: { ...base.publish, times: ['19:00'], fillDaily: false }
+  });
+  await automation.start(profile.id);
+  await settle(automation, profile.id);
+  const [clipId, , , , slot] = calls.publish[0];
+  assert.equal((await automation.list()).profiles[0].state.scheduled, 1);
+
+  const released = await automation.releaseBooking({ clipId, accountId: 'yt-1', previousScheduleDate: slot });
+  assert.equal(released, true);
+  const afterCancel = (await automation.list()).profiles[0];
+  assert.equal(afterCancel.state.scheduled, 0);
+  assert.equal(afterCancel.state.scheduledToday, 0);
+
+  // The next run reuses the exact slot that was cancelled.
+  await automation.start(profile.id);
+  await settle(automation, profile.id);
+  assert.equal(calls.publish.length, 2);
+  assert.equal(calls.publish[1][4], slot);
+});
+
+test('Autopilot refuses to schedule protected OTT clips and cancels future scheduled OTT posts on resume', async t => {
+  const start = new Date(2026, 11, 2, 15, 0, 0).getTime();
+  const futureSlot = new Date(start + 2 * 3_600_000).toISOString();
+  const pastSlot = new Date(start - 2 * 3_600_000).toISOString();
+  const cancelledCalls = [];
+  const storedClips = [
+    {
+      id: 'clip_netflix_future', jobId: 'j1', status: 'completed', title: 'Netflix Future Short',
+      creator: 'Zakir Khan', description: 'Clip desc',
+      source: { title: 'Papa Yaar | Only on Netflix', creator: 'Zakir Khan' }
+    },
+    {
+      id: 'clip_netflix_past', jobId: 'j1', status: 'completed', title: 'Netflix Past Short',
+      creator: 'Zakir Khan', description: 'Clip desc',
+      source: { title: 'Papa Yaar | Only on Netflix', creator: 'Zakir Khan' }
+    },
+    {
+      id: 'clip_indie_future', jobId: 'j2', status: 'completed', title: 'Indie Comic Short',
+      creator: 'Naman Jain', description: 'Live set',
+      source: { title: 'JAADOO TONA | Naman Jain', creator: 'Naman Jain' }
+    }
+  ];
+  const { automation, calls, clips } = await setup(t, {
+    now: () => start,
+    accounts: async () => ({ profiles: [{ id: 'pub-1', name: 'Main', platforms: ['youtube'], accounts: { youtube: 'yt-1' } }] }),
+    findVideos: async () => ({
+      channels: [], warnings: [],
+      videos: [video('net00000001', 'Special Promo | Only on Netflix', 10)]
+    }),
+    generate: async jobId => {
+      clips.push({
+        id: `clip_${jobId}_01`, jobId, status: 'ready', title: 'Hidden OTT Clip',
+        creator: 'Comic', description: 'Desc', tags: 'comedy', xPost: '', startSec: 10, durationSec: 45,
+        source: { title: 'Special Promo | Only on Netflix', creator: 'Comic', license: 'https://creativecommons.org/licenses/by/3.0/' },
+        packaging: { titleScore: 95, titleIssues: [], reviewIssues: [] }
+      });
+    },
+    listClips: async () => [...storedClips, ...clips],
+    publishingJobs: async () => ({
+      jobs: [
+        { clipId: 'clip_netflix_future', platform: 'youtube', accountId: 'yt-1', postId: 'p-net-future', status: 'scheduled', scheduleDate: futureSlot },
+        { clipId: 'clip_netflix_past', platform: 'youtube', accountId: 'yt-1', postId: 'p-net-past', status: 'scheduled', scheduleDate: pastSlot },
+        { clipId: 'clip_indie_future', platform: 'youtube', accountId: 'yt-1', postId: 'p-indie-future', status: 'scheduled', scheduleDate: futureSlot }
+      ]
+    }),
+    cancelPublishingJob: async req => {
+      cancelledCalls.push(req);
+      return { ...req, status: 'cancelled', previousScheduleDate: futureSlot };
+    }
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 1, clips: 1, repeatHours: 0,
+    publish: { ...base.publish, times: ['19:00'], fillDaily: false }
+  });
+
+  // resume() cancels ONLY future protected OTT posts, never past posts or independent creators.
+  await automation.resume();
+  assert.deepEqual(cancelledCalls.map(item => item.postId), ['p-net-future']);
+  const afterResume = (await automation.list()).profiles[0];
+  assert.ok(afterResume.state.activity.some(entry => /Cancelled scheduled post “Netflix Future Short”/.test(entry.text)));
+
+  // Even if an OTT clip reaches finishClips, Autopilot holds it for review and never schedules it.
+  await automation.start(profile.id);
+  const done = await settle(automation, profile.id);
+  assert.equal(calls.publish.length, 0);
+  assert.ok(done.state.activity.some(entry => /Kept “Hidden OTT Clip” for review because its source is protected OTT\/studio content/.test(entry.text)));
 });

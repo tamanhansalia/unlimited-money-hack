@@ -390,7 +390,7 @@ function clipsPanel() {
     const matching = new Set(ids);
     const clips = state.clips.filter(clip => matching.has(clip.jobId));
     if (!visible) return clips.length;
-    const posts = Map.groupBy(state.publishingJobs.items, post => post.clipId);
+    const posts = Map.groupBy(state.publishingJobs.items.filter(post => post.status !== 'cancelled'), post => post.clipId);
     const shown = clips.slice(0, limit);
     const shownIds = new Set(shown.map(clip => clip.id));
     for (const item of list.children) if (!shownIds.has(item.clip.id)) item.detach?.();

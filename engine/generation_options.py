@@ -154,7 +154,7 @@ def resolve_layout(source, orientation, layout):
 
 
 def face_track(path, start, end):
-    """Sample the horizontal position of a single, consistently visible face."""
+    """Sample the horizontal position of the primary (largest) stage face, ignoring tiny background audience faces."""
     try:
         import cv2
     except ImportError:
@@ -165,7 +165,7 @@ def face_track(path, start, end):
     video = cv2.VideoCapture(str(path))
     samples = []
     try:
-        for fraction in (0.15, 0.32, 0.5, 0.68, 0.85):
+        for fraction in (0.10, 0.23, 0.36, 0.50, 0.64, 0.77, 0.90):
             seconds = (end - start) * fraction
             video.set(cv2.CAP_PROP_POS_MSEC, 1000 * (start + seconds))
             ok, image = video.read()
@@ -174,14 +174,15 @@ def face_track(path, start, end):
             height, width = image.shape[:2]
             image = cv2.resize(image, (480, max(1, round(height * 480 / width))))
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6, minSize=(28, 28))
-            if len(faces) == 1:
-                x, _, w, _ = faces[0]
-                if w / 480 >= 0.06:
+            faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(18, 18))
+            if len(faces) >= 1:
+                # Pick the largest foreground face (the comedian on stage) when audience faces also appear.
+                x, _, w, _ = max(faces, key=lambda face: int(face[2]) * int(face[3]))
+                if w / 480 >= 0.04:
                     samples.append((seconds, (x + w / 2) / 480))
     finally:
         video.release()
-    if len(samples) >= 3 and all(abs(a[1] - b[1]) <= 0.22 for a, b in zip(samples, samples[1:])):
+    if len(samples) >= 3 and all(abs(a[1] - b[1]) <= 0.35 for a, b in zip(samples, samples[1:])):
         centers = [center for _, center in samples]
         return [(seconds, median(centers[max(0, i - 1):i + 2])) for i, (seconds, _) in enumerate(samples)]
     return None

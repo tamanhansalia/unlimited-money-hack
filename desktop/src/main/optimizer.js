@@ -35,16 +35,14 @@ function formatSetting(field, value) {
   return String(value);
 }
 
-/** Candidate single-variable experiments ordered by Shorts impact. Never touches long-form lengths. */
+/** Candidate single-variable experiments ordered by Shorts impact. Respects 30–60s and never shortens clips to 15–30s. */
 function candidateExperiments(profile) {
   const candidates = [];
   if (profile.hook === false) {
     candidates.push({ field: 'hook', from: false, to: true, label: 'Turn on on-screen hook' });
   }
-  if (profile.length === '30-60' || profile.length === 'auto' || profile.length === '30') {
-    candidates.push({ field: 'length', from: profile.length, to: '15-30', label: 'Shorter clips (15–30s)' });
-  } else if (profile.length === '15-30') {
-    candidates.push({ field: 'length', from: '15-30', to: '30-60', label: 'Longer clips (30–60s)' });
+  if (profile.length === '15-30' || profile.length === 'auto' || profile.length === '30') {
+    candidates.push({ field: 'length', from: profile.length, to: '30-60', label: 'Longer clips (30–60s)' });
   }
   if (profile.subtitles && profile.subtitles !== 'off') {
     if (profile.subtitles === 'karaoke') {
@@ -57,6 +55,12 @@ function candidateExperiments(profile) {
     candidates.push({ field: 'hook', from: true, to: false, label: 'Test without on-screen hook' });
   }
   return candidates;
+}
+
+function isEligibleExperiment(active, profile) {
+  return Boolean(active) && profile[active.field] === active.from && candidateExperiments(profile).some(
+    candidate => candidate.field === active.field && candidate.from === active.from && candidate.to === active.to
+  );
 }
 
 function emptyState() {
@@ -99,7 +103,7 @@ function evaluateOptimization(savedState, profile, posts, now = Date.now()) {
 
   if (state.active) {
     const active = state.active;
-    if (profile[active.field] !== active.from) {
+    if (!isEligibleExperiment(active, profile)) {
       state.active = null;
       return { state, apply: null, event: { kind: 'cancelled', experiment: active } };
     }
@@ -167,7 +171,7 @@ function pickRunSettings(savedState, profile) {
   };
   if (!savedState?.active) return base;
   const active = savedState.active;
-  if (profile[active.field] !== active.from) return base;
+  if (!isEligibleExperiment(active, profile)) return base;
   const bCount = active.baselineAssigned || 0;
   const vCount = active.variantAssigned || 0;
   const arm = vCount < bCount ? 'variant' : bCount < vCount ? 'baseline' : (active.nextArm || 'variant');

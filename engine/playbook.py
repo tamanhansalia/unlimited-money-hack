@@ -101,12 +101,26 @@ def topic_words(text, creator_words):
     return {term for term in search_words(text) - GENRE_WORDS - SEARCH_FILLER if not has_term(term, creator_words)}
 
 
+def _consonants(word):
+    return re.sub(r"[aeiouh]+", "", word)
+
+
 def has_term(term, evidence):
-    # Roman Hinglish regularly has variants such as behan/behen and rickshaw/riksha.
-    return term in evidence or (len(term) >= 5 and any(
-        len(other) >= 5 and term[:2] == other[:2] and SequenceMatcher(None, term, other).ratio() >= 0.8
+    # Roman Hinglish regularly has variants such as behan/behen, syal/sayal, sahab/saab, and rickshaw/riksha.
+    if term in evidence:
+        return True
+    if len(term) < 4:
+        return False
+    skel = _consonants(term)
+    return any(
+        len(other) >= 4 and term[0] == other[0] and (
+            (len(term) >= 5 and len(other) >= 5 and term[:2] == other[:2]
+             and SequenceMatcher(None, term, other).ratio() >= 0.8)
+            or (len(skel) >= 2 and skel == _consonants(other)
+                and SequenceMatcher(None, term, other).ratio() >= 0.72)
+        )
         for other in evidence
-    ))
+    )
 
 
 def same_search(topic, seen):

@@ -310,7 +310,7 @@ async function guardedPublish(id, publish) {
 
 function registerHandlers(engineDir, library) {
   const chat = createChat({ runtime: () => generatorRuntime(engineDir), validProvider: validProviderId, youtubeVideoId });
-  const { publishClip, reschedulePublishingJob, ...publishing } = createPublishing({
+  const { publishClip, reschedulePublishingJob, cancelPublishingJob, ...publishing } = createPublishing({
     engineDir, storage: app.getPath('userData'), safeStorage, ...library,
     notifyJobs: () => sendToWindow('studio:publishing-jobs-changed')
   });
@@ -344,6 +344,8 @@ function registerHandlers(engineDir, library) {
     cancel: jobId => generation.cancel(jobId),
     listClips: () => library.listClips(),
     accounts: () => publishing.accounts(),
+    publishingJobs: () => publishing.publishingJobs(),
+    cancelPublishingJob: request => guardedPublish(request.clipId, () => cancelPublishingJob(request)),
     youtubeLearning: (...args) => publishing.youtubeLearning(...args),
     youtubeHistory: (...args) => publishing.youtubeHistory(...args),
     publish: (id, platforms, details, profileId, scheduleDate, connectionId) =>
@@ -451,6 +453,18 @@ function registerHandlers(engineDir, library) {
         });
       }
       return updated;
+    },
+    async cancelPublishingJob(request) {
+      if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.clipId !== 'string') {
+        throw new Error('The cancel request is incomplete.');
+      }
+      const cancelled = await guardedPublish(request.clipId, () => cancelPublishingJob(request));
+      if (automation) {
+        await automation.releaseBooking(cancelled).catch(error => {
+          console.warn('Could not release cancelled slot in Autopilot:', error.message);
+        });
+      }
+      return cancelled;
     },
     autopilotList: () => automation.list(),
     autopilotSave: profile => automation.save(profile),

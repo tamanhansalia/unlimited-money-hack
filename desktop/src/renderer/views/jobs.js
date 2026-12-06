@@ -309,7 +309,9 @@ export function createJobsView() {
 
   function render() {
     const generation = state.jobs.map(job => ({ key: 'generation:' + job.id, job, at: job.queuedAt, active: isActiveJob(job) }));
-    const publishing = state.publishingJobs.items.map(post => ({ key: 'publishing:' + post.id, post, at: post.updatedAt, active: isPublishingActive(post) }));
+    const publishing = state.publishingJobs.items
+      .filter(post => post.status !== 'cancelled')
+      .map(post => ({ key: 'publishing:' + post.id, post, at: post.updatedAt, active: isPublishingActive(post) }));
     const all = [...generation, ...publishing];
     if (clips !== state.clips) {
       clips = state.clips;

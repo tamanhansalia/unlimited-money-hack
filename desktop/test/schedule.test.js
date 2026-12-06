@@ -6,7 +6,7 @@ async function loadSchedule() {
 }
 
 test('identifies which publishing jobs can be rescheduled', async () => {
-  const { canRescheduleJob } = await loadSchedule();
+  const { canCancelJob, canRescheduleJob } = await loadSchedule();
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled' }), true);
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'draft' }), true);
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'cancelled' }), true);
@@ -15,6 +15,13 @@ test('identifies which publishing jobs can be rescheduled', async () => {
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'publishing' }), false);
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'sending' }), false);
   assert.equal(canRescheduleJob({ postId: '', status: 'scheduled' }), false);
+
+  assert.equal(canCancelJob({ postId: 'p1', status: 'scheduled' }), true);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'draft' }), true);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'published' }), false);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'publishing' }), false);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'cancelled' }), false);
+  assert.equal(canCancelJob({ postId: '', status: 'scheduled' }), false);
 });
 
 test('computes default reschedule time and formats local date/time parts', async () => {

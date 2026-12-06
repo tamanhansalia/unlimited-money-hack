@@ -19,13 +19,14 @@ const TIMEOUTS = {
   // Allow presigned upload, four destinations and a profile operation ahead of the publish request.
   publishClip: 100 * 60_000,
   // Publish-now updates can upload inline to the platform inside the request.
-  reschedulePublishingJob: 16 * 60_000
+  reschedulePublishingJob: 16 * 60_000,
+  cancelPublishingJob: 135_000
 };
 const WRITES = new Set([
   'moveClip', 'deleteClips', 'dismissAutomatedJob', 'addProfile', 'selectProfile', 'renameProfile',
-  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'reschedulePublishingJob', 'autopilotSave',
-  'autopilotStart', 'autopilotStop', 'autopilotRemove', 'autopilotSyncLearning', 'autopilotRevertOptimization',
-  'cancelGeneration'
+  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'reschedulePublishingJob', 'cancelPublishingJob',
+  'autopilotSave', 'autopilotStart', 'autopilotStop', 'autopilotRemove', 'autopilotSyncLearning',
+  'autopilotRevertOptimization', 'cancelGeneration'
 ]);
 
 export function errorMessage(error) {
@@ -92,6 +93,7 @@ export const api = {
   zernioProfiles: key => call('zernioProfiles', key),
   publishClip: (id, platforms, details, profileId, connectionId) => call('publishClip', id, platforms, details, profileId, connectionId),
   reschedulePublishingJob: request => call('reschedulePublishingJob', request),
+  cancelPublishingJob: request => call('cancelPublishingJob', request),
   autopilotList: () => call('autopilotList'),
   autopilotSave: profile => call('autopilotSave', profile),
   autopilotRemove: id => call('autopilotRemove', id),

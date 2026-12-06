@@ -4,6 +4,7 @@ import { debounce } from './dom.js';
 export {
   MIN_SCHEDULE_LEAD_MS,
   CONFLICT_WINDOW_MS,
+  canCancelJob,
   canRescheduleJob,
   defaultRescheduleMs,
   findScheduleConflicts,
@@ -34,6 +35,12 @@ export function publishingStatus(job) {
 
 export async function reschedulePublishingJob(request) {
   const result = await api.reschedulePublishingJob(request);
+  await refreshPublishingJobs();
+  return result;
+}
+
+export async function cancelPublishingJob(request) {
+  const result = await api.cancelPublishingJob(request);
   await refreshPublishingJobs();
   return result;
 }

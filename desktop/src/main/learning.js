@@ -1,7 +1,7 @@
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MAX_POSTS = 120;
-const POSTS_PER_SYNC = 6;
+const POSTS_PER_SYNC = 12;
 const METRIC_LOOKBACK = 90 * DAY;
 const RETENTION_PER_SYNC = 2;
 
@@ -10,7 +10,7 @@ const dateAt = value => new Date(value).toISOString();
 const viewsAge = (sample, post) => timeOf(sample.measuredAt) - timeOf(post.publishedAt);
 
 function readyToCheck(post, now) {
-  if (post.status === 'failed' || timeOf(post.scheduledAt) > now) return false;
+  if (post.status === 'failed' || post.status === 'cancelled' || timeOf(post.scheduledAt) > now) return false;
   const published = timeOf(post.publishedAt);
   if (!published) return (timeOf(post.scheduledAt || post.createdAt) || now) >= now - METRIC_LOOKBACK;
   const age = now - published;
@@ -77,8 +77,23 @@ function summarizeRetention(result, durationSec) {
 function retentionFocus(posts) {
   const reports = posts.filter(post => post.retention).slice(0, 8).map(post => post.retention);
   const minimum = Math.max(2, Math.ceil(reports.length / 2));
+  if (reports.some(report => report.openingLoss >= 45)) return 'opening';
   if (reports.filter(report => report.openingLoss >= 25).length >= minimum) return 'opening';
   if (reports.filter(report => report.cliff || report.middleLoss >= 20).length >= minimum) return 'pacing';
+  // When retention curves are sparse or quota-limited, low median 1-day views across settled Shorts
+  // signal swipe-aways in the opening seconds, so tighten clip openings proactively.
+  const settledViews = posts
+    .filter(post => Number.isSafeInteger(post.checkpoints?.day?.views))
+    .slice(0, 10)
+    .map(post => post.checkpoints.day.views)
+    .sort((a, b) => a - b);
+  if (settledViews.length >= 5) {
+    const mid = settledViews.length >> 1;
+    const medianViews = settledViews.length % 2
+      ? settledViews[mid]
+      : (settledViews[mid - 1] + settledViews[mid]) / 2;
+    if (medianViews <= 25) return 'opening';
+  }
   return '';
 }
 
@@ -92,8 +107,12 @@ async function collectLearning(previous, receipts, readPerformance, now, readRet
   }
   const latest = [...posts.values()].sort((a, b) => timeOf(b.scheduledAt || b.createdAt) - timeOf(a.scheduledAt || a.createdAt))
     .slice(0, MAX_POSTS);
+  const dayCheckpointDue = post => {
+    const published = timeOf(post.publishedAt);
+    return Boolean(published && !post.checkpoints?.day && now - published >= DAY && now - published < 3 * DAY);
+  };
   const due = latest.filter(post => readyToCheck(post, now))
-    .sort((a, b) => timeOf(a.checkedAt) - timeOf(b.checkedAt))
+    .sort((a, b) => Number(dayCheckpointDue(b)) - Number(dayCheckpointDue(a)) || timeOf(a.checkedAt) - timeOf(b.checkedAt))
     .slice(0, POSTS_PER_SYNC);
   const results = await Promise.allSettled(due.map(post => readPerformance(post.postId)));
   let error = '';
@@ -107,6 +126,7 @@ async function collectLearning(previous, receipts, readPerformance, now, readRet
   let retentionError = previous?.retentionError || '';
   if (readRetention) {
     const retentionDue = latest.filter(post => post.status === 'published' && post.videoId && !post.retention &&
+      !post.retentionUnavailable &&
       now - timeOf(post.publishedAt) >= 4 * DAY && now - timeOf(post.publishedAt) <= METRIC_LOOKBACK &&
       now - timeOf(post.retentionCheckedAt) >= DAY)
       .sort((a, b) => timeOf(a.retentionCheckedAt) - timeOf(b.retentionCheckedAt)).slice(0, RETENTION_PER_SYNC);
@@ -117,7 +137,13 @@ async function collectLearning(previous, receipts, readPerformance, now, readRet
         const report = summarizeRetention(await readRetention(post.videoId), post.durationSec);
         if (report) post.retention = report;
       } catch (error) {
-        retentionError ||= String(error?.message || 'Could not read YouTube audience retention.');
+        const message = String(error?.message || 'Could not read YouTube audience retention.');
+        if (/video not found|not found/i.test(message)) {
+          // A deleted or removed YouTube video will never have retention; stop polling it permanently.
+          post.retentionUnavailable = true;
+        } else {
+          retentionError ||= message;
+        }
       }
     }
   }

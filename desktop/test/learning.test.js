@@ -108,3 +108,58 @@ test('retention permission errors do not discard performance and empty curves ar
   assert.equal(retry.posts[0].retention, undefined);
   assert.equal(retry.posts[0].retentionCheckedAt, date(at + DAY));
 });
+
+test('skips cancelled posts during performance sync', async () => {
+  const cancelled = { ...receipt, postId: 'cancelled-post', status: 'cancelled' };
+  const result = await collectLearning({ posts: [cancelled] }, [], async () => {
+    assert.fail('Cancelled posts should not be polled for YouTube performance');
+  }, published + 2 * DAY);
+  assert.equal(result.posts[0].status, 'cancelled');
+});
+
+test('prioritizes open 1-day checkpoints ahead of brand-new unchecked posts', async () => {
+  const now = published + 2.5 * DAY;
+  const settling = {
+    ...receipt, postId: 'settling', status: 'published', videoId: 'settled0001',
+    publishedAt: date(published), scheduledAt: date(published), checkedAt: date(published + 3_600_000)
+  };
+  const brandNew = Array.from({ length: 14 }, (_, idx) => ({
+    ...receipt, postId: `fresh-${idx}`, scheduledAt: date(now - (idx + 1) * 3_600_000)
+  }));
+  const polled = [];
+  const result = await collectLearning({ posts: [settling, ...brandNew] }, [], async id => {
+    polled.push(id);
+    return id === 'settling' ? measured(2.4 * DAY, 42) : { status: 'pending' };
+  }, now);
+  assert.equal(polled[0], 'settling');
+  assert.equal(polled.length, 12);
+  assert.equal(result.posts.find(post => post.postId === 'settling').checkpoints.day.views, 42);
+});
+
+test('retentionFocus triggers opening mode immediately on severe opening drop or low settled views', () => {
+  assert.equal(retentionFocus([{ retention: { openingLoss: 69, cliff: { seconds: 8, loss: 15 }, middleLoss: 31 } }]), 'opening');
+  const lowViewPosts = [0, 1, 4, 5, 10].map((views, idx) => ({
+    postId: `low-${idx}`, checkpoints: { day: { views } }
+  }));
+  assert.equal(retentionFocus(lowViewPosts), 'opening');
+  const healthyPosts = [40, 80, 120, 95, 60].map((views, idx) => ({
+    postId: `ok-${idx}`, checkpoints: { day: { views } }
+  }));
+  assert.equal(retentionFocus(healthyPosts), '');
+});
+
+test('marks deleted YouTube videos retentionUnavailable instead of surfacing repeated errors', async () => {
+  const at = published + 5 * DAY;
+  let calls = 0;
+  const first = await collectLearning(undefined, [receipt], async () => measured(DAY, 10), at, async () => {
+    calls++;
+    throw new Error('Video not found');
+  });
+  assert.equal(first.retentionError, '');
+  assert.equal(first.posts[0].retentionUnavailable, true);
+  await collectLearning(first, [], async () => measured(DAY, 10), at + 2 * DAY, async () => {
+    calls++;
+    return { durationSec: 45, points: [] };
+  });
+  assert.equal(calls, 1, 'deleted video is not re-polled for retention');
+});

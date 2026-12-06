@@ -2,9 +2,11 @@ export const MIN_SCHEDULE_LEAD_MS = 5 * 60_000;
 export const CONFLICT_WINDOW_MS = 30 * 60_000;
 
 const RESCHEDULABLE = new Set(['scheduled', 'draft', 'cancelled', 'failed']);
+const CANCELLABLE = new Set(['scheduled', 'draft']);
 const pad2 = n => String(n).padStart(2, '0');
 
 export const canRescheduleJob = job => Boolean(job?.postId && RESCHEDULABLE.has(job.status));
+export const canCancelJob = job => Boolean(job?.postId && CANCELLABLE.has(job.status));
 
 export function localTimeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

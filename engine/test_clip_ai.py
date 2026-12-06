@@ -114,6 +114,19 @@ class HighlightSelectionTests(unittest.TestCase):
             highlights("codex", [(0, 20, "A complete joke")], AUTO_CLIPS)
         self.assertIn("Aim for 15-55 seconds, maximum 65 seconds", seen[0])
 
+    def test_thirty_to_sixty_prompt_prefers_forty_to_fifty_seconds(self):
+        seen = []
+
+        def answer(provider, prompt):
+            seen.append(prompt)
+            return {"clips": [{"first": 0, "last": 0, "score": 88}]}
+
+        segment = (0, 34, "A complete joke inside 30 to 60 seconds")
+        with patch("clip_ai.ask", side_effect=answer):
+            self.assertEqual(highlights("codex", [segment], 1, "30-60"), [[segment]])
+        self.assertIn("Every exported clip must last 30 to 60 seconds", seen[0])
+        self.assertIn("Prefer 40 to 50 seconds", seen[0])
+
     def test_length_keeps_a_clip_inside_the_range(self):
         segment = (0, 12, "A tight joke")
         with patch("clip_ai.ask", return_value={"clips": [{"first": 0, "last": 0, "score": 88}]}):

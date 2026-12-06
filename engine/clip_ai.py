@@ -63,6 +63,14 @@ LENGTHS = {key: duration_range(value["minimum"], value["maximum"])
            for key, value in PRESETS["lengths"].items()}
 LENGTHS["auto"] = LENGTHS["auto"]._replace(
     instruction="Aim for 15-55 seconds, maximum 65 seconds, shorter for a short source. ")
+LENGTHS["30-60"] = LENGTHS["30-60"]._replace(
+    instruction=(
+        "Every exported clip must last 30 to 60 seconds. Prefer 40 to 50 seconds whenever a complete moment fits naturally, "
+        "without adding filler or cutting off a punchline. "
+        f"A complete speech span as short as {LENGTHS['30-60'].speech_minimum:g} seconds is eligible if it can "
+        "reach 30 seconds using the pause or audience reaction next to it. "
+    )
+)
 
 
 def length_spec(length):
@@ -340,8 +348,15 @@ def highlights(provider, segments, count, length="auto", niche="", *, source_dur
     window = []
     chars = 0
     retention_rule = {
-        "opening": "Recent Shorts lost viewers early. Give preference to candidates whose first spoken line establishes the premise immediately. ",
-        "pacing": "Recent Shorts lost viewers after the opening. Prefer candidates where every line advances the setup or payoff. ",
+        "opening": (
+            "Recent Shorts lost viewers in the first 3 to 8 seconds. Strictly avoid slow warm-ups, greetings, "
+            "or generic lead-ins. Start each clip in-media-res on a sharp hook line, relatable question, or "
+            "immediate conflict within the first 2 seconds, and prefer tight setups with a fast payoff. "
+        ),
+        "pacing": (
+            "Recent Shorts lost viewers after the opening. Prefer clips with rapid laugh beats where every line "
+            "advances the setup or payoff, with zero meandering filler. "
+        ),
     }.get(retention, "") if isinstance(retention, str) else ""
 
     def span_issue(first, last):
@@ -428,7 +443,8 @@ def highlights(provider, segments, count, length="auto", niche="", *, source_dur
                 "same joke, include it within the permitted length. Cut out opening filler and stop at the completed beat. "
                 "Keep high-quality clips with sound boundaries. Drop a clip only if it cannot stand on its own. "
                 "Return the same clips with repaired boundaries; don't add new moments. Choose last from the chosen "
-                "first row's allowedLast list. Adjust either boundary by at most three segments. " + spec.instruction +
+                "first row's allowedLast list. Adjust either boundary by at most three segments. "
+                + spec.instruction + retention_rule +
                 'Return {"clips":[{"first":0,"last":2,"score":85}]}.',
                 {"clips": [{"first": first, "last": last, "score": score} for score, first, last in ranked],
                  "segments": [row for row in ranked_rows if row["id"] in context_ids]}, validate_review)

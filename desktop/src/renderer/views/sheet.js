@@ -373,7 +373,7 @@ function paintFooter() {
 }
 
 function paintSchedules() {
-  const posts = state.publishingJobs.items.filter(item => item.clipId === S.clip.id && canRescheduleJob(item));
+  const posts = state.publishingJobs.items.filter(item => item.clipId === S.clip.id && item.status !== 'cancelled' && canRescheduleJob(item));
   ui.schedules.hidden = !posts.length;
   if (!posts.length) return;
   reconcile(ui.schedules, posts, item => item.id, createScheduleRow, paintScheduleRow);

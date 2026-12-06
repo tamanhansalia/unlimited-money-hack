@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { test } = require('node:test');
-const { createPublishing, postBody, youtubeCategoryId, youtubeTags } = require('../src/main/publishing');
+const { createPublishing, postBody, youtubeCategoryId, youtubeTags, youtubeShortsHashtags } = require('../src/main/publishing');
 
 const key = 'sk_' + 'a'.repeat(64);
 const otherKey = 'sk_' + 'b'.repeat(64);
@@ -44,8 +44,8 @@ async function setup(t) {
 
 /** A small fake of the Zernio API. `onPost` decides each POST /posts answer. */
 function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'published' } }), profiles = [],
-  accountList = () => ACCOUNTS, getPost, onUpdatePost, lookupPosts, getAnalytics, getRetention, extraKey } = {}) {
-  const calls = { posts: [], updates: [], reads: [], uploads: 0, deletes: [], accounts: [], analytics: [] };
+  accountList = () => ACCOUNTS, getPost, onUpdatePost, onDeletePost, onUnpublishPost, lookupPosts, getAnalytics, getRetention, extraKey } = {}) {
+  const calls = { posts: [], updates: [], reads: [], uploads: 0, deletes: [], unpublishes: [], accounts: [], analytics: [] };
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = new URL(input);
     if (url.hostname === 'uploads.example') {
@@ -96,8 +96,17 @@ function fakeZernio(t, { onPost = () => ({ status: 201, post: { status: 'publish
       }
       default:
         if (route.startsWith('DELETE /api/v1/posts/')) {
-          calls.deletes.push(route.split('/').pop());
+          const postId = route.split('/').pop();
+          calls.deletes.push(postId);
+          if (onDeletePost) return onDeletePost(postId);
           return Response.json({ message: 'deleted' });
+        }
+        if (route.endsWith('/unpublish') && route.startsWith('/api/v1/posts/') && init.method === 'POST') {
+          const postId = route.split('/')[4];
+          const body = init.body ? JSON.parse(init.body) : {};
+          calls.unpublishes.push({ postId, body });
+          if (onUnpublishPost) return onUnpublishPost(postId, body);
+          return Response.json({ message: 'unpublished' });
         }
         if (route.startsWith('/api/v1/posts/') && init.method === 'PUT' && onUpdatePost) {
           const postId = route.split('/').pop();
@@ -530,6 +539,19 @@ test('post bodies respect each platform’s limits', () => {
   assert.deepEqual(youtubeTags(' #Hindi Stand-up , hindi stand-up, behan ki shadi'), ['Hindi Stand-up', 'behan ki shadi']);
   assert.deepEqual(youtubeTags(['e-rickshaw', 'E Rickshaw', 'e riksha', 'C++', 'C']),
     ['e-rickshaw', 'e riksha', 'C++', 'C']);
+
+  const hindiShort = postBody('youtube', 'yt1', {
+    title: 'Shaadi aur screenshot',
+    description: 'Funny stand-up moment.',
+    niche: 'Indian Hindi stand-up comedy',
+    language: 'hi',
+    playlistId: 'PL1234567890abcdef',
+    firstComment: 'Sabse funny line kaunsi lagi?'
+  }, 'https://m/v.mp4', null, 45);
+  assert.equal(hindiShort.content, 'Funny stand-up moment.\n\n#shorts #hindicomedy #standupcomedy');
+  assert.equal(hindiShort.platforms[0].platformSpecificData.playlistId, 'PL1234567890abcdef');
+  assert.equal(hindiShort.platforms[0].platformSpecificData.firstComment, 'Sabse funny line kaunsi lagi?');
+  assert.deepEqual(youtubeShortsHashtags({ niche: 'Hindi stand-up', language: 'hi' }, '23', 90), []);
 });
 
 test('reads the channel’s own YouTube history for posting times and skips posts it cannot verify', async t => {
@@ -670,4 +692,63 @@ test('rescheduling preserves the post receipt on provider errors and reports mis
   assert.equal(failedJob.status, 'failed');
   assert.equal(failedJob.postId, job.postId);
   assert.match(failedJob.error, /Daily YouTube upload limit reached/);
+});
+
+test('cancelling a scheduled post deletes it in Zernio, marks the job cancelled, and lets the clip be published again later', async t => {
+  const { open } = await setup(t);
+  const initialDate = new Date(Date.now() + 2 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const nextDate = new Date(Date.now() + 6 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const accountId = ACCOUNTS[0]._id;
+  const calls = fakeZernio(t, {
+    onPost: () => ({ status: 201, post: { status: 'scheduled', scheduledFor: initialDate } })
+  });
+  const service = open();
+  const profile = active(await service.addProfile('Main', key));
+  await service.publishClip('sample', ['youtube'], { title: 'Cancelable clip' }, profile.id, profile.connectionId,
+    { scheduleDate: initialDate, automated: true });
+  const { jobs: [before] } = await service.publishingJobs();
+  assert.equal(before.status, 'scheduled');
+
+  const cancelled = await service.cancelPublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId
+  });
+  assert.deepEqual(calls.deletes, [before.postId]);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.previousScheduleDate, new Date(initialDate).toISOString());
+
+  const { jobs: [after] } = await open().publishingJobs();
+  assert.equal(after.status, 'cancelled');
+  assert.equal(after.postId, '');
+  assert.equal(after.scheduleDate, null);
+
+  // Re-scheduling the clip cleanly creates a fresh Zernio post without tripping over an old receipt.
+  await service.publishClip('sample', ['youtube'], { title: 'Cancelable clip' }, profile.id, profile.connectionId,
+    { scheduleDate: nextDate, automated: true });
+  assert.equal(calls.posts.length, 2);
+});
+
+test('cancelling a future YouTube post already uploaded early by Zernio falls back to /unpublish', async t => {
+  const { open } = await setup(t);
+  const futureDate = new Date(Date.now() + 30 * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const accountId = ACCOUNTS[0]._id;
+  const calls = fakeZernio(t, {
+    onPost: () => ({ status: 201, post: { status: 'scheduled', scheduledFor: futureDate } }),
+    onDeletePost: postId => Response.json(
+      { error: `Published posts cannot be deleted. To delete it from the platforms, use POST /v1/posts/${postId}/unpublish` },
+      { status: 400 }
+    )
+  });
+  const service = open();
+  const profile = active(await service.addProfile('Main', key));
+  await service.publishClip('sample', ['youtube'], { title: 'Early-uploaded YT Short' }, profile.id, profile.connectionId,
+    { scheduleDate: futureDate, automated: true });
+  const { jobs: [before] } = await service.publishingJobs();
+
+  const cancelled = await service.cancelPublishingJob({
+    clipId: 'sample', platform: 'youtube', accountId, postId: before.postId
+  });
+  assert.deepEqual(calls.deletes, [before.postId]);
+  assert.deepEqual(calls.unpublishes, [{ postId: before.postId, body: { platform: 'youtube' } }]);
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal((await open().publishingJobs()).jobs[0].status, 'cancelled');
 });

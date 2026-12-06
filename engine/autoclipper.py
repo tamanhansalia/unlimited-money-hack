@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from clip_ai import (AUTO_CLIPS, LENGTHS, MAX_CLIPS, PROVIDERS, assert_source_can_fit, available_clis, chat,
                      cli_path, command_for, highlights, test_cli, write_captions, write_clip, write_seo)
-from finder import reuse_license, seo_search_examples
+from finder import is_protected_source, reuse_license, seo_search_examples
 from generation_options import (FPS, auto_clips, content_options, manual_intervals, parse_options, trend_options,
                                 resolve_layout, spoken_groups, video_filter)
 from subtitle_render import write_caption_filter
@@ -155,7 +155,7 @@ def youtube_transcript(downloader, info, language):
     return (rows, words) if len(rows) >= 4 and rows[-1][1] >= info["duration"] / 2 else ([], {})
 
 
-def youtube_source(video_id, workdir=None, preview=False, *, creative_commons=False, caption_language=None):
+def youtube_source(video_id, workdir=None, preview=False, *, creative_commons=False, skip_protected=False, caption_language=None):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError
 
@@ -195,6 +195,15 @@ def youtube_source(video_id, workdir=None, preview=False, *, creative_commons=Fa
                 return "Live streams can be processed after the stream ends."
             if creative_commons and not incomplete and not reuse_license(info):
                 return "This recording has no confirmed Creative Commons Attribution license."
+            if skip_protected and not incomplete:
+                reason = is_protected_source(
+                    info.get("title") or "",
+                    info.get("channel") or info.get("uploader") or "",
+                    description=info.get("description") or "",
+                    tags=info.get("tags") or [],
+                )
+                if reason:
+                    return f"Skipped protected OTT/studio video (“{reason}”) to avoid a YouTube Content ID block."
             return None
 
         options.update({
@@ -258,7 +267,7 @@ def inspect_source(source, preview_at=None):
     return metadata
 
 
-def load_source(source, workdir, *, creative_commons=False, caption_language=None):
+def load_source(source, workdir, *, creative_commons=False, skip_protected=False, caption_language=None):
     video_id = youtube_id(source)
     source_url = ""
     title = creator = ""
@@ -266,10 +275,19 @@ def load_source(source, workdir, *, creative_commons=False, caption_language=Non
     if video_id:
         print("Downloading the YouTube video...", flush=True)
         source_url, info = youtube_source(video_id, workdir, creative_commons=creative_commons,
-                                          caption_language=caption_language)
+                                          skip_protected=skip_protected, caption_language=caption_language)
         license_url = reuse_license(info)
         if creative_commons and not license_url:
             raise ValueError("This recording has no confirmed Creative Commons Attribution license.")
+        if skip_protected:
+            reason = is_protected_source(
+                info.get("title") or "",
+                info.get("channel") or info.get("uploader") or "",
+                description=info.get("description") or "",
+                tags=info.get("tags") or [],
+            )
+            if reason:
+                raise ValueError(f"Skipped protected OTT/studio video (“{reason}”) to avoid a YouTube Content ID block.")
         transcript = info.get("studioTranscript", [])
         word_times = info.get("studioWordTimes", {})
         files = list(workdir.glob("source.*"))
@@ -403,7 +421,7 @@ def pacing_filter(graph, sections):
             f"[pa{index}]atrim=start={start}:end={end},asetpts=PTS-STARTPTS[a{index}]",
         ])
         joined += f"[v{index}][a{index}]"
-    filters.append(f"{joined}concat=n={count}:v=1:a=1[paced][audio]")
+    filters.append(f"{joined}concat=n={count}:v=1:a=1[paced][cat_a];[cat_a]loudnorm=I=-14:TP=-1.5:LRA=11[audio]")
     return ";".join(filters)
 
 
@@ -414,22 +432,23 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
     existing_layout = layout
     if layout == "reframe":
         track = detect_face_track(source["path"], start, end) if source["width"] > source["height"] else None
-        layout = "fit"
+        layout = "fill"
         if track:
             crop_fraction = source["height"] * 9 / (source["width"] * 16)
             position = [(time, max(0, min(1, (center - crop_fraction / 2) / (1 - crop_fraction)))) for time, center in track]
-            layout = "fill"
     caption_filter = write_caption_filter(workdir, group, interval, layout, subtitles,
                                           creator=source["creator"], word_times=word_times,
                                           hook=fields.get("hookText", "") if show_hook else "")
     overlay = f",{caption_filter}" if caption_filter else ""
     graph = video_filter(layout, position, regions, overlay)
-    video_stream, audio_stream = "[out]", "0:a:0"
+    video_stream, audio_stream = "[out]", "[audio]"
     sections = pacing_sections(source["path"], group, interval, minimum_duration, workdir) if minimum_duration is not None else []
     if sections:
         graph = pacing_filter(graph, sections)
         video_stream, audio_stream = "[paced]", "[audio]"
         target = sum(end - start for start, end in sections)
+    else:
+        graph = f"{graph};[0:a:0]loudnorm=I=-14:TP=-1.5:LRA=11[audio]"
 
     video = workdir / f"{clip_id}.mp4"
     run_tool([
@@ -489,6 +508,7 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
     trend = trend_options(options)
     fast = options.get("fastProcessing") is True
     creative_commons = options.get("creativeCommons") is True
+    skip_protected = fast or creative_commons or options.get("skipProtected") is True
     seo_provider = seo_provider or provider
     label = PROVIDERS[provider].label
     seo_label = PROVIDERS[seo_provider].label
@@ -501,7 +521,7 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
     job_id = job_id or uuid4().hex
     with TemporaryDirectory(prefix=f".render-{job_id}-", dir=ready) as job_dir:
         workdir = Path(job_dir)
-        info = load_source(source, workdir, creative_commons=creative_commons,
+        info = load_source(source, workdir, creative_commons=creative_commons, skip_protected=skip_protected,
                            caption_language=language if fast and mode == "auto" and language != "auto" else None)
         seo_source = {"spokenLanguage": {"hi": "Hindi or Hinglish", "en": "English"}.get(language, "Auto-detected")}
         if info["url"]:

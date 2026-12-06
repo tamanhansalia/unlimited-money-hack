@@ -128,7 +128,11 @@ class HookOverlayTests(unittest.TestCase):
             ass = (workdir / "captions.ass").read_text(encoding="utf-8")
         self.assertIn("Style: Hook,", ass)
         self.assertIn(",150,1\n", ass.split("Style: Hook,", 1)[1].split("\n", 1)[0] + "\n")
-        self.assertIn("Dialogue: 0,0:00:00.00,0:00:02.50,Hook,,0,0,0,,{\\fad(120,220)}Kitna kharcha hua", ass)
+        self.assertIn("Dialogue: 0,0:00:00.00,0:00:03.50,Hook,,0,0,0,,{\\fad(0,220)}Kitna kharcha hua", ass)
+        from playbook import has_term
+        self.assertTrue(has_term("sayal", {"balraj", "syal"}))
+        self.assertTrue(has_term("saab", {"bhai", "sahab"}))
+        self.assertFalse(has_term("football", {"gaadi", "hisaab"}))
 
     def test_no_hook_event_without_text(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -360,6 +364,111 @@ class FinderTests(unittest.TestCase):
             after = finder.find_videos({**options, "exclude": [first], "excludeTitles": [title]}, now=NOW)
         self.assertEqual([video["id"] for video in ranked["videos"]][:2], [first, other])
         self.assertNotIn(second, [video["id"] for video in after["videos"]])
+
+    def test_finder_skips_streaming_originals_reactions_and_unverified_cc_reuploads(self):
+        self.assertTrue(finder.is_protected_source("Fresh Mind Se Padhai | Zakir Khan | Papa Yaar | Only on Netflix", "Zakir Khan"))
+        self.assertTrue(finder.is_protected_source("Dhurandhar Full Movie Behind The Scene", "VFXWALA"))
+        self.assertFalse(finder.is_protected_source("Are You an Asli Hindu? | Stand-up Comedy by Harshit Mahawar", "Harshit Mahawar"))
+        self.assertTrue(finder.is_reaction_video("Engineering Stand Up Comedy by @AnubhavSinghBassi Reaction", "Hindi stand up"))
+        self.assertTrue(finder.is_reaction_video("DELHI, MUMBAI & RICH PEOPLE | ABHISHEK UPMANYU", "Hindi stand up", "OUR STUPID REACTIONS"))
+        self.assertFalse(finder.is_reaction_video("Engineering Stand Up Comedy Reaction", "stand up reaction"))
+        self.assertFalse(finder.query_matches_title(
+            "Hindi crowd work stand up", "MoJo Brookzz Had This Crowd in Tears | 30 Minutes", "All About Chelbe"
+        ))
+        self.assertTrue(finder.query_matches_title(
+            "Hindi crowd work stand up", "Ameeron ka Accent | Crowdwork | Stand up comedy by Rajat Chauhan", "Rajat chauhan"
+        ))
+
+        self.assertTrue(finder.is_unverified_cc_reupload({
+            "title": "SHAADI KE SIDE EFFECTS | Stand up comedy by Rajat Chauhan", "channel": "Its Hacker", "views": 35
+        }))
+        self.assertTrue(finder.is_unverified_cc_reupload({
+            "title": "The Gamer or PlayB*y | Pranit More | Stand-up comedy", "channel": "Hook Lab", "views": 872
+        }))
+        self.assertTrue(finder.is_unverified_cc_reupload({
+            "title": "Ravi Gupta's Office Stand up Comedy", "channel": "Its Hacker", "views": 1200
+        }))
+        self.assertFalse(finder.is_unverified_cc_reupload({
+            "title": "Men on Hinge | Standup Comedy by Daahab Chishti", "channel": "Daahab Chishti", "views": 1_160_000
+        }))
+        self.assertFalse(finder.is_unverified_cc_reupload({
+            "title": "THARKI (Part- 1) | Stand-up Comedy by Sunny & Bunny", "channel": "Comedian_Sunny", "views": 358_000
+        }))
+        self.assertFalse(finder.is_unverified_cc_reupload({
+            "title": "Loose Emotions EP 19 | Stand Up Comedy | ft. @ashishsolanki_1 & Vidit Sharma", "channel": "Vidit Sharma", "views": 2_000_000
+        }))
+
+        ch_ok = "UC" + "D" * 22
+        ch_fake = "UC" + "F" * 22
+        ch_netflix = "UC" + "N" * 22
+
+        def extract(url, options):
+            if "youtube.com/results?" in url:
+                return {"entries": [
+                    {"id": "netflix0001", "title": "Papa Yaar | Zakir Khan | Stand Up Comedy | Only on Netflix",
+                     "view_count": 11_000_000, "duration": 755, "timestamp": NOW - 5 * DAY, "channel": "Zakir Khan", "channel_id": ch_netflix},
+                    {"id": "btsmovie001", "title": "Dhurandhar Full Movie Behind The Scene",
+                     "view_count": 880_000, "duration": 900, "timestamp": NOW - 5 * DAY, "channel": "VFXWALA", "channel_id": "UC" + "V" * 22},
+                    {"id": "news0000001", "title": "European Anchor in Epic Trade Showdown",
+                     "view_count": 90_000, "duration": 900, "timestamp": NOW - 5 * DAY, "channel": "Justice For India", "channel_id": "UC" + "J" * 22},
+                    {"id": "fakecc00001", "title": "The Gamer or PlayB*y | Pranit More | Stand-up comedy",
+                     "view_count": 872, "duration": 900, "timestamp": NOW - 5 * DAY, "channel": "Hook Lab", "channel_id": ch_fake},
+                    {"id": "realcc00001", "title": "Men on Hinge | Standup Comedy by Daahab Chishti",
+                     "view_count": 1_160_000, "duration": 1065, "timestamp": NOW - 5 * DAY, "channel": "Daahab Chishti", "channel_id": ch_ok},
+                ]}
+            if "watch?v=fakecc00001" in url:
+                return {"title": "The Gamer or PlayB*y | Pranit More | Stand-up comedy", "view_count": 872, "duration": 900,
+                        "timestamp": NOW - 5 * DAY, "channel": "Hook Lab", "channel_id": ch_fake,
+                        "license": "Creative Commons Attribution license (reuse allowed)"}
+            if "watch?v=realcc00001" in url:
+                return {"title": "Men on Hinge | Standup Comedy by Daahab Chishti", "view_count": 1_160_000, "duration": 1065,
+                        "timestamp": NOW - 5 * DAY, "channel": "Daahab Chishti", "channel_id": ch_ok,
+                        "license": "Creative Commons Attribution license (reuse allowed)"}
+            if url.endswith(f"/channel/{ch_ok}/videos"):
+                return {**listing("Daahab Chishti", [("realcc00001", "Men on Hinge", 1_160_000, 1065, NOW - 5 * DAY)]), "channel_id": ch_ok}
+            raise AssertionError(f"Unexpected lookup: {url}")
+
+        with patch("finder.extract", side_effect=extract):
+            result = finder.find_videos({"channels": [], "keywords": ["Hindi stand up comedy"],
+                                         "ranking": "eligible", "creativeCommons": True}, now=NOW)
+        self.assertEqual([v["id"] for v in result["videos"]], ["realcc00001"])
+        self.assertTrue(any("streaming/studio-claimed" in w for w in result["warnings"]))
+        self.assertTrue(any("unverified third-party Creative Commons" in w for w in result["warnings"]))
+
+    def test_protected_source_checks_descriptions_ignores_seo_tags_and_autoclipper_load(self):
+        self.assertTrue(finder.is_protected_source(
+            "Clean Title", "Independent Comic",
+            description="Watch the full stand-up special streaming now on Prime Video: https://primevideo.com/abc",
+        ))
+        self.assertTrue(finder.is_protected_source("Episode Highlight | SonyLIV", "Comic"))
+        self.assertTrue(finder.is_protected_source("Funny Bit | Comicstaan", "Comic"))
+        # Indie comedians frequently stuff SEO tags like "comedy central" or "comicstaan" on their own CC sets.
+        self.assertFalse(finder.is_protected_source(
+            "Boss ka Roast | Stand up comedy by Rajat Chauhan (EP 11)", "Rajat Chauhan - Crowd Work clips",
+            description="Recorded live in Delhi. Subscribe for more stand-up!",
+            tags=["stand up comedy", "comedy central", "netflix is a joke", "comicstaan"],
+        ))
+
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import autoclipper
+        with TemporaryDirectory() as temp:
+            fake_info = {
+                "title": "Papa Yaar | Zakir Khan | Only on Netflix",
+                "channel": "Zakir Khan",
+                "description": "Streaming now on Netflix.",
+                "license": "Creative Commons Attribution license (reuse allowed)",
+            }
+            with patch("autoclipper.youtube_source", return_value=("https://www.youtube.com/watch?v=fxb2atcN6RM", fake_info)):
+                with self.assertRaisesRegex(ValueError, "protected OTT/studio video"):
+                    autoclipper.load_source("https://www.youtube.com/watch?v=fxb2atcN6RM", Path(temp), skip_protected=True)
+
+    def test_cc_open_discovery_prioritizes_fresh_rising_creators_over_old_mega_hits(self):
+        old_hit = {"id": "oldHit00001", "views": 2_500_000, "multiple": 2.0, "publishedAt": "2023-08-01T00:00:00+00:00"}
+        fresh_big = {"id": "freshBig001", "views": 900_000, "multiple": 1.2, "publishedAt": "2026-11-01T00:00:00+00:00"}
+        fresh_rising = {"id": "rising00001", "views": 19_000, "multiple": 1.1, "publishedAt": "2026-10-15T00:00:00+00:00"}
+        ranked = sorted([old_hit, fresh_big, fresh_rising], key=lambda item: finder.cc_rank_key(item, NOW), reverse=True)
+        self.assertEqual([item["id"] for item in ranked], ["rising00001", "freshBig001", "oldHit00001"])
 
     def test_options_are_checked(self):
         for options, message in [({}, "at least one channel"), ({"keywords": ["x" * 81]}, "searches"),

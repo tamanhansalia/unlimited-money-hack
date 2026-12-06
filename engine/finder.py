@@ -36,6 +36,49 @@ WORKERS = 6
 BLOCKED_AVAILABILITY = {"subscriber_only", "premium_only", "needs_auth", "private"}
 BLOCKED_LIVE = {"is_live", "is_upcoming", "post_live"}
 CC_BY_LICENSE = "https://creativecommons.org/licenses/by/3.0/"
+MIN_UNLISTED_CC_VIEWS = 500
+OTT_BRANDS = (
+    r"netflix(?:\s+india)?"
+    r"|amazon\s+prime(?:\s+video)?|prime\s+video(?:\s+india)?"
+    r"|amazon\s+minitv|minitv"
+    r"|disney\+?\s*hotstar|jiohotstar|hotstar|jiocinema|jiotv"
+    r"|sonyliv|sony\s+liv|zee5|mx\s*player|voot|altbalaji|lionsgate\s+play"
+    r"|apple\s+tv\+?|hbo(?:\s+max)?|comedy\s+central|paramount\+?|hulu|peacock|showtime"
+    r"|eros\s+now|hoichoi|sun\s+nxt|discovery\+?|mubi"
+)
+STUDIO_NETWORKS = (
+    r"the\s+great\s+indian\s+kapil\s+show|kapil\s+sharma\s+show|comicstaan"
+    r"|star\s+plus|colors\s+tv|set\s+india|sony\s+tv|zee\s+tv|viacom18"
+    r"|t-series|yrf|yash\s+raj|dharma\s+productions?|sony\s+music|zee\s+music|saregama"
+    r"|tips\s+music|universal\s+music|warner\s+music|shemaroo|red\s+chillies"
+    r"|balaji\s+telefilms|excel\s+entertainment|maddock\s+films"
+    r"|official\s+trailer|official\s+teaser|full\s+movie|behind\s+the\s+scenes?|making\s+of"
+)
+OTT_PROMO = (
+    r"(?:only|streaming(?:\s+now)?|now\s+streaming|exclusively"
+    r"|watch(?:\s+the)?(?:\s+full)?(?:\s+(?:special|show|series|movie|episode))?|available|out\s+now)"
+    rf"\s+on\s+(?:{OTT_BRANDS}|prime|amazon)"
+)
+OTT_STUDIO_RE = re.compile(rf"\b(?:{OTT_PROMO}|{OTT_BRANDS}|{STUDIO_NETWORKS})\b", re.I)
+OTT_DESCRIPTION_RE = re.compile(
+    rf"(?:\b(?:{OTT_PROMO})\b"
+    r"|\b(?:netflix\.com|primevideo\.com|hotstar\.com|jiocinema\.com|sonyliv\.com|zee5\.com"
+    r"|tv\.apple\.com|mxplayer\.in|voot\.com|lionsgateplay\.com)\b"
+    rf"|(?:©|copyright)\s*(?:\d{{4}}\s*)?(?:{OTT_BRANDS}|{STUDIO_NETWORKS})\b)",
+    re.I,
+)
+REACTION_RE = re.compile(r"\breactions?\b", re.I)
+CREDIT_BY_RE = re.compile(
+    r"(?:\b(?:by|ft\.?|feat\.?)\s+@?([A-Za-z][A-Za-z0-9_.'-]*(?:\s+[A-Za-z][A-Za-z0-9_.'-]*){0,2}))"
+    r"|(?:^|[\s|:\-])([A-Za-z][A-Za-z0-9_.-]*(?:\s+[A-Za-z][A-Za-z0-9_.-]*)?)'s\b",
+    re.I,
+)
+CREDIT_IGNORE = frozenset({
+    "stand", "standup", "comedy", "comedian", "crowd", "crowdwork", "work", "hindi", "hinglish",
+    "indian", "india", "official", "live", "special", "clean", "best", "part", "full", "funny",
+    "viral", "shorts", "short", "clip", "clips", "video", "videos", "latest", "new", "top",
+    "the", "and", "for", "with", "from", "episode", "ep", "reaction", "channel", "youtube",
+})
 
 BASE_OPTIONS = {
     "quiet": True, "noprogress": True, "skip_download": True, "noplaylist": True,
@@ -161,7 +204,7 @@ GENERIC_QUERY_WORDS = frozenset({
 
 
 def query_matches_title(query, title, channel=""):
-    """Ensure view-sorted trending results match the search topic instead of a stray language/tag hit."""
+    """Ensure search results match the search topic instead of a stray single word or language hit."""
     haystack = re.sub(r"[\s_-]+", "", f"{title} {channel}".casefold())
     if not haystack:
         return True
@@ -169,7 +212,71 @@ def query_matches_title(query, title, channel=""):
     if not words:
         return True
     terms = [w for w in words if w not in GENERIC_QUERY_WORDS] or words
-    return any(term in haystack for term in terms)
+    needed = 2 if len(terms) >= 2 else 1
+    return sum(1 for term in terms if term in haystack) >= needed
+
+
+def is_protected_source(title, channel="", query="", description="", tags=None):
+    """Skip OTT originals, broadcast clips, and studio/label uploads that trigger YouTube Content ID blocks.
+
+    Checks title, channel/creator, and description promos/URLs/copyright lines. Ignores generic SEO tags
+    because independent stand-up comics frequently tag keywords like "comedy central" or "comicstaan".
+    Returns the matched OTT/studio indicator (truthy) or empty string (falsy).
+    """
+    primary = f"{title or ''} {channel or ''}"
+    match = OTT_STUDIO_RE.search(primary)
+    if match:
+        if query and match.group(0).casefold() in query.casefold():
+            return ""
+        return match.group(0).strip()
+    desc_match = OTT_DESCRIPTION_RE.search(description or "")
+    if desc_match:
+        if query and desc_match.group(0).casefold() in query.casefold():
+            return ""
+        return desc_match.group(0).strip()
+    return ""
+
+
+def is_reaction_video(title, query="", channel=""):
+    text = f"{title or ''} {channel or ''}".strip()
+    if not text or (query and REACTION_RE.search(query)):
+        return False
+    return bool(REACTION_RE.search(text))
+
+
+def _name_tokens(value):
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", value or "")
+    return {
+        token.casefold()
+        for token in re.findall(r"[A-Za-z]{3,}", spaced)
+        if token.casefold() not in CREDIT_IGNORE
+    }
+
+
+def is_unverified_cc_reupload(video):
+    """Guard open Creative Commons search against third-party re-uploaders laundering copyrighted sets."""
+    if (video.get("views") or 0) < MIN_UNLISTED_CC_VIEWS:
+        return True
+    title = video.get("title") or ""
+    channel_tokens = _name_tokens(video.get("channel") or "")
+    if not channel_tokens:
+        return True
+    # If the uploader's own name appears in the title (e.g. a comic featuring guests), treat it as creator-owned.
+    if channel_tokens & _name_tokens(title):
+        return False
+    for match in CREDIT_BY_RE.finditer(title):
+        credited = match.group(1) or match.group(2) or ""
+        credited_tokens = _name_tokens(credited)
+        if credited_tokens and not (credited_tokens & channel_tokens):
+            return True
+    parts = [part.strip() for part in re.split(r"[|•·]", title) if part.strip()]
+    if len(parts) >= 2:
+        for part in parts[1:]:
+            if re.fullmatch(r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}", part):
+                part_tokens = _name_tokens(part)
+                if len(part_tokens) >= 2 and not (part_tokens & channel_tokens):
+                    return True
+    return False
 
 
 def spread_by_channel(videos):
@@ -236,6 +343,8 @@ def video_details(video_id):
         "availability": info.get("availability"), "channel": info.get("channel") or info.get("uploader") or "",
         "channelPage": channel_page(channel) if channel else "",
         "license": reuse_license(info),
+        "description": (info.get("description") or "")[:4000],
+        "tags": [tag for tag in (info.get("tags") or []) if isinstance(tag, str)][:40],
     }
 
 
@@ -329,6 +438,26 @@ def rank_key(item):
     return item["multiple"] or 0, item["views"] if item["multiple"] else 0, item["publishedAt"] or ""
 
 
+def cc_rank_key(item, now):
+    """For open Creative Commons discovery, favor fresh, rising, under-clipped creators over old saturated hits."""
+    published = item.get("publishedAt") or ""
+    age_days = None
+    if published:
+        try:
+            ts = datetime.fromisoformat(published.replace("Z", "+00:00")).timestamp()
+            age_days = max(0.0, (now - ts) / 86400.0)
+        except ValueError:
+            age_days = None
+    views = item.get("views") or 0
+    if age_days is not None and age_days <= 365 and views < 500_000:
+        tier = 2  # Fresh rising/under-clipped upload
+    elif age_days is not None and age_days <= 365:
+        tier = 1  # Fresh recent upload
+    else:
+        tier = 0  # Older evergreen fallback so daily runs never run dry
+    return tier, item["multiple"] or 0, published, views
+
+
 def title_key(title):
     # Long matches with hashtags stripped can be duplicate uploads and distort the niche's title sample.
     tokens = re.findall(r"[^\W_]+", re.sub(r"(?<!\w)#[\w-]+", "", title.casefold()))
@@ -378,6 +507,9 @@ def find_videos(options, now=None, progress=lambda message: None):
         if channel["channelId"]:
             aliases[f"https://www.youtube.com/channel/{channel['channelId']}"] = channel
 
+    protected_skipped = []
+    unverified_cc_skipped = 0
+
     with ThreadPoolExecutor(WORKERS) as pool:
         for channel in collect(pool, pages, read_channel, "Reading channel uploads"):
             if isinstance(channel, str):
@@ -386,11 +518,14 @@ def find_videos(options, now=None, progress=lambda message: None):
             remember_channel(channel)
             for video in channel["videos"]:
                 if eligible(video, settings, exclude, now):
+                    if is_protected_source(video["title"], channel["name"]):
+                        protected_skipped.append(video["title"])
+                        continue
                     found.setdefault(video["id"], candidate(video, channel, "channel"))
 
         listed_pages = {*pages, *channels, *aliases}
         if settings["creativeCommons"]:
-            ranked_uploads = sorted(found.values(), key=rank_key, reverse=True)[:MAX_SEARCH_VIDEOS]
+            ranked_uploads = spread_by_channel(sorted(found.values(), key=rank_key, reverse=True))[:MAX_SEARCH_VIDEOS]
             licenses = collect(pool, [item["id"] for item in ranked_uploads], read_video, "Checking upload licenses")
             failures = [error for error in licenses if isinstance(error, str)]
             if failures:
@@ -398,6 +533,11 @@ def find_videos(options, now=None, progress=lambda message: None):
             found = {}
             for item, detail in zip(ranked_uploads, licenses):
                 if isinstance(detail, dict) and detail["license"] and eligible(detail, settings, exclude, now):
+                    if is_protected_source(detail["title"], detail.get("channel") or item["channel"],
+                                           description=detail.get("description", ""), tags=detail.get("tags")):
+                        if detail["title"] and detail["title"] not in protected_skipped:
+                            protected_skipped.append(detail["title"])
+                        continue
                     page = detail["channelPage"]
                     if settings["listedChannelsOnly"] and page not in listed_pages:
                         continue
@@ -405,22 +545,38 @@ def find_videos(options, now=None, progress=lambda message: None):
                     found[item["id"]] = candidate(detail, channel, "channel")
 
         open_discovery = not settings["listedChannelsOnly"] and not settings["creativeCommons"]
+        cc_open_discovery = not settings["listedChannelsOnly"] and settings["creativeCommons"]
         search_tasks = []
         for query in searches:
             search_tasks.append((query, False, settings["maxAgeDays"]))
             if open_discovery:
                 search_tasks.append((query, True, trending_age_days(settings["maxAgeDays"])))
+            elif cc_open_discovery:
+                # Pair broad relevance search with a fresh-year (or view-sorted) CC pass so daily runs stay stocked.
+                if settings["maxAgeDays"] is None or settings["maxAgeDays"] > 366:
+                    search_tasks.append((query, False, 365))
+                else:
+                    search_tasks.append((query, True, settings["maxAgeDays"]))
         results = collect(pool, search_tasks, read_search, "Searching YouTube")
         groups = []
         for (query, sort_by_views, _age_days), result in zip(search_tasks, results):
             if isinstance(result, str):
                 warnings.append(result)
             else:
-                filtered = [
-                    hit for hit in result
-                    if not sort_by_views or not hit.get("title")
-                    or query_matches_title(query, hit["title"], hit.get("channel", ""))
-                ]
+                filtered = []
+                for hit in result:
+                    title = hit.get("title") or ""
+                    channel_name = hit.get("channel") or ""
+                    if is_protected_source(title, channel_name, query):
+                        if title and title not in protected_skipped:
+                            protected_skipped.append(title)
+                        continue
+                    if is_reaction_video(title, query, channel_name):
+                        continue
+                    if (sort_by_views or settings["creativeCommons"]) and not settings["listedChannelsOnly"] and title:
+                        if not query_matches_title(query, title, channel_name):
+                            continue
+                    filtered.append(hit)
                 groups.append([(query, hit) for hit in filtered])
         hits = {}
         hit_entries = {}
@@ -456,11 +612,28 @@ def find_videos(options, now=None, progress=lambda message: None):
                 failed.append(entry)
         if failed:
             warnings.append(f"Could not read {len(failed)} search matches. {failed[0]}")
-        details = [video for video in details if eligible(video, settings, exclude, now)]
-        if settings["creativeCommons"]:
-            details = [video for video in details if video["license"]]
-        if settings["listedChannelsOnly"]:
-            details = [video for video in details if video["channelPage"] in listed_pages]
+        eligible_details = []
+        for video in details:
+            if not eligible(video, settings, exclude, now):
+                continue
+            query = hits.get(video["id"], "")
+            if is_protected_source(video["title"], video.get("channel", ""), query,
+                                   description=video.get("description", ""), tags=video.get("tags")):
+                if video["title"] and video["title"] not in protected_skipped:
+                    protected_skipped.append(video["title"])
+                continue
+            if is_reaction_video(video["title"], query, video.get("channel", "")):
+                continue
+            if settings["creativeCommons"]:
+                if not video["license"]:
+                    continue
+                if video["channelPage"] not in listed_pages and is_unverified_cc_reupload(video):
+                    unverified_cc_skipped += 1
+                    continue
+            if settings["listedChannelsOnly"] and video["channelPage"] not in listed_pages:
+                continue
+            eligible_details.append(video)
+        details = eligible_details
         wanted = list(dict.fromkeys(video["channelPage"] for video in details
                                     if video["channelPage"] and video["channelPage"] not in channels
                                     and video["channelPage"] not in aliases))
@@ -475,10 +648,18 @@ def find_videos(options, now=None, progress=lambda message: None):
 
     if not channels and not found and warnings and (not groups or (lookups and len(failed) == len(lookups))):
         raise RuntimeError(warnings[0])
+    if protected_skipped:
+        sample = protected_skipped[0][:64]
+        noun = "upload" if len(protected_skipped) == 1 else "uploads"
+        warnings.append(f"Skipped {len(protected_skipped)} streaming/studio-claimed {noun} to avoid Content ID blocks (e.g. “{sample}”).")
+    if unverified_cc_skipped:
+        noun = "re-upload" if unverified_cc_skipped == 1 else "re-uploads"
+        warnings.append(f"Skipped {unverified_cc_skipped} unverified third-party Creative Commons {noun}.")
     # A video without a median can be used in eligible mode, in upload order after ranked videos.
     seen = set(settings["excludeTitles"])
     distinct = []
-    for video in sorted(found.values(), key=rank_key, reverse=True):
+    sort_fn = (lambda item: cc_rank_key(item, now)) if (settings["creativeCommons"] and not settings["listedChannelsOnly"]) else rank_key
+    for video in sorted(found.values(), key=sort_fn, reverse=True):
         identity = title_key(video["title"])
         if identity and identity in seen:
             continue

@@ -6,7 +6,9 @@ import { state } from '../core/store.js';
 import { toast } from '../core/toast.js';
 import {
   MIN_SCHEDULE_LEAD_MS,
+  canCancelJob,
   canRescheduleJob,
+  cancelPublishingJob,
   defaultRescheduleMs,
   findScheduleConflicts,
   localTimeZone,
@@ -48,6 +50,7 @@ export function openRescheduleDialog(post) {
   const platform = platformInfo(post.platform);
   const timeZone = localTimeZone();
   const isAlreadyScheduled = post.status === 'scheduled';
+  const cancellable = canCancelJob(post);
   const currentTime = postingTime(post.scheduleDate, { weekday: true });
   const currentMinute = Number.isFinite(Date.parse(post.scheduleDate))
     ? Math.floor(Date.parse(post.scheduleDate) / 60_000)
@@ -55,7 +58,7 @@ export function openRescheduleDialog(post) {
   const initialMs = defaultRescheduleMs(post.scheduleDate);
   const initialParts = toLocalDateTimeParts(initialMs, timeZone);
 
-  const heading = h('h1', { id: 'reschedule-heading', text: isAlreadyScheduled ? 'Reschedule post' : 'Schedule post' });
+  const heading = h('h1', { id: 'reschedule-heading', text: isAlreadyScheduled ? 'Manage scheduled post' : 'Schedule post' });
   const subtitle = h('p', { text: post.destination ? `${platform.name} · ${post.destination}` : platform.name });
   const closeBtn = iconButton({ icon: 'x', label: 'Close', cls: 'reschedule__close', onClick: () => { if (!busy) dialog.close(); } });
 
@@ -68,8 +71,11 @@ export function openRescheduleDialog(post) {
 
   const scheduleRadio = h('input', { type: 'radio', name: 'mode', id: 'reschedule-mode-time', value: 'schedule', checked: true });
   const nowRadio = h('input', { type: 'radio', name: 'mode', id: 'reschedule-mode-now', value: 'now' });
-  const modeGroup = h('fieldset', { class: 'reschedule__modes' },
-    h('legend', { class: 'sr-only', text: 'When to post' }),
+  const cancelRadio = cancellable
+    ? h('input', { type: 'radio', name: 'mode', id: 'reschedule-mode-cancel', value: 'cancel' })
+    : null;
+  const modeGroup = h('fieldset', { class: 'reschedule__modes' + (cancellable ? ' reschedule__modes--3' : '') },
+    h('legend', { class: 'sr-only', text: 'Action for this post' }),
     h('label', { class: 'reschedule__mode', for: 'reschedule-mode-time' },
       scheduleRadio,
       icon('calendar-dots'),
@@ -81,7 +87,13 @@ export function openRescheduleDialog(post) {
       icon('paper-plane-tilt'),
       h('span', { class: 'reschedule__mode-text' },
         h('strong', { text: 'Publish now' }),
-        h('span', { text: `Send to ${platform.name} immediately` }))));
+        h('span', { text: `Send to ${platform.name} immediately` }))),
+    cancelRadio && h('label', { class: 'reschedule__mode reschedule__mode--danger', for: 'reschedule-mode-cancel' },
+      cancelRadio,
+      icon('trash'),
+      h('span', { class: 'reschedule__mode-text' },
+        h('strong', { text: 'Cancel post' }),
+        h('span', { text: 'Delete from Zernio and free slot' }))));
 
   const dateInput = h('input', {
     class: 'input reschedule__input', id: 'reschedule-date', name: 'date', type: 'date',
@@ -133,12 +145,18 @@ export function openRescheduleDialog(post) {
       h('strong', { text: `Publish to ${platform.name} right away` }),
       h('span', { text: 'Zernio will start posting immediately instead of waiting for the scheduled slot.' })));
 
+  const cancelNote = h('div', { class: 'callout callout--bad reschedule__notice', id: 'reschedule-cancel-note', hidden: true },
+    icon('trash'),
+    h('div', { class: 'callout__body' },
+      h('strong', { text: `Cancel this scheduled ${platform.name} post` }),
+      h('span', { text: 'Deletes the pending post in Zernio, frees its Autopilot posting slot, and keeps the clip in your Library.' })));
+
   const apiErrorText = h('span');
   const apiError = h('div', { class: 'callout callout--bad reschedule__notice', role: 'alert', hidden: true },
     icon('warning-circle'),
     h('div', { class: 'callout__body' }, h('strong', { text: 'Could not update schedule' }), apiErrorText));
 
-  const cancel = button({ label: 'Cancel', onClick: () => { if (!busy) dialog.close(); } });
+  const cancel = button({ label: 'Close', onClick: () => { if (!busy) dialog.close(); } });
   const submit = button({
     label: isAlreadyScheduled ? 'Save schedule' : 'Schedule post',
     icon: 'calendar-check',
@@ -148,7 +166,7 @@ export function openRescheduleDialog(post) {
   const submitLabel = submit.querySelector('.btn__label');
 
   const form = h('form', { class: 'reschedule__form', novalidate: true, 'aria-labelledby': 'reschedule-heading' },
-    h('div', { class: 'dialog__body' }, currentSummary, modeGroup, fields, nowNote, apiError),
+    h('div', { class: 'dialog__body' }, currentSummary, modeGroup, fields, nowNote, cancelNote, apiError),
     h('div', { class: 'dialog__foot' }, cancel, submit));
 
   const dialog = h('dialog', {
@@ -164,6 +182,7 @@ export function openRescheduleDialog(post) {
   let touched = false;
   let updated = null;
   const isNowMode = () => nowRadio.checked;
+  const isCancelMode = () => Boolean(cancelRadio?.checked);
 
   function setFieldError(message, focusTarget = null) {
     const shown = Boolean(message);
@@ -180,6 +199,7 @@ export function openRescheduleDialog(post) {
   }
 
   function evaluate({ strict = false } = {}) {
+    if (isCancelMode()) return { ok: true, cancelPost: true };
     if (isNowMode()) return { ok: true, publishNow: true };
     if (!dateInput.value) {
       return { ok: false, message: 'Choose a date for this post.', target: dateInput };
@@ -197,19 +217,26 @@ export function openRescheduleDialog(post) {
     if (strict && isAlreadyScheduled && currentMinute !== null && Math.floor(resolved.ms / 60_000) === currentMinute) {
       return { ok: false, message: 'Choose a different date or time, or select Publish now.', target: timeInput };
     }
-    return { ok: true, publishNow: false, ...resolved };
+    return { ok: true, publishNow: false, cancelPost: false, ...resolved };
   }
 
   function paintPreview({ showError = false } = {}) {
     const nowMode = isNowMode();
-    fields.hidden = nowMode;
+    const cancelMode = isCancelMode();
+    const nonSchedule = nowMode || cancelMode;
+    fields.hidden = nonSchedule;
     nowNote.hidden = !nowMode;
-    dateInput.disabled = busy || nowMode;
-    timeInput.disabled = busy || nowMode;
+    cancelNote.hidden = !cancelMode;
+    dateInput.disabled = busy || nonSchedule;
+    timeInput.disabled = busy || nonSchedule;
+    submit.classList.toggle('btn--danger', cancelMode);
+    submit.classList.toggle('btn--primary', !cancelMode);
+    if (cancelMode) submit.setAttribute('aria-describedby', cancelNote.id);
+    else submit.removeAttribute('aria-describedby');
     if (!busy) {
-      setText(submitLabel, nowMode ? 'Publish now' : (isAlreadyScheduled ? 'Save schedule' : 'Schedule post'));
+      setText(submitLabel, cancelMode ? 'Cancel scheduled post' : nowMode ? 'Publish now' : (isAlreadyScheduled ? 'Save schedule' : 'Schedule post'));
     }
-    if (nowMode) {
+    if (nonSchedule) {
       setFieldError('');
       conflict.hidden = true;
       return;
@@ -253,7 +280,7 @@ export function openRescheduleDialog(post) {
     paintPreview({ showError: false });
   }
 
-  for (const radio of [scheduleRadio, nowRadio]) {
+  for (const radio of [scheduleRadio, nowRadio, cancelRadio].filter(Boolean)) {
     radio.addEventListener('change', () => {
       apiError.hidden = true;
       paintPreview({ showError: false });
@@ -294,22 +321,32 @@ export function openRescheduleDialog(post) {
     closeBtn.disabled = true;
     scheduleRadio.disabled = true;
     nowRadio.disabled = true;
+    if (cancelRadio) cancelRadio.disabled = true;
     dateInput.disabled = true;
     timeInput.disabled = true;
     for (const btn of shifts.querySelectorAll('button')) btn.disabled = true;
-    setBusy(submit, true, check.publishNow ? 'Publishing…' : 'Saving schedule…');
+    setBusy(submit, true, check.cancelPost ? 'Cancelling…' : check.publishNow ? 'Publishing…' : 'Saving schedule…');
 
     try {
-      const result = await reschedulePublishingJob({
-        clipId: post.clipId,
-        platform: post.platform,
-        accountId: post.accountId,
-        postId: post.postId,
-        scheduleDate: check.publishNow ? null : check.iso,
-        publishNow: check.publishNow
-      });
+      const result = check.cancelPost
+        ? await cancelPublishingJob({
+            clipId: post.clipId,
+            platform: post.platform,
+            accountId: post.accountId,
+            postId: post.postId
+          })
+        : await reschedulePublishingJob({
+            clipId: post.clipId,
+            platform: post.platform,
+            accountId: post.accountId,
+            postId: post.postId,
+            scheduleDate: check.publishNow ? null : check.iso,
+            publishNow: check.publishNow
+          });
       updated = result;
-      if (check.publishNow) {
+      if (check.cancelPost) {
+        toast(`Cancelled scheduled ${platform.name} post.`, { kind: 'success' });
+      } else if (check.publishNow) {
         toast(result.status === 'published'
           ? `Published to ${platform.name}.`
           : `Submitted to ${platform.name} to publish now.`);
@@ -328,6 +365,7 @@ export function openRescheduleDialog(post) {
       closeBtn.disabled = false;
       scheduleRadio.disabled = false;
       nowRadio.disabled = false;
+      if (cancelRadio) cancelRadio.disabled = false;
       for (const btn of shifts.querySelectorAll('button')) btn.disabled = false;
       setBusy(submit, false);
       paintPreview({ showError: false });

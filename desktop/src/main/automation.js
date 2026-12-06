@@ -11,6 +11,7 @@ const { collectLearning, publicLearning, retentionFocus } = require('./learning'
 const { learnPostingTimes } = require('./timing');
 const { auditCampaign } = require('./insights');
 const { evaluateOptimization, pickRunSettings, recordExperimentClips, revertDecision, publicOptimization } = require('./optimizer');
+const { protectedSourceReason } = require('./rights');
 
 const FILE = 'autopilot.json';
 const SUPPORTED_PLATFORMS = ['youtube', 'instagram', 'facebook', 'twitter'];
@@ -165,6 +166,10 @@ function checkProfile(input, presets, previous) {
   const timingMode = mode === 'schedule' && publishInput.timingMode === 'auto' ? 'auto' : 'custom';
   const learn = publishInput.learn === true;
   const autoOptimize = publishInput.autoOptimize === true;
+  const rawPlaylistId = typeof (publishInput.youtubePlaylistId ?? previous?.publish?.youtubePlaylistId) === 'string'
+    ? String(publishInput.youtubePlaylistId ?? previous?.publish?.youtubePlaylistId).trim()
+    : '';
+  const youtubePlaylistId = /^[A-Za-z0-9_-]{12,64}$/.test(rawPlaylistId) ? rawPlaylistId : '';
   const publish = {
     mode,
     learn,
@@ -175,6 +180,7 @@ function checkProfile(input, presets, previous) {
     fillDaily: publishInput.fillDaily === true && mode === 'schedule',
     queueDays,
     profileId: typeof publishInput.profileId === 'string' ? publishInput.profileId.slice(0, 64) : '',
+    ...(youtubePlaylistId && { youtubePlaylistId }),
     platforms,
     times: postTimes(rawTimes)
   };
@@ -391,6 +397,7 @@ const plural = (count, word, many = word + 's') => `${count} ${count === 1 ? wor
 
 function createAutomation({
   storage, presets, findVideos, generate, cancel, listClips, accounts, publish, youtubeLearning, youtubeHistory,
+  publishingJobs = null, cancelPublishingJob = null,
   notify = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout
 }) {
   const file = path.join(storage, FILE);
@@ -708,11 +715,22 @@ function createAutomation({
       let ready = clips.filter(clip => clip.status === 'ready').sort((a, b) => (a.startSec ?? 0) - (b.startSec ?? 0));
       if (scheduling) {
         const length = presets.lengths[entry.length || profile.length];
-        const checked = ready.filter(clip =>
+        const safe = ready.filter(clip => {
+          const reason = protectedSourceReason({
+            title: clip.title,
+            sourceTitle: clip.source?.title || entry.title,
+            creator: clip.creator || clip.source?.creator || entry.channel,
+            description: clip.description
+          });
+          if (!reason) return true;
+          log(id, 'warn', `Kept “${clip.title}” for review because its source is protected OTT/studio content (${reason}).`);
+          return false;
+        });
+        const checked = safe.filter(clip =>
           (!profile.creativeCommons || clip.source?.license === 'https://creativecommons.org/licenses/by/3.0/') &&
           (!length?.minimum || (clip.durationSec >= length.minimum && clip.durationSec <= length.maximum)));
-        if (checked.length !== ready.length) {
-          log(id, 'warn', `${plural(ready.length - checked.length, 'clip')} kept for review because its license or duration could not be verified.`);
+        if (checked.length !== safe.length) {
+          log(id, 'warn', `${plural(safe.length - checked.length, 'clip')} kept for review because its license or duration could not be verified.`);
         }
         ready = checked.filter(clip => {
           const issues = clip.packaging?.reviewIssues;
@@ -751,6 +769,7 @@ function createAutomation({
         if (!await finishClips(entry, clips)) return;
       }
     }
+    if (scheduling) await guardProtectedScheduledPosts();
     const initialOpen = scheduling ? freeSlots(profile, target) : [];
     if (scheduling && !initialOpen.length) {
       log(id, 'warn', queueDays === BACKLOG_DAYS
@@ -771,7 +790,9 @@ function createAutomation({
     let found;
     try {
       found = await findVideos({
-        channels: profile.channels, keywords: searches, recent: 30, searchLimit: 12,
+        channels: profile.channels, keywords: searches,
+        recent: profile.creativeCommons === true ? 50 : 30,
+        searchLimit: profile.creativeCommons === true ? 20 : 12,
         minDuration: Math.min(profile.minMinutes, 239) * 60, maxDuration: (profile.maxMinutes ?? 240) * 60,
         maxAgeDays: profile.maxAgeDays, ranking: profile.ranking ?? 'outliers',
         creativeCommons: profile.creativeCommons === true,
@@ -845,8 +866,10 @@ function createAutomation({
       if (current.stopping) break;
       const remainingSlots = fillDaily ? freeSlots(profile, target).length : 0;
       if (fillDaily && !remainingSlots) break;
+      const remainingPicks = picks.length - index;
+      const autoCap = remainingPicks > 1 ? Math.max(2, Math.ceil(remainingSlots / remainingPicks)) : MAX_CLIPS;
       const requestedClips = !fillDaily ? profile.clips
-        : profile.clips === 'auto' ? Math.min(MAX_CLIPS, remainingSlots)
+        : profile.clips === 'auto' ? Math.min(MAX_CLIPS, remainingSlots, autoCap)
         : Math.min(profile.clips, remainingSlots);
       const runSettings = profile.publish.autoOptimize
         ? pickRunSettings(run.optimization, profile)
@@ -870,7 +893,7 @@ function createAutomation({
         await generate(jobId, video.url, requestedClips, profile.provider, profile.language,
           profile.seoProvider || profile.provider, runSettings.length,
           { mode: 'auto', orientation: 'auto', layout: profile.layout, subtitles: runSettings.subtitles,
-            niche: profile.niche, hook: runSettings.hook, fastProcessing: true,
+            niche: profile.niche, hook: runSettings.hook, fastProcessing: true, skipProtected: true,
             ...(trend && { trend }), ...(retention && { retention }), ...(recentTitles.length && { recentTitles }),
             ...(profile.creativeCommons && { creativeCommons: true }) },
           { label: video.title, autopilot: profile.name });
@@ -1086,8 +1109,24 @@ function createAutomation({
       try {
         await save();
         if (current.stopping) return { keepGoing: false, scheduled, halted: true };
+        const comedyPrompts = [
+          'Sabse funny line kaunsi lagi? Comment mein batao!',
+          'Is situation se relate kiya? Haan ya naa comment mein likho!',
+          'Apne kis dost ki yaad aa gayi? Tag ya comment karo!',
+          'Punchline expected thi ya unexpected? Neeche batao!',
+          'Next kis comedian ka clip chahiye? Comment mein naam likho!'
+        ];
+        const isHindiComedy = (profile.language === 'hi' || /\b(hindi|hinglish|indian)\b/i.test(profile.niche || '')) &&
+          /\b(comedy|stand[\s-]?up|crowd[\s-]?work)\b/i.test(profile.niche || '');
+        const commentIndex = [...String(clip.id || '')].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % comedyPrompts.length;
+        const firstComment = isHindiComedy ? comedyPrompts[commentIndex] : '';
         const published = await publish(clip.id, platforms,
-          { title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost, niche: profile.niche },
+          {
+            title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost,
+            niche: profile.niche, language: profile.language,
+            ...(profile.publish.youtubePlaylistId && { playlistId: profile.publish.youtubePlaylistId }),
+            ...(firstComment && { firstComment })
+          },
           target.id, slot.toISOString().replace(/\.\d{3}Z$/, 'Z'), target.connectionId);
         dates = published?.scheduledDates ?? [reservation];
         bookings = published?.bookings;
@@ -1290,10 +1329,73 @@ function createAutomation({
     return save().catch(() => {});
   }
 
-  /** On launch: profiles that were on carry on, starting with any run that came due while the app was closed. */
+  /** Cancel any upcoming scheduled posts whose source matches OTT/studio Content-ID protection rules. */
+  async function guardProtectedScheduledPosts() {
+    if (!publishingJobs || !cancelPublishingJob) return 0;
+    await load();
+    let jobsList;
+    try {
+      const result = await publishingJobs();
+      jobsList = Array.isArray(result?.jobs) ? result.jobs : Array.isArray(result) ? result : [];
+    } catch (error) {
+      console.error('Could not check scheduled posts for protected OTT/studio sources:', error.message);
+      return 0;
+    }
+    const currentNow = now();
+    const scheduled = jobsList.filter(job =>
+      job?.clipId && job.postId && job.platform && job.accountId &&
+      Number.isFinite(Date.parse(job.scheduleDate)) && Date.parse(job.scheduleDate) > currentNow &&
+      (job.status === 'scheduled' || (job.platform === 'youtube' && job.status === 'published'))
+    );
+    if (!scheduled.length) return 0;
+    const clipsById = new Map((await listClips()).map(clip => [clip.id, clip]));
+    let cancelled = 0;
+    for (const job of scheduled) {
+      const clip = clipsById.get(job.clipId);
+      if (!clip) continue;
+      const reason = protectedSourceReason({
+        title: clip.title,
+        sourceTitle: clip.source?.title,
+        creator: clip.creator || clip.source?.creator,
+        description: clip.description
+      });
+      if (!reason) continue;
+      try {
+        const result = await cancelPublishingJob({
+          clipId: job.clipId,
+          platform: job.platform,
+          accountId: job.accountId,
+          postId: job.postId
+        });
+        await releaseBooking({
+          clipId: job.clipId,
+          accountId: job.accountId,
+          postId: job.postId,
+          previousScheduleDate: result?.previousScheduleDate || job.scheduleDate || null
+        });
+        const matchedProfiles = data.profiles.filter(profile =>
+          Object.values(profile.publish?.accountIds || {}).includes(job.accountId)
+        );
+        for (const profile of matchedProfiles) {
+          log(profile.id, 'warn', `Cancelled scheduled post “${clip.title}” (protected OTT/studio source: ${reason}) to prevent a Content ID block.`);
+        }
+        cancelled++;
+      } catch (error) {
+        console.error(`Could not cancel protected scheduled post ${job.postId}:`, error.message);
+      }
+    }
+    if (cancelled) {
+      await save().catch(() => {});
+      emit();
+    }
+    return cancelled;
+  }
+
+  /** On launch: cancel any scheduled OTT/studio posts before they fire, then carry on enabled profiles. */
   async function resume() {
     suspended = false;
     await load();
+    await guardProtectedScheduledPosts();
     for (const profile of data.profiles) {
       const run = record(profile.id);
       const current = state(profile.id);
@@ -1382,6 +1484,56 @@ function createAutomation({
     return true;
   }
 
+  async function releaseBooking({ clipId, accountId, postId = '', previousScheduleDate = null } = {}) {
+    await load();
+    if (!clipId && !previousScheduleDate) return false;
+    let changed = false;
+    const touchedProfiles = new Set();
+    const before = data.bookings.length;
+    data.bookings = data.bookings.filter(booking => {
+      const sameAccount = !accountId || !booking.accounts?.length || booking.accounts.includes(accountId);
+      const matches = Boolean(clipId && booking.clipId === clipId && sameAccount);
+      if (matches && booking.profileId) touchedProfiles.add(booking.profileId);
+      return !matches;
+    });
+    if (data.bookings.length !== before) changed = true;
+    if (previousScheduleDate && Number.isFinite(Date.parse(previousScheduleDate))) {
+      const prevMinute = Math.floor(Date.parse(previousScheduleDate) / 60_000);
+      for (const profile of data.profiles) {
+        const accountIds = Object.values(profile.publish?.accountIds || {});
+        if (accountId && accountIds.length && !accountIds.includes(accountId)) continue;
+        const run = record(profile.id);
+        const nextSlots = run.slots.filter(date => Math.floor(Date.parse(date) / 60_000) !== prevMinute);
+        if (nextSlots.length !== run.slots.length) {
+          run.slots = nextSlots;
+          changed = true;
+          touchedProfiles.add(profile.id);
+        }
+      }
+    }
+    for (const profile of data.profiles) {
+      const run = record(profile.id);
+      for (const bucket of run.learning || []) {
+        if (accountId && bucket.accountId !== accountId) continue;
+        for (const post of bucket.posts || []) {
+          if (post.publishedAt) continue;
+          if ((postId && post.postId === postId) || (clipId && post.clipId === clipId)) {
+            if (post.status !== 'cancelled') {
+              post.status = 'cancelled';
+              changed = true;
+              touchedProfiles.add(profile.id);
+            }
+          }
+        }
+      }
+    }
+    if (!changed) return false;
+    await save();
+    for (const profileId of touchedProfiles) await refreshInsights(profileId);
+    emit();
+    return true;
+  }
+
   const active = () => Boolean(data?.profiles.some(profile => record(profile.id).enabled || state(profile.id).running));
 
   return {
@@ -1389,6 +1541,7 @@ function createAutomation({
     stop: id => change(stop, id), remove: id => change(remove, id),
     revertOptimization: (id, decisionId) => change(revertOptimization, id, decisionId),
     rescheduleBooking: update => change(rescheduleBooking, update),
+    releaseBooking: update => change(releaseBooking, update),
     suspend, resume, onJobLog, active
   };
 }

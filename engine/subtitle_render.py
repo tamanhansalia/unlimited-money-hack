@@ -37,9 +37,9 @@ MOTION_STYLES = {preset["id"] for preset in PRESETS["subtitles"] if preset.get("
 ASS_LITERALS = str.maketrans({"\\": "＼", "{": "｛", "}": "｝"})
 MINT = r"{\1c&HADFF76&}"
 WHITE = r"{\1c&HFFFFFF&}"
-# yt-shorts: on-screen text for the first two seconds, in different words from the spoken line.
-HOOK_SECONDS = 2.5
-HOOK_FADE = r"{\fad(120,220)}"
+# yt-shorts: on-screen text visible instantly at frame 0 (no fade-in delay) for the opening hook window.
+HOOK_SECONDS = 3.5
+HOOK_FADE = r"{\fad(0,220)}"
 
 # Captions are rebuilt from one word stream per clip, so a sentence that crosses transcript
 # segments still reads as one line, and exactly one caption is on screen at a time.
