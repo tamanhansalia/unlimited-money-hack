@@ -799,7 +799,9 @@ function createAutomation({
         listedChannelsOnly: profile.listedChannelsOnly === true,
         exclude: processed.map(([videoId]) => videoId).filter(videoId => VIDEO_ID.test(videoId)).slice(0, MAX_EXCLUDE),
         excludeTitles: processed.map(([, entry]) => entry.title).filter(title => typeof title === 'string')
-          .slice(0, 80).map(title => title.slice(0, 120))
+          .slice(0, 80).map(title => title.slice(0, 120)),
+        recentChannels: [...new Set(processed.filter(([, entry]) => entry.clips > 0 && typeof entry.channel === 'string' && entry.channel.trim())
+          .slice(0, 6).map(([, entry]) => entry.channel.trim().slice(0, 120)))].slice(0, 4)
       }, {
         signal: finder.signal,
         onProgress: detail => {

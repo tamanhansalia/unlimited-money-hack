@@ -364,6 +364,7 @@ def checked_options(options):
     keywords = options.get("keywords", [])
     exclude = options.get("exclude", [])
     excluded_titles = options.get("excludeTitles", [])
+    recent_channels = options.get("recentChannels", [])
     if not isinstance(channels, list) or len(channels) > 20:
         raise ValueError("List up to 20 channels.")
     if (not isinstance(keywords, list) or len(keywords) > 10
@@ -375,6 +376,9 @@ def checked_options(options):
     if not isinstance(excluded_titles, list) or len(excluded_titles) > 80 or any(
             not isinstance(title, str) or len(title) > 120 for title in excluded_titles):
         raise ValueError("Invalid list of processed video titles.")
+    if not isinstance(recent_channels, list) or len(recent_channels) > 20 or any(
+            not isinstance(name, str) or len(name) > 120 for name in recent_channels):
+        raise ValueError("Invalid list of recent channels.")
     pages = list(dict.fromkeys(channel_page(channel) for channel in channels))
     searches = list(dict.fromkeys(" ".join(word.split()) for word in keywords))
     if not pages and not searches:
@@ -390,6 +394,7 @@ def checked_options(options):
         raise ValueError("The minimum video length must be shorter than the maximum.")
     settings["ranking"] = options.get("ranking", "outliers")
     settings["excludeTitles"] = {key for title in excluded_titles if (key := title_key(title))}
+    settings["recentChannels"] = {name.strip().casefold() for name in recent_channels if name.strip()}
     settings["creativeCommons"] = options.get("creativeCommons") is True
     settings["listedChannelsOnly"] = options.get("listedChannelsOnly") is True
     if settings["listedChannelsOnly"] and not pages:
@@ -438,8 +443,9 @@ def rank_key(item):
     return item["multiple"] or 0, item["views"] if item["multiple"] else 0, item["publishedAt"] or ""
 
 
-def cc_rank_key(item, now):
-    """For open Creative Commons discovery, favor fresh, rising, under-clipped creators over old saturated hits."""
+def cc_rank_key(item, now, recent_channels=()):
+    """For open Creative Commons discovery, rotate away from recently clipped creators and favor
+    proven fresh/breakout rising comedians over unproven tiny uploads or old saturated hits."""
     published = item.get("publishedAt") or ""
     age_days = None
     if published:
@@ -449,13 +455,20 @@ def cc_rank_key(item, now):
         except ValueError:
             age_days = None
     views = item.get("views") or 0
-    if age_days is not None and age_days <= 365 and views < 500_000:
-        tier = 2  # Fresh rising/under-clipped upload
-    elif age_days is not None and age_days <= 365:
-        tier = 1  # Fresh recent upload
+    multiple = item.get("multiple") or 0
+    channel_key = (item.get("channel") or "").strip().casefold()
+    fresh_creator = 0 if (channel_key and channel_key in recent_channels) else 1
+    is_fresh = age_days is not None and age_days <= 365
+    is_proven = views >= 10_000 or multiple >= 2.0
+    if is_fresh and is_proven and views < 500_000:
+        tier = 3  # Fresh proven rising / breakout upload (10K-500K or >=2x median)
+    elif multiple >= 2.0 or (is_fresh and views >= 500_000):
+        tier = 2  # Strong breakout outlier (any age) or fresh big hit
+    elif is_proven:
+        tier = 1  # Proven evergreen fallback (>=10K views)
     else:
-        tier = 0  # Older evergreen fallback so daily runs never run dry
-    return tier, item["multiple"] or 0, published, views
+        tier = 0  # Unproven low-view upload (<10K views and <2x median) - last resort
+    return fresh_creator, tier, multiple, published, views
 
 
 def title_key(title):
@@ -658,7 +671,8 @@ def find_videos(options, now=None, progress=lambda message: None):
     # A video without a median can be used in eligible mode, in upload order after ranked videos.
     seen = set(settings["excludeTitles"])
     distinct = []
-    sort_fn = (lambda item: cc_rank_key(item, now)) if (settings["creativeCommons"] and not settings["listedChannelsOnly"]) else rank_key
+    recent_ch = settings["recentChannels"]
+    sort_fn = (lambda item: cc_rank_key(item, now, recent_ch)) if (settings["creativeCommons"] and not settings["listedChannelsOnly"]) else rank_key
     for video in sorted(found.values(), key=sort_fn, reverse=True):
         identity = title_key(video["title"])
         if identity and identity in seen:

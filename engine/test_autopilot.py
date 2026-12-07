@@ -464,11 +464,19 @@ class FinderTests(unittest.TestCase):
                     autoclipper.load_source("https://www.youtube.com/watch?v=fxb2atcN6RM", Path(temp), skip_protected=True)
 
     def test_cc_open_discovery_prioritizes_fresh_rising_creators_over_old_mega_hits(self):
-        old_hit = {"id": "oldHit00001", "views": 2_500_000, "multiple": 2.0, "publishedAt": "2023-08-01T00:00:00+00:00"}
-        fresh_big = {"id": "freshBig001", "views": 900_000, "multiple": 1.2, "publishedAt": "2026-11-01T00:00:00+00:00"}
-        fresh_rising = {"id": "rising00001", "views": 19_000, "multiple": 1.1, "publishedAt": "2026-10-15T00:00:00+00:00"}
-        ranked = sorted([old_hit, fresh_big, fresh_rising], key=lambda item: finder.cc_rank_key(item, NOW), reverse=True)
-        self.assertEqual([item["id"] for item in ranked], ["rising00001", "freshBig001", "oldHit00001"])
+        tiny_unproven = {"id": "tiny0000001", "channel": "Tiny Comic", "views": 2_000, "multiple": None, "publishedAt": "2026-11-10T00:00:00+00:00"}
+        old_hit = {"id": "oldHit00001", "channel": "Old Comic", "views": 2_500_000, "multiple": 1.6, "publishedAt": "2023-08-01T00:00:00+00:00"}
+        breakout = {"id": "breakout001", "channel": "Priyansh", "views": 80_000, "multiple": 79.5, "publishedAt": "2024-06-01T00:00:00+00:00"}
+        fresh_big = {"id": "freshBig001", "channel": "Big Comic", "views": 900_000, "multiple": 1.2, "publishedAt": "2026-11-01T00:00:00+00:00"}
+        fresh_rising = {"id": "rising00001", "channel": "Rajesh", "views": 19_000, "multiple": 1.1, "publishedAt": "2026-10-15T00:00:00+00:00"}
+        ranked = sorted([tiny_unproven, old_hit, breakout, fresh_big, fresh_rising],
+                        key=lambda item: finder.cc_rank_key(item, NOW), reverse=True)
+        self.assertEqual([item["id"] for item in ranked],
+                         ["rising00001", "breakout001", "freshBig001", "oldHit00001", "tiny0000001"])
+        # Creator cooldown pushes a recently clipped creator behind fresh unclipped creators.
+        cooled = sorted([fresh_rising, breakout],
+                        key=lambda item: finder.cc_rank_key(item, NOW, {"rajesh"}), reverse=True)
+        self.assertEqual([item["id"] for item in cooled], ["breakout001", "rising00001"])
 
     def test_options_are_checked(self):
         for options, message in [({}, "at least one channel"), ({"keywords": ["x" * 81]}, "searches"),
