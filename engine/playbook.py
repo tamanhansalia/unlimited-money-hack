@@ -232,6 +232,38 @@ def tag_issues(fields, source, speech):
     return []
 
 
+def prune_unsupported_tags(fields, source, speech):
+    """When Autopilot's only remaining packaging issue is stray unsupported tags, drop those stray tags
+    if valid premise-backed tags remain so strong clips are not discarded over one extra synonym tag."""
+    packaging = fields.get("packaging")
+    if not isinstance(packaging, dict):
+        return fields
+    issues = list(packaging.get("reviewIssues") or [])
+    if not issues:
+        return fields
+    current_tag_issues = tag_issues(fields, source, speech)
+    if not current_tag_issues or issues != current_tag_issues:
+        return fields
+    opening = re.split(r"(?<=[.!?])\s+", fields["description"], maxsplit=2)[:2]
+    source = source or {}
+    creators = search_words(source.get("channel") or "")
+    language_terms = search_words(source.get("spokenLanguage") or "") - {"auto", "detected"}
+    evidence = search_words(" ".join([fields["title"], *opening, speech])) | creators | language_terms
+    if {"standup", "crowdwork"} & evidence:
+        evidence.add("comedy")
+    kept = [
+        tag for tag in fields.get("tags", [])
+        if (terms := search_words(tag) - SEARCH_FILLER - GENERIC_TAGS)
+        and all(has_term(term, evidence) for term in terms)
+    ]
+    if not kept:
+        return fields
+    candidate = {**fields, "tags": kept}
+    if tag_issues(candidate, source, speech):
+        return fields
+    return {**candidate, "packaging": {**packaging, "reviewIssues": []}}
+
+
 def trend_rule(trend):
     """yt-viral's shared formula among the niche's outliers, as a soft hint for the title. The example titles
     travel in the DATA block as nicheOutliers, so they are treated as reference data, not instructions."""

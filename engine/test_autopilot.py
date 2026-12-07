@@ -129,10 +129,20 @@ class HookOverlayTests(unittest.TestCase):
         self.assertIn("Style: Hook,", ass)
         self.assertIn(",150,1\n", ass.split("Style: Hook,", 1)[1].split("\n", 1)[0] + "\n")
         self.assertIn("Dialogue: 0,0:00:00.00,0:00:03.50,Hook,,0,0,0,,{\\fad(0,220)}Kitna kharcha hua", ass)
-        from playbook import has_term
+        from playbook import has_term, prune_unsupported_tags
         self.assertTrue(has_term("sayal", {"balraj", "syal"}))
         self.assertTrue(has_term("saab", {"bhai", "sahab"}))
         self.assertFalse(has_term("football", {"gaadi", "hisaab"}))
+        pruned = prune_unsupported_tags(
+            {"title": "Ek saath B.Com kiya? | Rajat Chauhan",
+             "description": "Rajat Chauhan asks a couple about doing B.Com together in this crowd work bit.",
+             "tags": ["Rajat Chauhan", "B.Com", "crowd work", "Bachelor of Commerce"],
+             "packaging": {"reviewIssues": ["Replace broad or unsupported tags with credited names, useful spelling variants, or specific terms from the clip or opening copy. Review Bachelor of Commerce."]}},
+            {"channel": "Rajat chauhan", "spokenLanguage": "Hindi or Hinglish"},
+            "Humne ek saath B.Com kiya hai.",
+        )
+        self.assertEqual(pruned["tags"], ["Rajat Chauhan", "B.Com", "crowd work"])
+        self.assertEqual(pruned["packaging"]["reviewIssues"], [])
 
     def test_no_hook_event_without_text(self):
         with tempfile.TemporaryDirectory() as temp:

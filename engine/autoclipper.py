@@ -19,6 +19,7 @@ from uuid import uuid4
 from clip_ai import (AUTO_CLIPS, LENGTHS, MAX_CLIPS, PROVIDERS, assert_source_can_fit, available_clis, chat,
                      cli_path, command_for, highlights, test_cli, write_captions, write_clip, write_seo)
 from finder import is_protected_source, reuse_license, seo_search_examples
+from playbook import prune_unsupported_tags
 from generation_options import (FPS, auto_clips, content_options, manual_intervals, parse_options, trend_options,
                                 resolve_layout, spoken_groups, video_filter)
 from subtitle_render import write_caption_filter
@@ -574,6 +575,7 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
                 print(f"Writing SEO for clip {number} with {seo_label}...", flush=True)
                 fields = write_seo(seo_provider, group, niche, translated=translated, **seo_options)
             if fast:
+                fields = prune_unsupported_tags(fields, seo_source, " ".join(text for _, _, text in translated))
                 recent_titles.insert(0, fields["title"])
                 del recent_titles[10:]
             print(f"Rendering clip {number} of {len(cuts)}...", flush=True)
