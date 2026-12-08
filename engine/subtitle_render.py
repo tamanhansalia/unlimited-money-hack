@@ -270,7 +270,7 @@ def write_caption_filter(workdir, group, interval, layout, style, *, creator="",
     face = CAPTION_STYLES["classic" if style == "off" else style]
     line = f"Style: Caption,{face},2,46,46,{margin},1"
     # In the camera + screen layout the top panel is the camera, so the hook sits lower over the seam.
-    hook_margin = 560 if layout == "split" else 150
+    hook_margin = 560 if layout == "split" else 105
     (workdir / "captions.ass").write_text(
         ASS_HEADER.format(width=ASS_WIDTH, height=ASS_HEIGHT, caption_style=line, hook_margin=hook_margin)
         + "".join(events), encoding="utf-8")

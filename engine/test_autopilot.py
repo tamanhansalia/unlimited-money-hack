@@ -127,7 +127,7 @@ class HookOverlayTests(unittest.TestCase):
             write_caption_filter(workdir, [(10, 14, "Pehli line")], (10, 30), "fill", "classic", hook="Kitna kharcha hua")
             ass = (workdir / "captions.ass").read_text(encoding="utf-8")
         self.assertIn("Style: Hook,", ass)
-        self.assertIn(",150,1\n", ass.split("Style: Hook,", 1)[1].split("\n", 1)[0] + "\n")
+        self.assertIn(",105,1\n", ass.split("Style: Hook,", 1)[1].split("\n", 1)[0] + "\n")
         self.assertIn("Dialogue: 0,0:00:00.00,0:00:03.50,Hook,,0,0,0,,{\\fad(0,220)}Kitna kharcha hua", ass)
         from playbook import has_term, prune_unsupported_tags
         self.assertTrue(has_term("sayal", {"balraj", "syal"}))
