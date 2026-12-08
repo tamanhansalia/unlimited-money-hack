@@ -12,6 +12,9 @@ test('detects Indian and global OTT platforms, broadcast shows, and studio label
     { sourceTitle: 'Full Episode | Zee5 Original', creator: 'Creator' },
     { sourceTitle: 'Comicstaan Season 3 Clip', creator: 'Prime Video India' },
     { sourceTitle: 'The Great Indian Kapil Show Funny Moment', creator: 'Official Channel' },
+    { sourceTitle: 'Comedy Circus Best Act', creator: 'Comedy Channel' },
+    { sourceTitle: 'Funny Scene | Sony SAB', creator: 'Sony SAB' },
+    { sourceTitle: 'Laughter Chefs Episode Highlight', creator: 'TV Clips' },
     { sourceTitle: 'Movie Official Trailer', creator: 'T-Series' },
     { sourceTitle: 'Crowd Work Clip', creator: 'Independent Comic', description: 'Watch full special on Prime Video: https://primevideo.com/detail/xyz' },
     { sourceTitle: 'Hidden OTT Clip', creator: 'Independent Comic', description: 'Now streaming on Netflix across India.' }

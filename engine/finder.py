@@ -47,8 +47,9 @@ OTT_BRANDS = (
     r"|eros\s+now|hoichoi|sun\s+nxt|discovery\+?|mubi"
 )
 STUDIO_NETWORKS = (
-    r"the\s+great\s+indian\s+kapil\s+show|kapil\s+sharma\s+show|comicstaan"
-    r"|star\s+plus|colors\s+tv|set\s+india|sony\s+tv|zee\s+tv|viacom18"
+    r"the\s+great\s+indian\s+kapil\s+show|kapil\s+sharma\s+show|comedy\s+nights\s+with\s+kapil"
+    r"|comedy\s+circus|laughter\s+chefs|comicstaan"
+    r"|star\s+plus|star\s+bharat|colors\s+tv|colors\s+cineplex|set\s+india|sony\s+tv|sony\s+sab|sab\s+tv|zee\s+tv|dangal\s+tv|viacom18"
     r"|t-series|yrf|yash\s+raj|dharma\s+productions?|sony\s+music|zee\s+music|saregama"
     r"|tips\s+music|universal\s+music|warner\s+music|shemaroo|red\s+chillies"
     r"|balaji\s+telefilms|excel\s+entertainment|maddock\s+films"
@@ -78,6 +79,9 @@ CREDIT_IGNORE = frozenset({
     "indian", "india", "official", "live", "special", "clean", "best", "part", "full", "funny",
     "viral", "shorts", "short", "clip", "clips", "video", "videos", "latest", "new", "top",
     "the", "and", "for", "with", "from", "episode", "ep", "reaction", "channel", "youtube",
+    "hub", "station", "zone", "adda", "junction", "world", "factory", "jokes", "laughs", "laugh",
+    "masti", "tadka", "entertainment", "nonstop", "compilation", "bestof", "unlimited", "daily",
+    "point", "network", "media", "presents", "extra", "tv", "club",
 })
 
 BASE_OPTIONS = {
@@ -253,9 +257,9 @@ def _name_tokens(value):
     }
 
 
-def is_unverified_cc_reupload(video):
-    """Guard open Creative Commons search against third-party re-uploaders laundering copyrighted sets."""
-    if (video.get("views") or 0) < MIN_UNLISTED_CC_VIEWS:
+def is_unverified_reupload(video, *, require_min_views=False):
+    """Guard open YouTube discovery against third-party aggregator/re-upload channels."""
+    if require_min_views and (video.get("views") or 0) < MIN_UNLISTED_CC_VIEWS:
         return True
     title = video.get("title") or ""
     channel_tokens = _name_tokens(video.get("channel") or "")
@@ -277,6 +281,11 @@ def is_unverified_cc_reupload(video):
                 if len(part_tokens) >= 2 and not (part_tokens & channel_tokens):
                     return True
     return False
+
+
+def is_unverified_cc_reupload(video):
+    """Guard open Creative Commons search against third-party re-uploaders laundering copyrighted sets."""
+    return is_unverified_reupload(video, require_min_views=True)
 
 
 def spread_by_channel(videos):
@@ -441,6 +450,13 @@ def summary(channel):
 
 def rank_key(item):
     return item["multiple"] or 0, item["views"] if item["multiple"] else 0, item["publishedAt"] or ""
+
+
+def open_rank_key(item, recent_channels=()):
+    """In open discovery, rotate recently clipped creators behind fresh unclipped creators."""
+    channel_key = (item.get("channel") or "").strip().casefold()
+    fresh_creator = 0 if (channel_key and channel_key in recent_channels) else 1
+    return (fresh_creator, *rank_key(item))
 
 
 def cc_rank_key(item, now, recent_channels=()):
@@ -637,13 +653,15 @@ def find_videos(options, now=None, progress=lambda message: None):
                 continue
             if is_reaction_video(video["title"], query, video.get("channel", "")):
                 continue
-            if settings["creativeCommons"]:
-                if not video["license"]:
+            if settings["creativeCommons"] and not video["license"]:
+                continue
+            if settings["listedChannelsOnly"]:
+                if video["channelPage"] not in listed_pages:
                     continue
-                if video["channelPage"] not in listed_pages and is_unverified_cc_reupload(video):
-                    unverified_cc_skipped += 1
-                    continue
-            if settings["listedChannelsOnly"] and video["channelPage"] not in listed_pages:
+            elif video["channelPage"] not in listed_pages and is_unverified_reupload(
+                video, require_min_views=settings["creativeCommons"]
+            ):
+                unverified_cc_skipped += 1
                 continue
             eligible_details.append(video)
         details = eligible_details
@@ -667,12 +685,18 @@ def find_videos(options, now=None, progress=lambda message: None):
         warnings.append(f"Skipped {len(protected_skipped)} streaming/studio-claimed {noun} to avoid Content ID blocks (e.g. “{sample}”).")
     if unverified_cc_skipped:
         noun = "re-upload" if unverified_cc_skipped == 1 else "re-uploads"
-        warnings.append(f"Skipped {unverified_cc_skipped} unverified third-party Creative Commons {noun}.")
+        qualifier = "Creative Commons " if settings["creativeCommons"] else ""
+        warnings.append(f"Skipped {unverified_cc_skipped} unverified third-party {qualifier}{noun}.")
     # A video without a median can be used in eligible mode, in upload order after ranked videos.
     seen = set(settings["excludeTitles"])
     distinct = []
     recent_ch = settings["recentChannels"]
-    sort_fn = (lambda item: cc_rank_key(item, now, recent_ch)) if (settings["creativeCommons"] and not settings["listedChannelsOnly"]) else rank_key
+    if settings["creativeCommons"] and not settings["listedChannelsOnly"]:
+        sort_fn = lambda item: cc_rank_key(item, now, recent_ch)
+    elif not settings["listedChannelsOnly"] and recent_ch:
+        sort_fn = lambda item: open_rank_key(item, recent_ch)
+    else:
+        sort_fn = rank_key
     for video in sorted(found.values(), key=sort_fn, reverse=True):
         identity = title_key(video["title"])
         if identity and identity in seen:

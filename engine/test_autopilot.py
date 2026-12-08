@@ -488,6 +488,35 @@ class FinderTests(unittest.TestCase):
                         key=lambda item: finder.cc_rank_key(item, NOW, {"rajesh"}), reverse=True)
         self.assertEqual([item["id"] for item in cooled], ["breakout001", "rising00001"])
 
+    def test_open_non_cc_discovery_blocks_pirate_aggregators_tv_networks_and_rotates_creators(self):
+        self.assertTrue(finder.is_protected_source("Best Episode | Sony SAB", "Sony SAB"))
+        self.assertTrue(finder.is_protected_source("Comedy Circus Season 2 Clip", "SET India"))
+        self.assertTrue(finder.is_protected_source("Laughter Chefs Funny Moment", "Colors TV"))
+        self.assertTrue(finder.is_unverified_reupload({
+            "title": "Anubhav Singh Bassi 😂 Best Stand Up Comedy | Non Stop Hindi Comedy 2026",
+            "channel": "Stand Up Comedy Hub", "views": 550_000
+        }))
+        self.assertTrue(finder.is_unverified_reupload({
+            "title": "Ravi Gupta 😂 | Best Hindi Stand Up Comedy | Hansi Nahi Rukegi!",
+            "channel": "Standup Station", "views": 72_000
+        }))
+        self.assertFalse(finder.is_unverified_reupload({
+            "title": "KUNWARI SHIKANJI | STAND-UP COMEDY BY ANUPAMA SCRIPTWAALA",
+            "channel": "Scriptwaala", "views": 50_000
+        }))
+        self.assertFalse(finder.is_unverified_reupload({
+            "title": "CORPORATE BHASUDI | Gaurav Kapoor | Crowd Work",
+            "channel": "GauravKapoorLive - Shorts", "views": 1_300_000
+        }))
+        self.assertFalse(finder.is_unverified_reupload({
+            "title": "Tihar Jail | Stand-up Comedy",
+            "channel": "Zakir Khan", "views": 5_000_000
+        }))
+        recent = {"id": "rec00000001", "channel": "Harsh Pathak", "views": 500_000, "multiple": 12.0, "publishedAt": "2026-11-10T00:00:00+00:00"}
+        fresh = {"id": "new00000001", "channel": "Bhavesh Sharma", "views": 300_000, "multiple": 4.0, "publishedAt": "2026-11-08T00:00:00+00:00"}
+        rotated = sorted([recent, fresh], key=lambda item: finder.open_rank_key(item, {"harsh pathak"}), reverse=True)
+        self.assertEqual([item["id"] for item in rotated], ["new00000001", "rec00000001"])
+
     def test_options_are_checked(self):
         for options, message in [({}, "at least one channel"), ({"keywords": ["x" * 81]}, "searches"),
                                  ({"channels": ["@Big"], "exclude": ["bad"]}, "processed"),
