@@ -4,6 +4,22 @@ const MAX_POSTS = 120;
 const POSTS_PER_SYNC = 12;
 const METRIC_LOOKBACK = 90 * DAY;
 const RETENTION_PER_SYNC = 2;
+const DEFAULT_PACE_MS = 120;
+const MAX_RATE_LIMIT_WAIT_MS = 5_000;
+
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function rateLimitDelayMs(error) {
+  const message = String(error?.message || '');
+  if (error?.status !== 429 && !/rate[\s-]?limit/i.test(message)) return 0;
+  const match = message.match(/retry\s+after\s+(\d+(?:\.\d+)?)\s*(ms|s|sec|second)/i);
+  if (match) {
+    const value = Number(match[1]);
+    const ms = match[2].toLowerCase() === 'ms' ? value : value * 1000;
+    if (Number.isFinite(ms) && ms > 0) return Math.min(MAX_RATE_LIMIT_WAIT_MS, Math.max(500, Math.ceil(ms) + 200));
+  }
+  return 1_500;
+}
 
 const timeOf = value => Date.parse(value) || 0;
 const dateAt = value => new Date(value).toISOString();
@@ -98,7 +114,10 @@ function retentionFocus(posts) {
 }
 
 /** Build the next snapshot from durable receipts and read-only YouTube metrics. */
-async function collectLearning(previous, receipts, readPerformance, now, readRetention) {
+async function collectLearning(previous, receipts, readPerformance, now, readRetention, {
+  paceMs = DEFAULT_PACE_MS,
+  sleep = defaultSleep
+} = {}) {
   const posts = new Map((previous?.posts || []).map(post => [post.postId, structuredClone(post)]));
   for (const receipt of receipts) {
     const known = posts.get(receipt.postId);
@@ -114,13 +133,28 @@ async function collectLearning(previous, receipts, readPerformance, now, readRet
   const due = latest.filter(post => readyToCheck(post, now))
     .sort((a, b) => Number(dayCheckpointDue(b)) - Number(dayCheckpointDue(a)) || timeOf(a.checkedAt) - timeOf(b.checkedAt))
     .slice(0, POSTS_PER_SYNC);
-  const results = await Promise.allSettled(due.map(post => readPerformance(post.postId)));
+  // Pace performance lookups sequentially with 429 retry so Zernio's per-second rate limit is never tripped.
   let error = '';
-  for (const [index, result] of results.entries()) {
-    if (result.status === 'fulfilled') applyPerformance(due[index], result.value, now);
-    else {
-      due[index].checkedAt = dateAt(now);
-      error ||= String(result.reason?.message || 'Could not sync YouTube performance.');
+  for (let index = 0; index < due.length; index++) {
+    const post = due[index];
+    if (index > 0 && paceMs > 0) await sleep(paceMs);
+    let attempts = 0;
+    while (true) {
+      try {
+        const value = await readPerformance(post.postId);
+        applyPerformance(post, value, now);
+        break;
+      } catch (err) {
+        const waitMs = attempts < 1 ? rateLimitDelayMs(err) : 0;
+        if (waitMs > 0) {
+          attempts++;
+          await sleep(waitMs);
+          continue;
+        }
+        post.checkedAt = dateAt(now);
+        error ||= String(err?.message || 'Could not sync YouTube performance.');
+        break;
+      }
     }
   }
   let retentionError = previous?.retentionError || '';

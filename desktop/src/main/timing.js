@@ -15,6 +15,7 @@ const LOOKBACK_MS = 90 * DAY_MS;
 const NEIGHBOURS = 10;
 const MIN_POSTS = 12;
 const MIN_BUCKET = 3;
+const MIN_MEDIAN_VIEWS = 50;
 const MIN_GAIN = 1.2;
 const MIN_SPACING_HOURS = 2;
 const SHORT_MAX_SEC = 180;
@@ -65,7 +66,8 @@ function hourStats(posts, { now, hourOf, dayOf }) {
     .filter(([, values]) => values.length >= MIN_BUCKET)
     .map(([day, values]) => ({ day, name: WEEKDAY_NAMES[day] || String(day), posts: values.length, multiple: round(median(values)) }))
     .sort((a, b) => b.multiple - a.multiple || a.day - b.day);
-  return { posts: scored, hours, weekdays };
+  const overallMedian = usable.length ? median(usable.map(item => item.views)) : 0;
+  return { posts: scored, hours, weekdays, medianViews: round(overallMedian) };
 }
 
 /**
@@ -87,10 +89,11 @@ function learnPostingTimes(posts, current, {
     best: stats.weekdays[0],
     weakest: stats.weekdays.at(-1).multiple <= WEAK_WEEKDAY_MULTIPLE ? stats.weekdays.at(-1) : null
   } : null;
+  const hasSignal = stats.medianViews >= MIN_MEDIAN_VIEWS;
   const result = {
-    times: [...current].sort(), changes: [], exploring: null, weekdays: weekdaySummary,
-    posts: stats.posts, needed: MIN_POSTS,
-    learned: stats.posts >= MIN_POSTS && known.size > 0,
+    times: [...current].sort(), changes: [], exploring: null, weekdays: hasSignal ? weekdaySummary : null,
+    posts: stats.posts, needed: MIN_POSTS, medianViews: stats.medianViews,
+    learned: stats.posts >= MIN_POSTS && known.size > 0 && hasSignal,
     best: best.slice(0, 3).map(bucket => ({ ...bucket, time: label(bucket.hour) }))
   };
   if (!result.learned) return result;
@@ -120,6 +123,8 @@ function learnPostingTimes(posts, current, {
     const weakPool = times
       .map((time, index) => ({ time, index, score: scoreOf(time) }))
       .filter(entry => !promoted.has(entry.index))
+      // On a tight 2-slot schedule, never sacrifice a slot already performing at or above channel median.
+      .filter(entry => times.length > 2 || entry.score < 0.95)
       .sort((a, b) => a.score - b.score || a.index - b.index);
     const weak = weakPool[0];
     if (weak) {
@@ -146,4 +151,4 @@ function learnPostingTimes(posts, current, {
   return result;
 }
 
-module.exports = { learnPostingTimes, MIN_POSTS, MIN_BUCKET, PRIME_EXPLORE_ORDER };
+module.exports = { learnPostingTimes, MIN_POSTS, MIN_BUCKET, MIN_MEDIAN_VIEWS, PRIME_EXPLORE_ORDER };

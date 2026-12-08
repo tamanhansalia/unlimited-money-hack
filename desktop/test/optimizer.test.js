@@ -118,3 +118,10 @@ test('flags settled underperforming Shorts with a pre-scored alternative title t
   assert.equal(suggestions[0].suggestedTitle, 'Better concrete premise?');
   assert.equal(suggestions[0].views, 80);
 });
+
+test('refuses to start experiments when baseline Shorts have fewer than 50 median views', () => {
+  const noisy = ['n1', 'n2', 'n3', 'n4', 'n5'].map((id, idx) => dayPost(id, idx * 2));
+  const result = evaluateOptimization(null, profile, noisy, now);
+  assert.equal(result.state.active, null);
+  assert.equal(result.event, null);
+});

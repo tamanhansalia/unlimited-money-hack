@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto');
 const MIN_BASELINE_SAMPLES = 4;
 const MIN_ARM_SAMPLES = 4;
 const MAX_VARIANT_SAMPLES = 5;
+const MIN_MEDIAN_VIEWS = 50;
 const MIN_GAIN = 1.25;
 const LOSS_STOP = 0.75;
 const MAX_ASSIGNMENTS = 240;
@@ -111,6 +112,7 @@ function evaluateOptimization(savedState, profile, posts, now = Date.now()) {
     if (baseline.length >= MIN_ARM_SAMPLES && variant.length >= MIN_ARM_SAMPLES) {
       const bm = median(baseline);
       const vm = median(variant);
+      if (Math.max(bm, vm) < MIN_MEDIAN_VIEWS) return { state, apply: null, event: null };
       const ratio = bm > 0 ? round(vm / bm) : 0;
       const won = bm > 0 && ratio >= MIN_GAIN;
       const lost = (bm > 0 && ratio <= LOSS_STOP) || variant.length >= MAX_VARIANT_SAMPLES;
@@ -144,6 +146,10 @@ function evaluateOptimization(savedState, profile, posts, now = Date.now()) {
   }
 
   if (measured.length < MIN_BASELINE_SAMPLES) return { state, apply: null, event: null };
+  // Avoid running A/B tests (e.g. disabling hooks) when Shorts have not yet reached meaningful views.
+  if (median(measured.map(post => post.checkpoints.day.views)) < MIN_MEDIAN_VIEWS) {
+    return { state, apply: null, event: null };
+  }
 
   const tried = item => state.decisions.some(decision =>
     decision.field === item.field && decision.from === item.from && decision.to === item.to);
@@ -279,5 +285,5 @@ function findUnderperformers(posts, clips, now = Date.now()) {
 module.exports = {
   evaluateOptimization, pickRunSettings, recordExperimentClips, revertDecision,
   publicOptimization, findUnderperformers, candidateExperiments,
-  MIN_BASELINE_SAMPLES, MIN_ARM_SAMPLES, MAX_VARIANT_SAMPLES, MIN_GAIN
+  MIN_BASELINE_SAMPLES, MIN_ARM_SAMPLES, MAX_VARIANT_SAMPLES, MIN_MEDIAN_VIEWS, MIN_GAIN
 };

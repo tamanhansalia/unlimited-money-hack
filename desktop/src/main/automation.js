@@ -812,7 +812,7 @@ function createAutomation({
       current.finder = null;
     }
     if (current.stopping) return;
-    for (const channel of found.channels.slice(0, 8)) {
+    for (const channel of found.channels.slice(0, 20)) {
       log(id, 'info', channel.median
         ? `${channel.name}: ${channel.scanned} recent uploads, median ${compact(channel.median)} views.`
         : `${channel.name}: too few uploads with view counts to rank against.`);
@@ -991,7 +991,9 @@ function createAutomation({
       timing = { accountId, base, explore, computedAt, ...learned };
       const list = timing.times.join(', ');
       if (!learned.learned) {
-        log(id, 'info', `${learned.posts} of ${learned.needed} settled Shorts needed to learn posting times. Using ${base.join(', ')} for now.`);
+        log(id, 'info', learned.posts >= learned.needed && (learned.medianViews ?? 0) < 50
+          ? `Channel median is ${learned.medianViews ?? 0} views across ${plural(learned.posts, 'Short')} (need 50+ views before shifting posting times). Keeping ${base.join(', ')}.`
+          : `${learned.posts} of ${learned.needed} settled Shorts needed to learn posting times. Using ${base.join(', ')} for now.`);
       } else if (learned.changes.length) {
         log(id, 'ok', `Posting times from ${plural(learned.posts, 'Short')} on your channel: ${list}. ` + learned.changes.map(change =>
           `${change.from} moved to ${change.to} (${change.now}× the channel median vs ${change.was}×, ${plural(change.posts, 'Short')})`).join('; ') + '.');
@@ -1111,23 +1113,11 @@ function createAutomation({
       try {
         await save();
         if (current.stopping) return { keepGoing: false, scheduled, halted: true };
-        const comedyPrompts = [
-          'Sabse funny line kaunsi lagi? Comment mein batao!',
-          'Is situation se relate kiya? Haan ya naa comment mein likho!',
-          'Apne kis dost ki yaad aa gayi? Tag ya comment karo!',
-          'Punchline expected thi ya unexpected? Neeche batao!',
-          'Next kis comedian ka clip chahiye? Comment mein naam likho!'
-        ];
-        const isHindiComedy = (profile.language === 'hi' || /\b(hindi|hinglish|indian)\b/i.test(profile.niche || '')) &&
-          /\b(comedy|stand[\s-]?up|crowd[\s-]?work)\b/i.test(profile.niche || '');
-        const commentIndex = [...String(clip.id || '')].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % comedyPrompts.length;
-        const firstComment = isHindiComedy ? comedyPrompts[commentIndex] : '';
         const published = await publish(clip.id, platforms,
           {
             title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost,
             niche: profile.niche, language: profile.language,
-            ...(profile.publish.youtubePlaylistId && { playlistId: profile.publish.youtubePlaylistId }),
-            ...(firstComment && { firstComment })
+            ...(profile.publish.youtubePlaylistId && { playlistId: profile.publish.youtubePlaylistId })
           },
           target.id, slot.toISOString().replace(/\.\d{3}Z$/, 'Z'), target.connectionId);
         dates = published?.scheduledDates ?? [reservation];
@@ -1174,7 +1164,6 @@ function createAutomation({
       }
     } finally {
       const profile = find(id);
-      Object.assign(current, { running: false, status: 'idle', step: '', detail: '', jobId: '' });
       run.lastRunAt = new Date(now()).toISOString();
       if (current.stopping || !profile) {
         current.stopping = false;
@@ -1193,7 +1182,8 @@ function createAutomation({
         }
       } finally {
         if (!profile) live.delete(id);
-        else void refreshInsights(id);
+        else await refreshInsights(id);
+        Object.assign(current, { running: false, status: 'idle', step: '', detail: '', jobId: '' });
         emit();
       }
     }

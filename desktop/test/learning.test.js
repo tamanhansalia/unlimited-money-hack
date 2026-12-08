@@ -163,3 +163,32 @@ test('marks deleted YouTube videos retentionUnavailable instead of surfacing rep
   });
   assert.equal(calls, 1, 'deleted video is not re-polled for retention');
 });
+
+test('paces performance reads sequentially and retries once on Zernio 429 rate limits', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let flaked = false;
+  const sleeps = [];
+  const receipts = [
+    { ...receipt, postId: 'p1', clipId: 'c1' },
+    { ...receipt, postId: 'p2', clipId: 'c2' },
+    { ...receipt, postId: 'p3', clipId: 'c3' }
+  ];
+  const result = await collectLearning(undefined, receipts, async id => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await Promise.resolve();
+    inFlight--;
+    if (id === 'p2' && !flaked) {
+      flaked = true;
+      const err = new Error('Rate limit exceeded. Please retry after 1 seconds.');
+      err.status = 429;
+      throw err;
+    }
+    return measured(DAY, 120);
+  }, published + 2 * DAY, undefined, { paceMs: 50, sleep: async ms => { sleeps.push(ms); } });
+  assert.equal(maxInFlight, 1, 'requests run sequentially without bursting');
+  assert.equal(result.error, '');
+  assert.equal(publicLearning(result).measured, 3);
+  assert.ok(sleeps.some(ms => ms >= 1000), 'waits for rate-limit retry window before retrying');
+});

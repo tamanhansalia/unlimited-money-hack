@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from autoclipper import load_source, probe, render, run_tool
 from clip_ai import length_spec
-from generation_options import auto_clips, manual_intervals, parse_options
+from generation_options import _frame_letterbox_fraction, auto_clips, manual_intervals, parse_options, video_filter
 
 
 class CutTests(unittest.TestCase):
@@ -104,3 +104,24 @@ class ExportTests(unittest.TestCase):
                 colors.append(frame.read_bytes()[top:top + 3])
             self.assertGreater(colors[0][0], 220)
             self.assertGreater(colors[1][2], 220)
+
+    def test_letterbox_detection_catches_bars_with_burned_in_subs_and_ignores_dark_stages(self):
+        import numpy as np
+
+        # Symmetrical 8% pure-black cinema bars with bright scene + white text burned into bottom bar.
+        frame = np.full((360, 640), 75, dtype=np.uint8)
+        bar = 29  # ~8.06%
+        frame[:bar, :] = 0
+        frame[-bar:, :] = 0
+        frame[-20:-8, 160:480] = 250  # burned-in white subtitle inside bottom black bar
+        frac = _frame_letterbox_fraction(frame)
+        self.assertGreaterEqual(frac, 0.075)
+        self.assertLessEqual(frac, 0.085)
+        graph = video_filter("fill", 0.5, letterbox=frac)
+        self.assertIn("crop=iw:trunc(ih*", graph)
+
+        # Dark stage backdrop with lit floor/jeans at the bottom must NOT trigger letterbox crop.
+        dark_stage = np.full((360, 640), 5, dtype=np.uint8)
+        dark_stage[:40, :] = 0
+        dark_stage[260:, :] = 55
+        self.assertEqual(_frame_letterbox_fraction(dark_stage), 0.0)

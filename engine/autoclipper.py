@@ -353,15 +353,23 @@ def transcribe(source, language, intervals=None, workdir=None, *, word_times=Non
     return transcript
 
 
-def detect_face_track(path, start, end):
+def detect_framing(path, start, end):
     try:
         result = subprocess.run([
             sys.executable, str(Path(__file__).resolve().with_name("generation_options.py")),
-            str(path), str(start), str(end),
-        ], capture_output=True, encoding="utf-8", timeout=15, check=True)
-        return json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+            "--framing", str(path), str(start), str(end),
+        ], capture_output=True, encoding="utf-8", timeout=20, check=True)
+        data = json.loads(result.stdout)
+        if isinstance(data, dict):
+            return data.get("track"), float(data.get("letterbox") or 0.0)
+        return data, 0.0
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return None, 0.0
+
+
+def detect_face_track(path, start, end):
+    track, _ = detect_framing(path, start, end)
+    return track
 
 
 def pacing_sections(media, group, interval, minimum, workdir):
@@ -375,7 +383,7 @@ def pacing_sections(media, group, interval, minimum, workdir):
     try:
         markers = run_tool([
             "ffmpeg", "-nostdin", "-v", "error", "-ss", str(start), "-t", str(end - start), "-i", str(media),
-            "-vn", "-af", "silencedetect=noise=-45dB:d=0.8,ametadata=mode=print:file=-", "-f", "null", "-"
+            "-vn", "-af", "silencedetect=noise=-34dB:d=0.7,ametadata=mode=print:file=-", "-f", "null", "-"
         ], cwd=workdir)
     except RuntimeError:
         return []
@@ -431,17 +439,22 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
     start, end = interval
     target = end - start
     existing_layout = layout
+    letterbox = 0.0
+    face_tracked = False
     if layout == "reframe":
-        track = detect_face_track(source["path"], start, end) if source["width"] > source["height"] else None
+        track, letterbox = detect_framing(source["path"], start, end) if source["width"] > source["height"] else (None, 0.0)
         layout = "fill"
         if track:
-            crop_fraction = source["height"] * 9 / (source["width"] * 16)
-            position = [(time, max(0, min(1, (center - crop_fraction / 2) / (1 - crop_fraction)))) for time, center in track]
+            face_tracked = True
+            active_height = source["height"] * (1.0 - 2.0 * letterbox) if 0.04 <= letterbox <= 0.22 else source["height"]
+            crop_fraction = active_height * 9 / (source["width"] * 16)
+            if crop_fraction < 0.99:
+                position = [(time, max(0, min(1, (center - crop_fraction / 2) / (1 - crop_fraction)))) for time, center in track]
     caption_filter = write_caption_filter(workdir, group, interval, layout, subtitles,
                                           creator=source["creator"], word_times=word_times,
                                           hook=fields.get("hookText", "") if show_hook else "")
     overlay = f",{caption_filter}" if caption_filter else ""
-    graph = video_filter(layout, position, regions, overlay)
+    graph = video_filter(layout, position, regions, overlay, letterbox=letterbox)
     video_stream, audio_stream = "[out]", "[audio]"
     sections = pacing_sections(source["path"], group, interval, minimum_duration, workdir) if minimum_duration is not None else []
     if sections:
@@ -481,6 +494,7 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
         "captionLanguage": "" if subtitles == "off" else "hi-Latn",
         "aiProvider": provider, "seoProvider": seo_provider,
         "subtitleStyle": subtitles, "layout": layout, "requestedLayout": existing_layout,
+        "faceTracked": face_tracked, "letterboxCropped": round(letterbox, 4),
         "pausesShortened": max(0, len(sections) - 1),
         "sourceTitle": source["title"], "sourceUrl": source["url"], "sourceLicense": source.get("license", ""),
         "sourceStartSec": start, "sourceEndSec": end,

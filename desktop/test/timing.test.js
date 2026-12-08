@@ -99,3 +99,32 @@ test('auto timing explores one untested prime hour in the weakest slot while kee
   assert.equal(continued.exploring.time, '10:00');
   assert.equal(continued.exploring.posts, 2);
 });
+
+test('does not shift or explore posting times on low-view noise (<50 median views)', () => {
+  const lowViews = [];
+  for (let day = 3; day < 11; day++) {
+    lowViews.push(
+      { publishedAt: at(day, 9), views: 6 },
+      { publishedAt: at(day, 19), views: 3 }
+    );
+  }
+  const result = learnPostingTimes(lowViews, ['09:00', '19:00'], { now, hourOf, explore: true });
+  assert.equal(result.learned, false);
+  assert.deepEqual(result.times, ['09:00', '19:00']);
+  assert.equal(result.exploring, null);
+});
+
+test('preserves proven above-median slots on a 2-slot schedule instead of replacing them to explore', () => {
+  const posts = [];
+  for (let day = 3; day < 12; day++) {
+    posts.push(
+      { publishedAt: at(day, 9), views: 400 },
+      { publishedAt: at(day, 13), views: 100 },
+      { publishedAt: at(day, 19), views: 300 }
+    );
+  }
+  const result = learnPostingTimes(posts, ['09:00', '19:00'], { now, hourOf, explore: true });
+  assert.equal(result.learned, true);
+  assert.deepEqual(result.times, ['09:00', '19:00']);
+  assert.equal(result.exploring, null);
+});

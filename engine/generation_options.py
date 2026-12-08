@@ -153,39 +153,116 @@ def resolve_layout(source, orientation, layout):
     return "fit"
 
 
-def face_track(path, start, end):
-    """Sample the horizontal position of the primary (largest) stage face, ignoring tiny background audience faces."""
+def _detect_primary_face_x(gray, detectors):
+    """Return normalized horizontal center (0..1) of the largest foreground stage face, or None."""
+    height, width = gray.shape[:2]
+    best = None  # (area, center_x)
+    for detector, flip in detectors:
+        target = gray[:, ::-1] if flip else gray
+        faces = detector.detectMultiScale(target, scaleFactor=1.1, minNeighbors=4, minSize=(18, 18))
+        for x, _, w, h in faces:
+            if w / width < 0.04:
+                continue
+            area = int(w) * int(h)
+            cx = float((width - (x + w / 2)) / width if flip else (x + w / 2) / width)
+            if best is None or area > best[0]:
+                best = (area, cx)
+    return best[1] if best is not None else None
+
+
+def _frame_letterbox_fraction(gray):
+    """Detect symmetrical cinema black letterbox bars (including bars containing burned-in captions)."""
+    import numpy as np
+
+    h, w = gray.shape[:2]
+    if h < 120 or w < 120:
+        return 0.0
+    max_bar = int(h * 0.20)
+    min_bar = max(4, int(h * 0.05))
+    sides = np.concatenate([gray[:, :w // 3], gray[:, 2 * w // 3:]], axis=1)
+    top_bar = 0
+    for y in range(max_bar):
+        row = sides[y]
+        if float(np.mean(row)) <= 3.0 and float(np.percentile(row, 98)) <= 10.0:
+            top_bar = y + 1
+        else:
+            break
+    if top_bar < min_bar:
+        return 0.0
+    # Require a crisp luminance step right below the top bar so dark stage backdrops are not misread.
+    content_band = gray[top_bar:min(h, top_bar + max(6, int(h * 0.03)))]
+    if content_band.size == 0 or float(np.mean(content_band)) < 8.0:
+        return 0.0
+    # Confirm the matching bottom band is predominantly pure black (allowing white burned-in subtitles inside it).
+    bottom_band = gray[h - top_bar:h]
+    black_ratio = float(np.mean(bottom_band <= 10))
+    if black_ratio < 0.60:
+        return 0.0
+    return round(top_bar / h, 4)
+
+
+def analyze_framing(path, start, end):
+    """Track primary speaker horizontal position from t=0 onward and detect symmetrical letterbox bars."""
     try:
         import cv2
     except ImportError:
-        return None
-    detector = cv2.CascadeClassifier(str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"))
-    if detector.empty():
-        return None
+        return {"track": None, "letterbox": 0.0}
+    haar_dir = Path(cv2.data.haarcascades)
+    detectors = []
+    frontal = cv2.CascadeClassifier(str(haar_dir / "haarcascade_frontalface_default.xml"))
+    if not frontal.empty():
+        detectors.append((frontal, False))
+    profile = cv2.CascadeClassifier(str(haar_dir / "haarcascade_profileface.xml"))
+    if not profile.empty():
+        detectors.append((profile, False))
+        detectors.append((profile, True))
+    if not detectors:
+        return {"track": None, "letterbox": 0.0}
+
     video = cv2.VideoCapture(str(path))
     samples = []
+    letterboxes = []
+    duration = max(0.0, end - start)
+    fractions = (0.0, 0.05, 0.12, 0.22, 0.34, 0.46, 0.58, 0.70, 0.82, 0.94)
+    lb_indices = {2, 5, 8}
     try:
-        for fraction in (0.10, 0.23, 0.36, 0.50, 0.64, 0.77, 0.90):
-            seconds = (end - start) * fraction
+        for idx, fraction in enumerate(fractions):
+            seconds = duration * fraction
             video.set(cv2.CAP_PROP_POS_MSEC, 1000 * (start + seconds))
             ok, image = video.read()
-            if not ok:
+            if not ok or image is None:
                 continue
             height, width = image.shape[:2]
-            image = cv2.resize(image, (480, max(1, round(height * 480 / width))))
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(18, 18))
-            if len(faces) >= 1:
-                # Pick the largest foreground face (the comedian on stage) when audience faces also appear.
-                x, _, w, _ = max(faces, key=lambda face: int(face[2]) * int(face[3]))
-                if w / 480 >= 0.04:
-                    samples.append((seconds, (x + w / 2) / 480))
+            resized = cv2.resize(image, (480, max(1, round(height * 480 / width))))
+            gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+            if idx in lb_indices:
+                letterboxes.append(_frame_letterbox_fraction(gray))
+            cx = _detect_primary_face_x(gray, detectors)
+            if cx is not None:
+                samples.append((seconds, cx))
     finally:
         video.release()
-    if len(samples) >= 3 and all(abs(a[1] - b[1]) <= 0.35 for a, b in zip(samples, samples[1:])):
-        centers = [center for _, center in samples]
-        return [(seconds, median(centers[max(0, i - 1):i + 2])) for i, (seconds, _) in enumerate(samples)]
-    return None
+
+    letterbox = min(letterboxes) if len(letterboxes) >= 2 and min(letterboxes) >= 0.05 else 0.0
+    track = None
+    if len(samples) >= 2:
+        med = median(center for _, center in samples)
+        filtered = [(sec, center) for sec, center in samples if abs(center - med) <= 0.38]
+        usable = filtered if len(filtered) >= 2 else samples
+        centers = [center for _, center in usable]
+        smoothed = [(float(seconds), float(median(centers[max(0, i - 1):i + 2]))) for i, (seconds, _) in enumerate(usable)]
+        # Anchor t=0 to the earliest detected face position so frame 0 is never cropped off-center.
+        if smoothed[0][0] > 0.05:
+            smoothed.insert(0, (0.0, smoothed[0][1]))
+        track = smoothed
+    elif len(samples) == 1:
+        track = [(0.0, samples[0][1]), (max(0.1, duration), samples[0][1])]
+    return {"track": track, "letterbox": letterbox}
+
+
+def face_track(path, start, end):
+    """Sample the horizontal position of the primary (largest) stage face, including t=0 and side profiles."""
+    return analyze_framing(path, start, end)["track"]
 
 
 def crop_expression(position):
@@ -198,7 +275,7 @@ def crop_expression(position):
     return expression
 
 
-def video_filter(layout, position, regions=None, overlay=""):
+def video_filter(layout, position, regions=None, overlay="", *, letterbox=0.0):
     cadence = f"fps={FPS}:start_time=0,tpad=stop_mode=clone:stop_duration=0.08"
     def fit(width, height):
         return (f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -214,12 +291,21 @@ def video_filter(layout, position, regions=None, overlay=""):
     output = fit(WIDTH, HEIGHT)
     if layout == "fill":
         vertical = position if isinstance(position, (int, float)) else 0.5
-        output = (f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:force_divisible_by=2,"
+        pre_crop = ""
+        if isinstance(letterbox, (int, float)) and 0.04 <= letterbox <= 0.22:
+            keep = 1.0 - 2.0 * letterbox
+            pre_crop = f"crop=iw:trunc(ih*{keep:.6f}/2)*2:0:trunc(ih*{letterbox:.6f}/2)*2,"
+        output = (f"{pre_crop}scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:force_divisible_by=2,"
                   f"crop={WIDTH}:{HEIGHT}:x='(iw-ow)*({crop_expression(position)})':y=(ih-oh)*{vertical:.6f},setsar=1")
     return f"[0:V:0]{cadence},{output}{overlay}[out]"
 
 
 if __name__ == "__main__":
     # Face detection runs in its own process so OpenCV and Whisper can use their own FFmpeg libraries.
-    source, start, end = sys.argv[1:]
-    print(json.dumps(face_track(source, float(start), float(end))))
+    args = sys.argv[1:]
+    if args and args[0] == "--framing":
+        source, start, end = args[1:]
+        print(json.dumps(analyze_framing(source, float(start), float(end))))
+    else:
+        source, start, end = args
+        print(json.dumps(face_track(source, float(start), float(end))))

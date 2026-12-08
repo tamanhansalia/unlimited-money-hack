@@ -30,8 +30,9 @@ SHORTS_RULES = (
 PACKAGING_RULES = (
     "Treat the title and hookText as one pairing. title: at most 60 characters, ideally under 40 so the "
     "subject survives a mobile feed; put the concrete premise up front. Use at most two all-caps words and "
-    "avoid hype such as insane, crazy or best. hookText: 2 to 4 words shown in the first moments. Tease a "
-    "specific detail of the setup using different words from the title. Avoid generic lines like 'End tak dekho'. "
+    "avoid hype such as insane, crazy or best. hookText: 2 to 4 words shown in the first moments. Create immediate "
+    "curiosity tension or contrast from this clip's setup using different words from the title—avoid flat topic labels "
+    "(like 'Diet pe sawaal' or 'Sunday ki subah') and generic lines like 'End tak dekho'. "
     "searchQuery: a phrase a viewer would type for this exact bit. Include its specific topic even when the "
     "performer is known. Use most of the topic words naturally in the title or first sentence of the description. "
     "description: open with the setup in plain language and leave the payoff for the clip. tags: up to 8 relevant "
