@@ -27,6 +27,9 @@ CHANNEL_ID = re.compile(r"UC[\w-]{22}")
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com")
 MIN_MEDIAN_VIDEOS = 4
 MIN_MULTIPLE = 1.5
+# Ranking treats any channel median below this as this value, so a tiny channel's one lucky upload
+# (e.g. 50K views over a 103-view median = 492x) cannot outrank proven comedians' breakouts.
+MIN_RANK_MEDIAN = 10_000
 MAX_RESULTS = 20
 PATTERN_SAMPLE = 10  # yt-viral reads the top outliers as a set before naming what they share.
 MAX_SEARCH_CHANNELS = 16
@@ -448,8 +451,17 @@ def summary(channel):
             "median": int(channel["median"]) if channel["median"] else None}
 
 
+def ranked_multiple(item):
+    """Views over the channel median, with the median floored at MIN_RANK_MEDIAN for ranking only."""
+    median = item.get("median")
+    if not item.get("multiple") or not median:
+        return item.get("multiple") or 0
+    return item["views"] / max(median, MIN_RANK_MEDIAN)
+
+
 def rank_key(item):
-    return item["multiple"] or 0, item["views"] if item["multiple"] else 0, item["publishedAt"] or ""
+    multiple = ranked_multiple(item)
+    return multiple, item["views"] if multiple else 0, item["publishedAt"] or ""
 
 
 def open_rank_key(item, recent_channels=()):

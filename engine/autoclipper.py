@@ -20,8 +20,8 @@ from clip_ai import (AUTO_CLIPS, LENGTHS, MAX_CLIPS, PROVIDERS, assert_source_ca
                      cli_path, command_for, highlights, test_cli, write_captions, write_clip, write_seo)
 from finder import is_protected_source, reuse_license, seo_search_examples
 from playbook import prune_unsupported_tags
-from generation_options import (FPS, auto_clips, content_options, manual_intervals, parse_options, trend_options,
-                                resolve_layout, spoken_groups, video_filter)
+from generation_options import (FPS, OVERLAY_HOLD_RATIO, auto_clips, content_options, manual_intervals, parse_options,
+                                trend_options, resolve_layout, spoken_groups, video_filter)
 from subtitle_render import write_caption_filter
 
 
@@ -372,6 +372,21 @@ def detect_face_track(path, start, end):
     return track
 
 
+OVERLAY_ISSUE = ("The source video has text burned into the bottom of the frame (a watermark, name card or its own "
+                 "subtitles) that shows under the captions. Use a different source or crop it before posting.")
+
+
+def detect_bottom_overlay(video):
+    """Share of sampled frames of a rendered clip with source text in the bottom band (0.0 if the check fails)."""
+    try:
+        result = subprocess.run([
+            sys.executable, str(Path(__file__).resolve().with_name("generation_options.py")), "--overlay", str(video),
+        ], capture_output=True, encoding="utf-8", timeout=60, check=True)
+        return float(json.loads(result.stdout).get("ratio") or 0.0)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        return 0.0
+
+
 def pacing_sections(media, group, interval, minimum, workdir):
     """Shorten confirmed interior silence without removing speech, laughter, or the pause around the cut."""
     start, end = interval
@@ -476,6 +491,12 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
     duration = measured["video_duration"]
     if abs(duration - target) > 0.002:
         raise ValueError(f"Exported video is {duration:g}s, but the selected interval requires {target:.2f}s.")
+    # Our captions stay above the bottom band only in the full-frame layout; split puts them there on purpose.
+    source_overlay = detect_bottom_overlay(video) if layout == "fill" else 0.0
+    if source_overlay >= OVERLAY_HOLD_RATIO:
+        packaging = dict(fields.get("packaging") or {})
+        packaging["reviewIssues"] = [*(packaging.get("reviewIssues") or []), OVERLAY_ISSUE]
+        fields = {**fields, "packaging": packaging}
     if source["url"]:
         attribution = source["url"]
         if source.get("license"):
@@ -494,7 +515,7 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
         "captionLanguage": "" if subtitles == "off" else "hi-Latn",
         "aiProvider": provider, "seoProvider": seo_provider,
         "subtitleStyle": subtitles, "layout": layout, "requestedLayout": existing_layout,
-        "faceTracked": face_tracked, "letterboxCropped": round(letterbox, 4),
+        "faceTracked": face_tracked, "letterboxCropped": round(letterbox, 4), "sourceOverlay": source_overlay,
         "pausesShortened": max(0, len(sections) - 1),
         "sourceTitle": source["title"], "sourceUrl": source["url"], "sourceLicense": source.get("license", ""),
         "sourceStartSec": start, "sourceEndSec": end,

@@ -265,6 +265,76 @@ def face_track(path, start, end):
     return analyze_framing(path, start, end)["track"]
 
 
+# Our captions sit above ~0.78 of the height in the standard layout, so text below this line came from the source.
+OVERLAY_TOP, OVERLAY_BOTTOM = 0.82, 0.995
+OVERLAY_SAMPLES = 10
+# Share of sampled frames with source text in the bottom band before a clip is held for review.
+# Calibrated on 24 rendered clips: watermark/burned-subtitle clips scored 0.8-1.0, clean clips 0.0-0.2.
+OVERLAY_HOLD_RATIO = 0.4
+
+
+def _bottom_text_lines(gray):
+    """Text lines in the bottom band of a 540px-wide grayscale frame: burned-in subtitles, watermarks, name cards.
+
+    Overlay text is drawn as near-white glyphs with a near-black outline (or the reverse), so pixels where a very
+    bright and a very dark pixel touch trace glyph edges while stage lighting, clothes and curtains rarely do."""
+    import cv2
+    import numpy as np
+
+    height = gray.shape[0]
+    band = gray[int(height * OVERLAY_TOP):int(height * OVERLAY_BOTTOM)]
+    band_height, band_width = band.shape[:2]
+    if band_height < 8 or band_width < 120:
+        return []
+    kernel = np.ones((3, 3), np.uint8)
+    bright = cv2.dilate((band >= 225).astype(np.uint8), kernel)
+    dark = cv2.dilate((band <= 40).astype(np.uint8), kernel)
+    edges = (bright & dark) * 255
+    joined = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (31, 5)))
+    count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
+    lines = []
+    for x, y, width, line_height, _ in stats[1:count]:
+        # A text line is wide, one glyph tall, and starts inside the band (not a garment crossing its top edge).
+        if width < band_width * 0.25 or not (height * 0.012 <= line_height <= height * 0.13):
+            continue
+        if width / line_height < 3 or y == 0:
+            continue
+        box = edges[y:y + line_height, x:x + width] > 0
+        middle = box[line_height // 4:line_height - line_height // 4]
+        if not middle.size:
+            continue
+        density = float(np.mean(box))
+        transitions = float(np.mean(np.sum(middle[:, 1:] != middle[:, :-1], axis=1))) / (width / 100)
+        if density >= 0.06 and transitions >= 6:
+            lines.append((int(x), int(y), int(width), int(line_height)))
+    return lines
+
+
+def bottom_overlay_ratio(path, samples=OVERLAY_SAMPLES):
+    """Share of evenly spaced frames of a rendered vertical clip with source text in its bottom band."""
+    try:
+        import cv2
+    except ImportError:
+        return 0.0
+    video = cv2.VideoCapture(str(path))
+    frames = video.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+    checked = hits = 0
+    try:
+        for index in range(samples):
+            if frames:
+                video.set(cv2.CAP_PROP_POS_FRAMES, int(frames * (0.05 + 0.9 * index / max(1, samples - 1))))
+            ok, image = video.read()
+            if not ok or image is None:
+                continue
+            height, width = image.shape[:2]
+            gray = cv2.cvtColor(cv2.resize(image, (540, max(1, round(height * 540 / width)))), cv2.COLOR_BGR2GRAY)
+            checked += 1
+            hits += bool(_bottom_text_lines(gray))
+    finally:
+        video.release()
+    return round(hits / checked, 2) if checked else 0.0
+
+
 def crop_expression(position):
     if isinstance(position, (int, float)):
         return f"{position:.6f}"
@@ -306,6 +376,8 @@ if __name__ == "__main__":
     if args and args[0] == "--framing":
         source, start, end = args[1:]
         print(json.dumps(analyze_framing(source, float(start), float(end))))
+    elif args and args[0] == "--overlay":
+        print(json.dumps({"ratio": bottom_overlay_ratio(args[1])}))
     else:
         source, start, end = args
         print(json.dumps(face_track(source, float(start), float(end))))

@@ -1089,3 +1089,71 @@ test('Autopilot refuses to schedule protected OTT clips and cancels future sched
   assert.equal(calls.publish.length, 0);
   assert.ok(done.state.activity.some(entry => /Kept “Hidden OTT Clip” for review because its source is protected OTT\/studio content/.test(entry.text)));
 });
+
+test('removing a posting time cancels only upcoming Autopilot posts booked at the removed time', async t => {
+  const start = new Date(2026, 11, 9, 10, 0, 0).getTime();
+  const cancelledCalls = [];
+  const { automation, calls } = await setup(t, {
+    now: () => start,
+    accounts: async () => ({ profiles: [{ id: 'pub-1', name: 'Main', platforms: ['youtube'], accounts: { youtube: 'yt-1' } }] }),
+    publishingJobs: async () => ({
+      jobs: calls.publish.map(([clipId, , , , slot]) => ({
+        clipId, platform: 'youtube', accountId: 'yt-1', postId: 'p-' + clipId, status: 'scheduled', scheduleDate: slot
+      }))
+    }),
+    cancelPublishingJob: async req => {
+      cancelledCalls.push(req);
+      const job = calls.publish.find(([clipId]) => clipId === req.clipId);
+      return { ...req, status: 'cancelled', previousScheduleDate: job[4] };
+    }
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 2, clips: 1, repeatHours: 0,
+    publish: { ...base.publish, times: ['19:00', '21:00'], fillDaily: false }
+  });
+  await automation.start(profile.id);
+  await settle(automation, profile.id);
+  const booked = calls.publish.map(([clipId, , , , slot]) => [clipId, new Date(slot).getHours()]);
+  assert.deepEqual(booked.map(([, hour]) => hour).sort(), [19, 21]);
+  const [lateClip] = booked.find(([, hour]) => hour === 21);
+  const [keptClip] = booked.find(([, hour]) => hour === 19);
+
+  // Saving other settings with the same times leaves every post alone.
+  await automation.save({ ...profile, name: 'Stand-up renamed', publish: { ...profile.publish, times: ['19:00', '21:00'] } });
+  assert.equal(cancelledCalls.length, 0);
+
+  // Dropping 21:00 (e.g. 4 -> 2 Shorts/day) cancels the 21:00 post, frees its booking and keeps the 19:00 post.
+  await automation.save({ ...profile, publish: { ...profile.publish, times: ['19:00'] } });
+  assert.deepEqual(cancelledCalls.map(item => item.clipId), [lateClip]);
+  assert.equal(cancelledCalls[0].postId, 'p-' + lateClip);
+  const after = (await automation.list()).profiles[0];
+  assert.equal(after.state.scheduled, 1);
+  assert.ok(after.state.activity.some(entry => entry.text.includes('21:00 is no longer one of your posting times')));
+  assert.ok(!cancelledCalls.some(item => item.clipId === keptClip));
+});
+
+test('removing a posting time never cancels a post that goes live within 15 minutes', async t => {
+  const start = new Date(2026, 11, 9, 18, 0, 0).getTime();
+  let clock = start;
+  const cancelledCalls = [];
+  const { automation, calls } = await setup(t, {
+    now: () => clock,
+    accounts: async () => ({ profiles: [{ id: 'pub-1', name: 'Main', platforms: ['youtube'], accounts: { youtube: 'yt-1' } }] }),
+    publishingJobs: async () => ({
+      jobs: calls.publish.map(([clipId, , , , slot]) => ({
+        clipId, platform: 'youtube', accountId: 'yt-1', postId: 'p-' + clipId, status: 'scheduled', scheduleDate: slot
+      }))
+    }),
+    cancelPublishingJob: async req => { cancelledCalls.push(req); return { ...req, status: 'cancelled' }; }
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 1, clips: 1, repeatHours: 0,
+    publish: { ...base.publish, times: ['19:00', '09:00'], fillDaily: false }
+  });
+  await automation.start(profile.id);
+  await settle(automation, profile.id);
+  assert.equal(new Date(calls.publish[0][4]).getHours(), 19);
+  clock = new Date(2026, 11, 9, 18, 50, 0).getTime();
+  await automation.save({ ...profile, publish: { ...profile.publish, times: ['09:00'] } });
+  assert.equal(cancelledCalls.length, 0);
+});

@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 
 from autoclipper import load_source, probe, render, run_tool
 from clip_ai import length_spec
-from generation_options import _frame_letterbox_fraction, auto_clips, manual_intervals, parse_options, video_filter
+from generation_options import (OVERLAY_HOLD_RATIO, _bottom_text_lines, _frame_letterbox_fraction, auto_clips,
+                                bottom_overlay_ratio, manual_intervals, parse_options, video_filter)
 
 
 class CutTests(unittest.TestCase):
@@ -125,3 +126,56 @@ class ExportTests(unittest.TestCase):
         dark_stage[:40, :] = 0
         dark_stage[260:, :] = 55
         self.assertEqual(_frame_letterbox_fraction(dark_stage), 0.0)
+
+    def test_bottom_overlay_detection_catches_burned_subtitles_and_watermarks_but_not_stage_detail(self):
+        import cv2
+        import numpy as np
+
+        def stage():
+            frame = np.full((960, 540), 70, dtype=np.uint8)
+            frame[600:, 180:360] = 120  # lit jeans
+            cv2.line(frame, (270, 500), (270, 960), 20, 3)  # mic stand
+            return frame
+
+        def outlined(frame, text, y, scale, fill, outline, thickness):
+            cv2.putText(frame, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, scale, outline, thickness + 6, cv2.LINE_AA)
+            cv2.putText(frame, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, scale, fill, thickness, cv2.LINE_AA)
+            return frame
+
+        # Source's own white subtitle with a black outline near the bottom (the Priyansh Kaushik case).
+        subtitles = outlined(stage(), "toh iska matlab kharcha bhi", 900, 1.0, 255, 0, 2)
+        self.assertTrue(_bottom_text_lines(subtitles))
+        # Huge black Instagram handle with a white outline cut off by the crop (the @harshpathak0 case).
+        watermark = outlined(stage(), "arshpathak0", 880, 2.6, 0, 255, 8)
+        self.assertTrue(_bottom_text_lines(watermark))
+        # Our own captions sit higher (~72% of the height) and must not count.
+        own_caption = outlined(stage(), "Main apne boss se", 690, 1.0, 255, 0, 2)
+        self.assertEqual(_bottom_text_lines(own_caption), [])
+        self.assertEqual(_bottom_text_lines(stage()), [])
+        # A busy high-contrast shirt pattern crossing into the band is not a text line.
+        shirt = stage()
+        rng = np.random.default_rng(7)
+        shirt[700:960, 150:390] = np.where(rng.random((260, 240)) > 0.6, 250, 15).astype(np.uint8)
+        self.assertEqual(_bottom_text_lines(shirt), [])
+
+    def test_bottom_overlay_ratio_reads_a_rendered_clip(self):
+        import cv2
+        import numpy as np
+
+        with TemporaryDirectory() as temp:
+            paths = {}
+            for name, text in (("clean", ""), ("subbed", "kaha haan iss underwear mein")):
+                path = Path(temp) / f"{name}.mp4"
+                writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (540, 960))
+                for index in range(30):
+                    frame = np.full((960, 540, 3), 70, dtype=np.uint8)
+                    frame[600:, 180 + index:360 + index] = 120
+                    if text:
+                        cv2.putText(frame, text, (10, 900), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 8, cv2.LINE_AA)
+                        cv2.putText(frame, text, (10, 900), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+                    writer.write(frame)
+                writer.release()
+                paths[name] = path
+            self.assertEqual(bottom_overlay_ratio(paths["clean"]), 0.0)
+            self.assertGreaterEqual(bottom_overlay_ratio(paths["subbed"]), OVERLAY_HOLD_RATIO)
+

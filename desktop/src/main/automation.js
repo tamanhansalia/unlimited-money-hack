@@ -37,6 +37,8 @@ const DEFAULT_POST_TIMES = {
   8: ['07:00', '09:30', '12:00', '14:30', '17:00', '19:30', '21:30', '23:30']
 };
 const SLOT_LEAD_MS = 20 * 60_000;
+// Posts this close to going live are not cancelled automatically (Zernio may already be publishing them).
+const CANCEL_LEAD_MS = 15 * 60_000;
 const RETRY_SLOT_LEAD_MS = 5 * 60_000;
 const FOREIGN_SLOT_GAP_MS = 90 * 60_000;
 const RESUME_DELAY_MS = 15_000;
@@ -316,6 +318,10 @@ function openSlots(times, used, now, days = BACKLOG_DAYS) {
 
 function localDayKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function clockTime(date) {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 /**
@@ -1237,6 +1243,10 @@ function createAutomation({
     if (previous && run.enabled && !state(profile.id).running && previous.repeatHours !== profile.repeatHours) {
       if (profile.repeatHours) arm(profile.id, Date.parse(run.lastRunAt || new Date(now()).toISOString()) + profile.repeatHours * HOUR_MS);
     }
+    if (previous) {
+      try { await cancelRemovedTimeBookings(profile, previous.publish?.times); }
+      catch (error) { log(profile.id, 'warn', `Could not check posts booked at removed posting times: ${error.message}`); }
+    }
     state(profile.id).learningError = '';
     armLearning(RESUME_DELAY_MS);
     await refreshInsights(profile.id);
@@ -1321,24 +1331,78 @@ function createAutomation({
     return save().catch(() => {});
   }
 
-  /** Cancel any upcoming scheduled posts whose source matches OTT/studio Content-ID protection rules. */
-  async function guardProtectedScheduledPosts() {
-    if (!publishingJobs || !cancelPublishingJob) return 0;
-    await load();
-    let jobsList;
-    try {
-      const result = await publishingJobs();
-      jobsList = Array.isArray(result?.jobs) ? result.jobs : Array.isArray(result) ? result : [];
-    } catch (error) {
-      console.error('Could not check scheduled posts for protected OTT/studio sources:', error.message);
-      return 0;
-    }
+  /** Upcoming posts Zernio still holds (YouTube reports early-uploaded scheduled posts as 'published'). */
+  async function upcomingPublishingJobs() {
+    const result = await publishingJobs();
+    const jobsList = Array.isArray(result?.jobs) ? result.jobs : Array.isArray(result) ? result : [];
     const currentNow = now();
-    const scheduled = jobsList.filter(job =>
+    return jobsList.filter(job =>
       job?.clipId && job.postId && job.platform && job.accountId &&
       Number.isFinite(Date.parse(job.scheduleDate)) && Date.parse(job.scheduleDate) > currentNow &&
       (job.status === 'scheduled' || (job.platform === 'youtube' && job.status === 'published'))
     );
+  }
+
+  /**
+   * After the posting times change, cancel this profile's upcoming posts that were booked at a time the user
+   * removed (e.g. 21:00 after moving from 4 to 2 Shorts/day). Posts at kept times, posts the user moved to
+   * other times, and posts within CANCEL_LEAD_MS of going live are left alone.
+   */
+  async function cancelRemovedTimeBookings(profile, previousTimes) {
+    if (!publishingJobs || !cancelPublishingJob || profile.publish?.mode !== 'schedule') return 0;
+    const kept = new Set(profile.publish.times || []);
+    const removed = new Set((previousTimes || []).filter(time => !kept.has(time)));
+    if (!removed.size) return 0;
+    const cutoff = now() + CANCEL_LEAD_MS;
+    const stale = data.bookings.filter(booking => {
+      const at = Date.parse(booking.date);
+      return booking.profileId === profile.id && !booking.pending && Number.isFinite(at) && at > cutoff &&
+        removed.has(clockTime(new Date(at)));
+    });
+    if (!stale.length) return 0;
+    const scheduled = await upcomingPublishingJobs();
+    const clipsById = new Map((await listClips()).map(clip => [clip.id, clip]));
+    let cancelled = 0;
+    for (const booking of stale) {
+      const minute = Math.floor(Date.parse(booking.date) / 60_000);
+      const matches = scheduled.filter(job => job.clipId === booking.clipId &&
+        (!booking.accounts?.length || booking.accounts.includes(job.accountId)) &&
+        Math.floor(Date.parse(job.scheduleDate) / 60_000) === minute);
+      for (const job of matches) {
+        const title = clipsById.get(job.clipId)?.title || job.title || job.clipId;
+        try {
+          const result = await cancelPublishingJob({
+            clipId: job.clipId, platform: job.platform, accountId: job.accountId, postId: job.postId
+          });
+          await releaseBooking({
+            clipId: job.clipId, accountId: job.accountId, postId: job.postId,
+            previousScheduleDate: result?.previousScheduleDate || job.scheduleDate || null
+          });
+          log(profile.id, 'warn', `Cancelled “${title}” at ${when(job.scheduleDate)} because ${clockTime(new Date(job.scheduleDate))} is no longer one of your posting times. The clip stays in the Library.`);
+          cancelled++;
+        } catch (error) {
+          log(profile.id, 'warn', `Could not cancel “${title}” at ${when(job.scheduleDate)} (no longer a posting time): ${error.message}`);
+        }
+      }
+    }
+    if (cancelled) {
+      await save().catch(() => {});
+      emit();
+    }
+    return cancelled;
+  }
+
+  /** Cancel any upcoming scheduled posts whose source matches OTT/studio Content-ID protection rules. */
+  async function guardProtectedScheduledPosts() {
+    if (!publishingJobs || !cancelPublishingJob) return 0;
+    await load();
+    let scheduled;
+    try {
+      scheduled = await upcomingPublishingJobs();
+    } catch (error) {
+      console.error('Could not check scheduled posts for protected OTT/studio sources:', error.message);
+      return 0;
+    }
     if (!scheduled.length) return 0;
     const clipsById = new Map((await listClips()).map(clip => [clip.id, clip]));
     let cancelled = 0;

@@ -517,6 +517,24 @@ class FinderTests(unittest.TestCase):
         rotated = sorted([recent, fresh], key=lambda item: finder.open_rank_key(item, {"harsh pathak"}), reverse=True)
         self.assertEqual([item["id"] for item in rotated], ["new00000001", "rec00000001"])
 
+    def test_tiny_channel_lucky_upload_cannot_outrank_proven_comedian_breakouts(self):
+        # Live 2026-12-09 pick: Scriptwaala (103-view median) scored 492x and beat Avinash and Biswa.
+        tiny = {"id": "l_YmOCl73jI", "channel": "Scriptwaala", "views": 50_751, "median": 103, "multiple": 492.73,
+                "publishedAt": "2026-10-01T00:00:00+00:00"}
+        avinash = {"id": "avinash0001", "channel": "Avinash Agarwal", "views": 1_800_000, "median": 52_678,
+                   "multiple": 34.17, "publishedAt": "2026-06-01T00:00:00+00:00"}
+        biswa = {"id": "biswa000001", "channel": "Biswa Kalyan Rath", "views": 7_280_000, "median": 248_000,
+                 "multiple": 29.35, "publishedAt": "2025-12-20T00:00:00+00:00"}
+        for key in (finder.rank_key, lambda item: finder.open_rank_key(item, {"rajat chauhan"})):
+            ranked = sorted([tiny, avinash, biswa], key=key, reverse=True)
+            self.assertEqual([item["id"] for item in ranked], ["avinash0001", "biswa000001", "l_YmOCl73jI"])
+        # The floor only affects ranking: the reported multiple stays the real one, and a strong small-channel
+        # hit still counts (5x the floor) rather than being dropped.
+        self.assertEqual(tiny["multiple"], 492.73)
+        self.assertAlmostEqual(finder.ranked_multiple(tiny), 5.0751)
+        # Channels at or above the floor rank exactly by their true multiple.
+        self.assertEqual(finder.ranked_multiple(avinash), 1_800_000 / 52_678)
+
     def test_options_are_checked(self):
         for options, message in [({}, "at least one channel"), ({"keywords": ["x" * 81]}, "searches"),
                                  ({"channels": ["@Big"], "exclude": ["bad"]}, "processed"),
