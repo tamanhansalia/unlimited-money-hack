@@ -1157,3 +1157,75 @@ test('removing a posting time never cancels a post that goes live within 15 minu
   await automation.save({ ...profile, publish: { ...profile.publish, times: ['09:00'] } });
   assert.equal(cancelledCalls.length, 0);
 });
+
+test('forwards clip-specific firstComment to publishing and recentComments to generation', async t => {
+  const clips = [];
+  const generateOptions = [];
+  const { automation, calls } = await setup(t, {
+    findVideos: async () => ({
+      channels: [], warnings: [],
+      videos: [video('aaaaaaaaaaa', 'Set one', 4), video('bbbbbbbbbbb', 'Set two', 3)]
+    }),
+    generate: async (jobId, url, _count, _provider, _lang, _seo, _length, options) => {
+      generateOptions.push(options);
+      const first = url.endsWith('aaaaaaaaaaa');
+      clips.push({
+        id: first ? 'clip-a' : 'clip-b',
+        jobId,
+        status: 'ready',
+        title: first ? '75 lakh ka package?' : 'Exam hall ka rule',
+        description: 'Hindi stand-up bit.',
+        tags: 'comedy',
+        xPost: '',
+        firstComment: first ? '23 ki umar mein 75 lakh mile toh pehli cheez kya loge?' : '',
+        createdAt: Date.now() + clips.length,
+        packaging: { reviewIssues: [] }
+      });
+    },
+    listClips: async () => clips
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 2, clips: 1, repeatHours: 0,
+    publish: { ...base.publish, times: ['19:00'], fillDaily: false }
+  });
+  await automation.start(profile.id);
+  await settle(automation, profile.id);
+
+  assert.equal(calls.publish.length, 2);
+  assert.equal(calls.publish[0][2].firstComment, '23 ki umar mein 75 lakh mile toh pehli cheez kya loge?');
+  assert.equal('firstComment' in calls.publish[1][2], false, 'omits firstComment when empty');
+  assert.deepEqual(generateOptions[1].recentComments, ['23 ki umar mein 75 lakh mile toh pehli cheez kya loge?']);
+});
+
+test('start() immediately reports running state and surfaces lastNotice + openSlots when schedule is full', async t => {
+  const start = new Date(2026, 11, 10, 10, 0, 0).getTime();
+  const { automation } = await setup(t, { now: () => start });
+  const { profiles: [profile] } = await automation.save({
+    ...base, videosPerRun: 1, clips: 1, repeatHours: 6,
+    publish: { ...base.publish, times: ['19:00'], fillDaily: true, queueDays: 1 }
+  });
+  assert.equal(profile.state.openSlots, 1);
+
+  // First start immediately returns running=true so the UI shows live progress without a blank gap.
+  const firstStart = await automation.start(profile.id);
+  assert.equal(firstStart.profiles[0].state.running, true);
+  assert.equal(firstStart.profiles[0].state.step, 'Checking schedule');
+  const filled = await settle(automation, profile.id);
+  assert.equal(filled.state.openSlots, 0);
+  assert.equal(filled.state.lastNotice?.kind, 'done');
+
+  // Clicking Run now when schedule is already full still shows checking state immediately, then surfaces a warn notice.
+  const secondStart = await automation.start(profile.id);
+  assert.equal(secondStart.profiles[0].state.running, true);
+  assert.equal(secondStart.profiles[0].state.lastNotice, null);
+  const skipped = await settle(automation, profile.id);
+  assert.equal(skipped.state.openSlots, 0);
+  assert.equal(skipped.state.lastNotice?.level, 'warn');
+  assert.equal(skipped.state.lastNotice?.kind, 'full');
+  assert.match(skipped.state.lastNotice?.text || '', /booked\. Skipping this run\./);
+
+  // Extending queueDays clears the stale notice and exposes the newly open slots.
+  const updated = await automation.save({ ...profile, publish: { ...profile.publish, queueDays: 2 } });
+  assert.equal(updated.profiles[0].state.lastNotice, null);
+  assert.equal(updated.profiles[0].state.openSlots, 1);
+});

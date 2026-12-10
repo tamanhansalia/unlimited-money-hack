@@ -87,9 +87,21 @@ function apply(snapshot) {
   const previous = new Map(state.autopilot.profiles.map(profile => [profile.id, profile.state]));
   set({ autopilot: { profiles: snapshot.profiles, status: 'ready', error: '' } });
   for (const { id, name, state: run } of snapshot.profiles) {
-    if (!previous.has(id) || run.running || !run.lastError || previous.get(id).lastError === run.lastError) continue;
-    toast(`${name} needs attention. ${run.lastError}`, { kind: 'warning',
-      action: { label: 'Open Autopilot', run: () => navigate(hrefFor.autopilot()) } });
+    if (!previous.has(id) || run.running) continue;
+    const prev = previous.get(id);
+    if (run.lastError && prev.lastError !== run.lastError) {
+      toast(`${name} needs attention. ${run.lastError}`, { kind: 'warning',
+        action: { label: 'Open Autopilot', run: () => navigate(hrefFor.autopilot()) } });
+      continue;
+    }
+    const notice = run.lastNotice;
+    if (notice?.text && prev.lastNotice?.at !== notice.at) {
+      const kind = notice.level === 'warn' ? 'warning' : notice.level === 'ok' ? 'success' : 'info';
+      const action = notice.kind === 'full'
+        ? { label: 'Edit schedule', run: () => navigate(hrefFor.editAutopilot(id)) }
+        : undefined;
+      toast(`${name}: ${notice.text}`, { kind, action });
+    }
   }
   return snapshot;
 }

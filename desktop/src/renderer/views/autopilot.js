@@ -69,7 +69,13 @@ function status(profile) {
   const run = profile.state;
   if (run.stopping) return { text: 'Stopping…', kind: 'warn' };
   if (run.running) return { text: 'Running', kind: 'ready', live: true };
-  if (run.enabled) return { text: 'On', kind: 'ok', note: run.nextRunAt ? `Next run ${when(run.nextRunAt)}` : '' };
+  if (run.enabled) {
+    const parts = [
+      profile.publish.mode === 'schedule' && run.openSlots === 0 && 'Schedule full',
+      run.nextRunAt && `Next run ${when(run.nextRunAt)}`
+    ].filter(Boolean);
+    return { text: 'On', kind: 'ok', note: parts.join(' · ') };
+  }
   if (run.lastError) return { text: 'Needs attention', kind: 'bad' };
   return { text: 'Off' };
 }
@@ -433,6 +439,16 @@ function createCard(profile) {
   const error = h('div', { class: 'callout callout--bad ap-item__error' }, icon('warning-circle'),
     h('div', { class: 'callout__body' }, errorText), showLog);
 
+  let noticeIcon = icon('info');
+  const noticeText = h('span');
+  const editSchedule = button({ label: 'Edit schedule', size: 'sm', variant: 'ghost' });
+  const showNoticeLog = button({ label: 'View activity', size: 'sm', variant: 'ghost' });
+  const dismissNotice = iconButton({ icon: 'x', label: 'Dismiss notice', ghost: true });
+  const notice = h('div', { class: 'callout callout--warn ap-item__error', role: 'status', hidden: true },
+    noticeIcon,
+    h('div', { class: 'callout__body' }, noticeText),
+    h('div', { class: 'ap-item__notice-actions' }, editSchedule, showNoticeLog, dismissNotice));
+
   const statList = h('dl', { class: 'ap-stats' });
   const clips = clipsPanel();
   const activity = activityPanel();
@@ -462,13 +478,14 @@ function createCard(profile) {
     h('div', { class: 'ap-item__id' }, name, meta),
     h('div', { class: 'ap-item__status' }, statusChip, statusNote),
     h('div', { class: 'ap-item__actions' }, runNow, toggle, edit, remove, expand));
-  const card = h('article', { class: 'ap-item glass', 'aria-labelledby': name.id }, head, now, error, body);
+  const card = h('article', { class: 'ap-item glass', 'aria-labelledby': name.id }, head, now, error, notice, body);
 
   let current = profile;
   let expanded = false;
   let touched = false;
   let selected = 'clips';
   let busy = false;
+  let dismissedNoticeAt = '';
 
   function setExpanded(value) {
     expanded = value;
@@ -507,11 +524,13 @@ function createCard(profile) {
   async function act(run, label, control = toggle) {
     if (busy) return;
     busy = true;
+    if (run === startAutopilot) dismissedNoticeAt = '';
     setBusy(control, true, label);
     toggle.disabled = runNow.disabled = edit.disabled = remove.disabled = true;
     try {
       await run(current.id);
-      toast(run === startAutopilot ? `${current.name} started.` : `Stop requested for ${current.name}.`);
+      if (run === stopAutopilot) toast(`Stop requested for ${current.name}.`);
+      else toast(control === runNow ? `Checking ${current.name}…` : `${current.name} started.`, { kind: 'info' });
     }
     catch (cause) { toast(errorMessage(cause), { kind: 'error' }); }
     finally {
@@ -525,16 +544,23 @@ function createCard(profile) {
     if (current.state.running || current.state.enabled) void act(stopAutopilot, 'Stopping…');
     else void act(startAutopilot, 'Starting…');
   });
-  runNow.addEventListener('click', () => void act(startAutopilot, 'Starting…', runNow));
+  runNow.addEventListener('click', () => void act(startAutopilot, 'Checking…', runNow));
   edit.addEventListener('click', () => navigate(hrefFor.editAutopilot(current.id)));
+  editSchedule.addEventListener('click', () => navigate(hrefFor.editAutopilot(current.id)));
   remove.addEventListener('click', () => confirmRemove(current));
   const userToggle = value => { touched = true; setExpanded(value); };
   expand.addEventListener('click', () => userToggle(!expanded));
   // A pointer can open the row from anywhere in its header. Keyboard users have the expand button.
   head.addEventListener('click', event => { if (!event.target.closest('button, a')) userToggle(!expanded); });
-  showLog.addEventListener('click', () => {
+  const openActivity = () => {
     if (!expanded) userToggle(true);
     select('activity');
+  };
+  showLog.addEventListener('click', openActivity);
+  showNoticeLog.addEventListener('click', openActivity);
+  dismissNotice.addEventListener('click', () => {
+    dismissedNoticeAt = current.state.lastNotice?.at || '';
+    notice.hidden = true;
   });
 
   function paintWork() {
@@ -592,12 +618,31 @@ function createCard(profile) {
     card.dataset.tone = run.running ? 'live' : run.lastError ? 'bad' : '';
     error.hidden = !run.lastError || run.running;
     if (!error.hidden) setText(errorText, run.lastError);
+    const activeNotice = !run.running && !run.lastError && run.lastNotice?.text && dismissedNoticeAt !== run.lastNotice.at
+      ? run.lastNotice : null;
+    notice.hidden = !activeNotice;
+    if (activeNotice) {
+      const tone = activeNotice.level === 'warn' ? 'warn' : activeNotice.level === 'ok' ? 'ok' : 'info';
+      const iconName = tone === 'warn' ? 'warning-circle' : tone === 'ok' ? 'check-circle' : 'info';
+      notice.className = `callout callout--${tone} ap-item__error`;
+      if (notice.dataset.icon !== iconName) {
+        notice.dataset.icon = iconName;
+        const nextIcon = icon(iconName);
+        noticeIcon.replaceWith(nextIcon);
+        noticeIcon = nextIcon;
+      }
+      setText(noticeText, activeNotice.text);
+      editSchedule.hidden = activeNotice.kind !== 'full';
+    }
     if (!busy) {
       const on = run.running || run.enabled;
       toggle.replaceChildren(icon(on ? 'stop' : 'play', { fill: true }), h('span', { class: 'btn__label', text: on ? 'Stop' : 'Start' }));
       toggle.className = 'btn ' + (on ? '' : 'btn--primary');
       toggle.disabled = run.stopping;
       runNow.disabled = false;
+      runNow.title = next.publish.mode === 'schedule' && run.openSlots === 0
+        ? 'All posting slots in your queue window are booked. Click to re-check or edit Queue days.'
+        : 'Check for new videos and fill open slots now';
     }
     runNow.hidden = !run.enabled || run.running;
     edit.disabled = run.running || busy;

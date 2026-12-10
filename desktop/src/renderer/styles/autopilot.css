@@ -50,6 +50,7 @@
 
   .ap-item__error { align-items: center; margin: 0 14px 14px; padding: 8px 8px 8px 12px; }
   .ap-item__error > .btn { flex: none; margin-inline-start: auto; }
+  .ap-item__notice-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-inline-start: auto; }
 
   /* ───────── Expanded details ───────── */
   .ap-item__body { display: grid; gap: 14px; padding: 14px 16px 16px; border-top: 1px solid var(--stroke); }
