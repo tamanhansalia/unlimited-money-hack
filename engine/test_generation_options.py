@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 
 from autoclipper import load_source, probe, render, run_tool
 from clip_ai import length_spec
-from generation_options import (OVERLAY_HOLD_RATIO, _bottom_text_lines, _frame_letterbox_fraction, auto_clips,
-                                bottom_overlay_ratio, manual_intervals, parse_options, video_filter)
+from generation_options import (OVERLAY_HOLD_RATIO, _bottom_text_lines, _frame_letterbox_fraction, analyze_framing,
+                                auto_clips, bottom_overlay_ratio, manual_intervals, parse_options, video_filter)
 
 
 class CutTests(unittest.TestCase):
@@ -178,4 +178,39 @@ class ExportTests(unittest.TestCase):
                 paths[name] = path
             self.assertEqual(bottom_overlay_ratio(paths["clean"]), 0.0)
             self.assertGreaterEqual(bottom_overlay_ratio(paths["subbed"]), OVERLAY_HOLD_RATIO)
+
+    def test_video_filter_supports_asymmetric_bottom_crop_and_combined_letterbox(self):
+        # Pure bottom crop preserves top headroom (y=0) and trims only the bottom burned-in subtitle band.
+        graph = video_filter("fill", 0.5, bottom_crop=0.14)
+        self.assertIn("crop=iw:trunc(ih*0.860000/2)*2:0:trunc(ih*0.000000/2)*2,", graph)
+        # Combined letterbox (top 0.07) + deeper bottom crop (0.15) keeps 0.78 starting at y=0.07.
+        combined = video_filter("fill", 0.5, letterbox=0.07, bottom_crop=0.15)
+        self.assertIn("crop=iw:trunc(ih*0.780000/2)*2:0:trunc(ih*0.070000/2)*2,", combined)
+        # Pure letterbox stays symmetrical (backwards compatible).
+        sym = video_filter("fill", 0.5, letterbox=0.08)
+        self.assertIn("crop=iw:trunc(ih*0.840000/2)*2:0:trunc(ih*0.080000/2)*2,", sym)
+
+    def test_analyze_framing_auto_crops_bottom_burned_subtitles_from_landscape_source(self):
+        import cv2
+        import numpy as np
+
+        with TemporaryDirectory() as temp:
+            for name, text in (("clean", ""), ("subbed", "You are under digital arrest sir")):
+                path = Path(temp) / f"{name}.mp4"
+                writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
+                for _ in range(25):
+                    frame = np.full((720, 1280, 3), 70, dtype=np.uint8)
+                    frame[420:, 520:760] = 120
+                    if text:
+                        cv2.putText(frame, text, (340, 675), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 0), 8, cv2.LINE_AA)
+                        cv2.putText(frame, text, (340, 675), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (255, 255, 255), 2, cv2.LINE_AA)
+                    writer.write(frame)
+                writer.release()
+                framing = analyze_framing(path, 0.0, 2.5)
+                if text:
+                    self.assertGreaterEqual(framing["bottomCrop"], 0.08)
+                    self.assertLessEqual(framing["bottomCrop"], 0.22)
+                else:
+                    self.assertEqual(framing["bottomCrop"], 0.0)
+
 

@@ -153,21 +153,28 @@ def resolve_layout(source, orientation, layout):
     return "fit"
 
 
-def _detect_primary_face_x(gray, detectors):
-    """Return normalized horizontal center (0..1) of the largest foreground stage face, or None."""
+def _detect_primary_face(gray, detectors):
+    """Return (center_x, bottom_y) normalized to 0..1 for the largest foreground stage face, or None."""
     height, width = gray.shape[:2]
-    best = None  # (area, center_x)
+    best = None  # (area, center_x, bottom_y)
     for detector, flip in detectors:
         target = gray[:, ::-1] if flip else gray
         faces = detector.detectMultiScale(target, scaleFactor=1.1, minNeighbors=4, minSize=(18, 18))
-        for x, _, w, h in faces:
+        for x, y, w, h in faces:
             if w / width < 0.04:
                 continue
             area = int(w) * int(h)
             cx = float((width - (x + w / 2)) / width if flip else (x + w / 2) / width)
+            by = float((y + h) / height)
             if best is None or area > best[0]:
-                best = (area, cx)
-    return best[1] if best is not None else None
+                best = (area, cx, by)
+    return (best[1], best[2]) if best is not None else None
+
+
+def _detect_primary_face_x(gray, detectors):
+    """Return normalized horizontal center (0..1) of the largest foreground stage face, or None."""
+    face = _detect_primary_face(gray, detectors)
+    return face[0] if face is not None else None
 
 
 def _frame_letterbox_fraction(gray):
@@ -202,11 +209,12 @@ def _frame_letterbox_fraction(gray):
 
 
 def analyze_framing(path, start, end):
-    """Track primary speaker horizontal position from t=0 onward and detect symmetrical letterbox bars."""
+    """Track primary speaker horizontal position from t=0 onward, detect symmetrical letterbox bars,
+    and measure bottom burned-in subtitles/watermarks so landscape sources can be cleanly bottom-cropped."""
     try:
         import cv2
     except ImportError:
-        return {"track": None, "letterbox": 0.0}
+        return {"track": None, "letterbox": 0.0, "bottomCrop": 0.0}
     haar_dir = Path(cv2.data.haarcascades)
     detectors = []
     frontal = cv2.CascadeClassifier(str(haar_dir / "haarcascade_frontalface_default.xml"))
@@ -217,11 +225,14 @@ def analyze_framing(path, start, end):
         detectors.append((profile, False))
         detectors.append((profile, True))
     if not detectors:
-        return {"track": None, "letterbox": 0.0}
+        return {"track": None, "letterbox": 0.0, "bottomCrop": 0.0}
 
     video = cv2.VideoCapture(str(path))
     samples = []
+    face_bottoms = []
     letterboxes = []
+    overlay_tops = []
+    checked_frames = 0
     duration = max(0.0, end - start)
     fractions = (0.0, 0.05, 0.12, 0.22, 0.34, 0.46, 0.58, 0.70, 0.82, 0.94)
     lb_indices = {2, 5, 8}
@@ -232,18 +243,30 @@ def analyze_framing(path, start, end):
             ok, image = video.read()
             if not ok or image is None:
                 continue
+            checked_frames += 1
             height, width = image.shape[:2]
             resized = cv2.resize(image, (480, max(1, round(height * 480 / width))))
             gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
             if idx in lb_indices:
                 letterboxes.append(_frame_letterbox_fraction(gray))
-            cx = _detect_primary_face_x(gray, detectors)
-            if cx is not None:
-                samples.append((seconds, cx))
+            face = _detect_primary_face(gray, detectors)
+            cx = face[0] if face is not None else None
+            if face is not None:
+                samples.append((seconds, face[0]))
+                face_bottoms.append(face[1])
+            top_frac = _source_bottom_text_top(image, cx if cx is not None else 0.5)
+            if top_frac is not None:
+                overlay_tops.append(top_frac)
     finally:
         video.release()
 
     letterbox = min(letterboxes) if len(letterboxes) >= 2 and min(letterboxes) >= 0.05 else 0.0
+    bottom_crop = 0.0
+    if checked_frames and len(overlay_tops) / checked_frames >= OVERLAY_HOLD_RATIO:
+        desired = round(1.0 - min(overlay_tops) + BOTTOM_CROP_MARGIN, 4)
+        max_face_bottom = max(face_bottoms) if face_bottoms else 0.0
+        if 0.04 <= desired <= MAX_BOTTOM_CROP and (1.0 - desired) >= max_face_bottom + 0.06:
+            bottom_crop = desired
     track = None
     if len(samples) >= 2:
         med = median(center for _, center in samples)
@@ -257,7 +280,7 @@ def analyze_framing(path, start, end):
         track = smoothed
     elif len(samples) == 1:
         track = [(0.0, samples[0][1]), (max(0.1, duration), samples[0][1])]
-    return {"track": track, "letterbox": letterbox}
+    return {"track": track, "letterbox": letterbox, "bottomCrop": bottom_crop}
 
 
 def face_track(path, start, end):
@@ -267,13 +290,17 @@ def face_track(path, start, end):
 
 # Our captions sit above ~0.78 of the height in the standard layout, so text below this line came from the source.
 OVERLAY_TOP, OVERLAY_BOTTOM = 0.82, 0.995
+# Raw source frames have none of our captions yet, so scan slightly higher to catch 2-line source subtitles.
+SOURCE_OVERLAY_TOP = 0.78
+BOTTOM_CROP_MARGIN = 0.02
+MAX_BOTTOM_CROP = 0.22
 OVERLAY_SAMPLES = 10
 # Share of sampled frames with source text in the bottom band before a clip is held for review.
 # Calibrated on 24 rendered clips: watermark/burned-subtitle clips scored 0.8-1.0, clean clips 0.0-0.2.
 OVERLAY_HOLD_RATIO = 0.4
 
 
-def _bottom_text_lines(gray):
+def _bottom_text_lines(gray, *, top_fraction=OVERLAY_TOP):
     """Text lines in the bottom band of a 540px-wide grayscale frame: burned-in subtitles, watermarks, name cards.
 
     Overlay text is drawn as near-white glyphs with a near-black outline (or the reverse), so pixels where a very
@@ -282,7 +309,7 @@ def _bottom_text_lines(gray):
     import numpy as np
 
     height = gray.shape[0]
-    band = gray[int(height * OVERLAY_TOP):int(height * OVERLAY_BOTTOM)]
+    band = gray[int(height * top_fraction):int(height * OVERLAY_BOTTOM)]
     band_height, band_width = band.shape[:2]
     if band_height < 8 or band_width < 120:
         return []
@@ -295,9 +322,9 @@ def _bottom_text_lines(gray):
     lines = []
     for x, y, width, line_height, _ in stats[1:count]:
         # A text line is wide, one glyph tall, and starts inside the band (not a garment crossing its top edge).
-        if width < band_width * 0.25 or not (height * 0.012 <= line_height <= height * 0.13):
+        if width < band_width * 0.25 or not (height * 0.012 <= line_height <= height * 0.16):
             continue
-        if width / line_height < 3 or y == 0:
+        if width / line_height < 2.2 or y == 0:
             continue
         box = edges[y:y + line_height, x:x + width] > 0
         middle = box[line_height // 4:line_height - line_height // 4]
@@ -308,6 +335,29 @@ def _bottom_text_lines(gray):
         if density >= 0.06 and transitions >= 6:
             lines.append((int(x), int(y), int(width), int(line_height)))
     return lines
+
+
+def _source_bottom_text_top(image, center_x=0.5):
+    """Return the normalized top y (0..1) of burned-in bottom text inside the 9:16 crop window, or None."""
+    import cv2
+
+    height, width = image.shape[:2]
+    if height < 120 or width < 120:
+        return None
+    if width > height:
+        crop_w = min(width, max(1, round(height * 9 / 16)))
+        x0 = max(0, min(width - crop_w, round(center_x * width - crop_w / 2)))
+        target = image[:, x0:x0 + crop_w]
+    else:
+        target = image
+    th, tw = target.shape[:2]
+    scaled_h = max(1, round(th * 540 / tw))
+    gray = cv2.cvtColor(cv2.resize(target, (540, scaled_h)), cv2.COLOR_BGR2GRAY)
+    lines = _bottom_text_lines(gray, top_fraction=SOURCE_OVERLAY_TOP)
+    if not lines:
+        return None
+    band_top = int(scaled_h * SOURCE_OVERLAY_TOP)
+    return min((band_top + y) / scaled_h for _, y, _, _ in lines)
 
 
 def bottom_overlay_ratio(path, samples=OVERLAY_SAMPLES):
@@ -345,7 +395,7 @@ def crop_expression(position):
     return expression
 
 
-def video_filter(layout, position, regions=None, overlay="", *, letterbox=0.0):
+def video_filter(layout, position, regions=None, overlay="", *, letterbox=0.0, bottom_crop=0.0):
     cadence = f"fps={FPS}:start_time=0,tpad=stop_mode=clone:stop_duration=0.08"
     def fit(width, height):
         return (f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
@@ -362,9 +412,12 @@ def video_filter(layout, position, regions=None, overlay="", *, letterbox=0.0):
     if layout == "fill":
         vertical = position if isinstance(position, (int, float)) else 0.5
         pre_crop = ""
-        if isinstance(letterbox, (int, float)) and 0.04 <= letterbox <= 0.22:
-            keep = 1.0 - 2.0 * letterbox
-            pre_crop = f"crop=iw:trunc(ih*{keep:.6f}/2)*2:0:trunc(ih*{letterbox:.6f}/2)*2,"
+        top_crop = letterbox if isinstance(letterbox, (int, float)) and 0.04 <= letterbox <= 0.22 else 0.0
+        bot_crop = bottom_crop if isinstance(bottom_crop, (int, float)) and 0.04 <= bottom_crop <= MAX_BOTTOM_CROP else 0.0
+        bot_crop = max(top_crop, bot_crop)
+        if top_crop > 0 or bot_crop > 0:
+            keep = 1.0 - top_crop - bot_crop
+            pre_crop = f"crop=iw:trunc(ih*{keep:.6f}/2)*2:0:trunc(ih*{top_crop:.6f}/2)*2,"
         output = (f"{pre_crop}scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:force_divisible_by=2,"
                   f"crop={WIDTH}:{HEIGHT}:x='(iw-ow)*({crop_expression(position)})':y=(ih-oh)*{vertical:.6f},setsar=1")
     return f"[0:V:0]{cadence},{output}{overlay}[out]"

@@ -20,8 +20,8 @@ from clip_ai import (AUTO_CLIPS, LENGTHS, MAX_CLIPS, PROVIDERS, assert_source_ca
                      cli_path, command_for, highlights, test_cli, write_captions, write_clip, write_seo)
 from finder import is_protected_source, reuse_license, seo_search_examples
 from playbook import prune_unsupported_tags
-from generation_options import (FPS, OVERLAY_HOLD_RATIO, auto_clips, content_options, manual_intervals, parse_options,
-                                trend_options, resolve_layout, spoken_groups, video_filter)
+from generation_options import (FPS, MAX_BOTTOM_CROP, OVERLAY_HOLD_RATIO, auto_clips, content_options, manual_intervals,
+                                parse_options, trend_options, resolve_layout, spoken_groups, video_filter)
 from subtitle_render import write_caption_filter
 
 
@@ -358,17 +358,17 @@ def detect_framing(path, start, end):
         result = subprocess.run([
             sys.executable, str(Path(__file__).resolve().with_name("generation_options.py")),
             "--framing", str(path), str(start), str(end),
-        ], capture_output=True, encoding="utf-8", timeout=20, check=True)
+        ], capture_output=True, encoding="utf-8", timeout=30, check=True)
         data = json.loads(result.stdout)
         if isinstance(data, dict):
-            return data.get("track"), float(data.get("letterbox") or 0.0)
-        return data, 0.0
+            return data.get("track"), float(data.get("letterbox") or 0.0), float(data.get("bottomCrop") or 0.0)
+        return data, 0.0, 0.0
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):
-        return None, 0.0
+        return None, 0.0, 0.0
 
 
 def detect_face_track(path, start, end):
-    track, _ = detect_framing(path, start, end)
+    track, _, _ = detect_framing(path, start, end)
     return track
 
 
@@ -455,13 +455,18 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
     target = end - start
     existing_layout = layout
     letterbox = 0.0
+    bottom_crop = 0.0
     face_tracked = False
     if layout == "reframe":
-        track, letterbox = detect_framing(source["path"], start, end) if source["width"] > source["height"] else (None, 0.0)
+        track, letterbox, bottom_crop = (
+            detect_framing(source["path"], start, end) if source["width"] > source["height"] else (None, 0.0, 0.0)
+        )
         layout = "fill"
         if track:
             face_tracked = True
-            active_height = source["height"] * (1.0 - 2.0 * letterbox) if 0.04 <= letterbox <= 0.22 else source["height"]
+            top_crop = letterbox if 0.04 <= letterbox <= 0.22 else 0.0
+            bot_crop = max(top_crop, bottom_crop if 0.04 <= bottom_crop <= MAX_BOTTOM_CROP else 0.0)
+            active_height = source["height"] * (1.0 - top_crop - bot_crop)
             crop_fraction = active_height * 9 / (source["width"] * 16)
             if crop_fraction < 0.99:
                 position = [(time, max(0, min(1, (center - crop_fraction / 2) / (1 - crop_fraction)))) for time, center in track]
@@ -469,7 +474,7 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
                                           creator=source["creator"], word_times=word_times,
                                           hook=fields.get("hookText", "") if show_hook else "")
     overlay = f",{caption_filter}" if caption_filter else ""
-    graph = video_filter(layout, position, regions, overlay, letterbox=letterbox)
+    graph = video_filter(layout, position, regions, overlay, letterbox=letterbox, bottom_crop=bottom_crop)
     video_stream, audio_stream = "[out]", "[audio]"
     sections = pacing_sections(source["path"], group, interval, minimum_duration, workdir) if minimum_duration is not None else []
     if sections:
@@ -515,7 +520,8 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
         "captionLanguage": "" if subtitles == "off" else "hi-Latn",
         "aiProvider": provider, "seoProvider": seo_provider,
         "subtitleStyle": subtitles, "layout": layout, "requestedLayout": existing_layout,
-        "faceTracked": face_tracked, "letterboxCropped": round(letterbox, 4), "sourceOverlay": source_overlay,
+        "faceTracked": face_tracked, "letterboxCropped": round(letterbox, 4), "bottomCropped": round(bottom_crop, 4),
+        "sourceOverlay": source_overlay,
         "pausesShortened": max(0, len(sections) - 1),
         "sourceTitle": source["title"], "sourceUrl": source["url"], "sourceLicense": source.get("license", ""),
         "sourceStartSec": start, "sourceEndSec": end,
