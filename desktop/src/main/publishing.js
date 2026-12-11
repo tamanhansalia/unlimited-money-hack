@@ -6,10 +6,15 @@ const { openAsBlob } = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { youtubeIdFromUrl } = require('./library');
+const defaultDirectApi = require('./direct-api');
+const defaultDirectBrowser = require('./direct-browser');
 
 const SUPPORTED = ['youtube', 'instagram', 'facebook', 'twitter'];
 const API = 'https://zernio.com/api/v1';
 const SERVICE = 'zernio';
+const DIRECT_API = 'direct-api';
+const DIRECT_BROWSER = 'direct-browser';
+const ACTIVE_SERVICES = new Set([SERVICE, DIRECT_API, DIRECT_BROWSER]);
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
 const REQUEST_MS = 120_000;
 const PUBLISH_NOW_MS = 15 * 60_000; // publishNow uploads to the platform inside the request
@@ -177,6 +182,24 @@ function youtubeShortsHashtags(details, categoryId, durationSec) {
   return tags;
 }
 
+function youtubePayload(details, durationSec) {
+  const title = String(details?.title || '').trim();
+  const description = String(details?.description || '').trim();
+  const categoryId = youtubeCategoryId(details);
+  let ytDescription = description || title;
+  const hashtags = youtubeShortsHashtags(details, categoryId, durationSec)
+    .filter(tag => !ytDescription.toLowerCase().includes(tag.toLowerCase()));
+  if (hashtags.length) {
+    ytDescription = ytDescription ? `${ytDescription}\n\n${hashtags.join(' ')}` : hashtags.join(' ');
+  }
+  const playlistId = typeof details?.playlistId === 'string' && YOUTUBE_PLAYLIST_ID.test(details.playlistId.trim())
+    ? details.playlistId.trim() : '';
+  const firstComment = typeof details?.firstComment === 'string' ? details.firstComment.trim().slice(0, 500) : '';
+  const tags = youtubeTags(details?.tags);
+  const language = typeof details?.language === 'string' ? details.language.trim() : '';
+  return { title: title.slice(0, 100), description: ytDescription, tags, categoryId, playlistId, firstComment, language };
+}
+
 /** One post per platform, so each platform keeps its own receipt and idempotency key. */
 function postBody(platform, accountId, details, mediaUrl, scheduleDate, durationSec) {
   const title = String(details.title || '').trim();
@@ -185,25 +208,15 @@ function postBody(platform, accountId, details, mediaUrl, scheduleDate, duration
   const entry = { platform, accountId };
   const body = { content: caption, mediaItems: [{ type: 'video', url: mediaUrl }], platforms: [entry] };
   if (platform === 'youtube') {
-    const categoryId = youtubeCategoryId(details);
-    let ytDescription = description || title;
-    const hashtags = youtubeShortsHashtags(details, categoryId, durationSec)
-      .filter(tag => !ytDescription.toLowerCase().includes(tag.toLowerCase()));
-    if (hashtags.length) {
-      ytDescription = ytDescription ? `${ytDescription}\n\n${hashtags.join(' ')}` : hashtags.join(' ');
-    }
-    body.content = ytDescription;
-    const playlistId = typeof details.playlistId === 'string' && YOUTUBE_PLAYLIST_ID.test(details.playlistId.trim())
-      ? details.playlistId.trim() : '';
-    const firstComment = typeof details.firstComment === 'string' ? details.firstComment.trim().slice(0, 500) : '';
+    const yt = youtubePayload(details, durationSec);
+    body.content = yt.description;
     entry.platformSpecificData = {
-      title: title.slice(0, 100), visibility: 'public', madeForKids: false,
-      ...(categoryId && { categoryId }),
-      ...(playlistId && { playlistId }),
-      ...(firstComment && { firstComment })
+      title: yt.title, visibility: 'public', madeForKids: false,
+      ...(yt.categoryId && { categoryId: yt.categoryId }),
+      ...(yt.playlistId && { playlistId: yt.playlistId }),
+      ...(yt.firstComment && { firstComment: yt.firstComment })
     };
-    const tags = youtubeTags(details.tags);
-    if (tags.length) body.tags = tags;
+    if (yt.tags.length) body.tags = yt.tags;
   } else if (platform === 'twitter') {
     body.content = clip(String(details.xPost || '').trim() || caption, X_LIMIT);
   } else if (platform === 'facebook' && durationSec > 0 && durationSec <= FACEBOOK_REEL_SECONDS) {
@@ -223,7 +236,10 @@ async function clipDuration(file, id) {
   }
 }
 
-function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveClip, listClips, notifyJobs = () => {} }) {
+function createPublishing({
+  engineDir, storage, safeStorage, resolveVideo, moveClip, listClips, notifyJobs = () => {},
+  openExternal = null, directApi = defaultDirectApi, directBrowser = defaultDirectBrowser
+}) {
   const profilesFile = path.join(storage, 'publishing-profiles.json');
   const receiptDir = path.join(storage, 'publish-receipts');
   let operations = Promise.resolve();
@@ -237,7 +253,7 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
   const jobKey = (clipId, destination) => JSON.stringify([clipId, destination]);
   const receiptFile = version => path.join(receiptDir, `destinations-${digest(version)}.json`);
   const legacyReceipt = (version, key, profileId) => path.join(receiptDir, `${digest([...version, key, profileId])}.json`);
-  const clipVersion = clip => [engineDir, clip.id, clip.fileSizeBytes, clip.updatedAt, SERVICE];
+  const clipVersion = (clip, service = SERVICE) => [engineDir, clip.id, clip.fileSizeBytes, clip.updatedAt, service];
 
   function withReceipts(operation) {
     const result = receiptOperations.then(operation);
@@ -277,7 +293,9 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
       if (error.code === 'ENOENT') return [];
       throw error;
     }));
-    const profiles = (await loadProfiles()).profiles.filter(profile => profile.service === SERVICE);
+    const allProfiles = (await loadProfiles()).profiles.filter(profile => ACTIVE_SERVICES.has(profile.service));
+    const zernioProfileList = allProfiles.filter(profile => profile.service === SERVICE);
+    const activeServices = [...new Set([SERVICE, ...allProfiles.map(profile => profile.service)])];
     const needsLegacy = [...files].some(name => /^[a-f0-9]{64}\.json$/.test(name));
     const credentialsById = new Map();
     async function forProfile(profile) {
@@ -287,48 +305,53 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     const rows = new Map();
     const readStored = file => files.has(path.basename(file)) ? readJson(file) : null;
     for (const clip of await listClips()) {
-      const version = clipVersion(clip);
-      const saved = await readStored(receiptFile(version)) || {};
-      const attempts = saved.jobs || {};
-      const sources = new Map([...new Set([...Object.keys(saved), ...Object.keys(attempts)])]
-        .filter(key => key.includes(':')).map(key => [key, saved[key]]));
-      if (needsLegacy) {
-        for (const profile of profiles) {
-          const auth = await forProfile(profile);
-          if (!auth) continue;
-          const older = await readStored(legacyReceipt(version, auth.key, auth.zernioProfileId));
-          for (const [platform, receipt] of Object.entries(older || {})) {
-            const account = receipt.accountId || receipt.body?.platforms?.[0]?.accountId || (profile.accountPins || profile.accounts)?.[platform];
-            const key = receiptKey(platform, account);
-            if (account && !sources.has(key)) sources.set(key, receipt);
+      for (const svc of activeServices) {
+        const version = clipVersion(clip, svc);
+        const saved = await readStored(receiptFile(version)) || {};
+        const attempts = saved.jobs || {};
+        const sources = new Map([...new Set([...Object.keys(saved), ...Object.keys(attempts)])]
+          .filter(key => key.includes(':')).map(key => [key, saved[key]]));
+        if (svc === SERVICE && needsLegacy) {
+          for (const profile of zernioProfileList) {
+            const auth = await forProfile(profile);
+            if (!auth) continue;
+            const older = await readStored(legacyReceipt(version, auth.key, auth.zernioProfileId));
+            for (const [platform, receipt] of Object.entries(older || {})) {
+              const account = receipt.accountId || receipt.body?.platforms?.[0]?.accountId || (profile.accountPins || profile.accounts)?.[platform];
+              const key = receiptKey(platform, account);
+              if (account && !sources.has(key)) sources.set(key, receipt);
+            }
           }
         }
-      }
-      for (const [destination, receipt] of sources) {
-        const [platform, accountId] = destination.split(':');
-        const attempt = attempts[destination];
-        if (!SUPPORTED.includes(platform) || !accountId || (!receipt && !attempt)) continue;
-        const profile = profiles.find(item => item.accounts?.[platform] === accountId);
-        const id = jobKey(clip.id, destination);
-        const observed = checkedPosts.get(receipt?.id);
-        rows.set(id, {
-          id, clipId: clip.id, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId,
-          title: attempt?.title || clip.title || clip.id, destination: attempt?.destination || profile?.destinations?.[platform] || '',
-          status: receipt?.status || attempt?.status || (receipt ? 'unconfirmed' : 'failed'),
-          scheduleDate: receipt?.scheduleDate || attempt?.scheduleDate || null,
-          postId: receipt?.id || '', updatedAt: attempt?.updatedAt || receipt?.createdAt || clip.createdAt || clip.updatedAt,
-          error: attempt?.error || '', ...observed
-        });
+        for (const [destination, receipt] of sources) {
+          const sep = destination.indexOf(':');
+          const platform = sep > 0 ? destination.slice(0, sep) : '';
+          const accountId = sep > 0 ? destination.slice(sep + 1) : '';
+          const attempt = attempts[destination];
+          if (!SUPPORTED.includes(platform) || !accountId || (!receipt && !attempt)) continue;
+          const profile = allProfiles.find(item => item.accounts?.[platform] === accountId);
+          const id = jobKey(clip.id, destination);
+          const observed = checkedPosts.get(receipt?.id);
+          rows.set(id, {
+            id, clipId: clip.id, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId,
+            service: profile?.service || svc,
+            title: attempt?.title || clip.title || clip.id, destination: attempt?.destination || profile?.destinations?.[platform] || '',
+            status: receipt?.status || attempt?.status || (receipt ? 'unconfirmed' : 'failed'),
+            scheduleDate: receipt?.scheduleDate || attempt?.scheduleDate || null,
+            postId: receipt?.id || '', updatedAt: attempt?.updatedAt || receipt?.createdAt || clip.createdAt || clip.updatedAt,
+            error: attempt?.error || '', ...observed
+          });
+        }
       }
     }
 
     let warning = '';
     if (refreshProvider === true) {
-      const recent = [...rows.values()].filter(row => row.postId && !sending.has(row.id))
+      const recent = [...rows.values()].filter(row => row.postId && !sending.has(row.id) && row.service === SERVICE)
         .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
       for (let index = 0; index < recent.length; index += 4) {
         await Promise.all(recent.slice(index, index + 4).map(async row => {
-          const profile = profiles.find(item => item.accounts?.[row.platform] === row.accountId);
+          const profile = zernioProfileList.find(item => item.accounts?.[row.platform] === row.accountId);
           const auth = profile && await forProfile(profile);
           try {
             if (!auth) throw new Error('The publishing profile is unavailable.');
@@ -374,6 +397,20 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     }
   }
 
+  async function directApiCredentials(profile) {
+    if (profile.service !== DIRECT_API || !profile.cipher) {
+      throw new Error('This profile is missing Direct API credentials. Update its connection in Publishing.');
+    }
+    try {
+      const { result } = await safeStorage.decryptStringAsync(Buffer.from(profile.cipher, 'base64'));
+      const parsed = JSON.parse(result);
+      if (!parsed || typeof parsed !== 'object') throw new Error('Invalid credential payload.');
+      return parsed;
+    } catch {
+      throw new Error('Could not read this profile’s Direct API credentials. Update its connection in Publishing.');
+    }
+  }
+
   // Profiles saved by the Ayrshare version stay listed (Autopilot and the clip sheet refer to their ids)
   // but cannot publish until they get a Zernio key.
   const loadProfiles = async () => (await readJson(profilesFile)) || { activeId: null, profiles: [] };
@@ -388,10 +425,28 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     return {
       activeId,
       profiles: profiles.map(profile => {
-        const ready = profile.service === SERVICE;
+        const service = ACTIVE_SERVICES.has(profile.service) ? profile.service : 'ayrshare';
+        const ready = service !== 'ayrshare';
         return {
-          id: profile.id, name: profile.name, service: ready ? SERVICE : 'ayrshare', needsKey: !ready,
-          zernioProfile: ready ? profile.zernioProfile || null : null,
+          id: profile.id, name: profile.name, service, needsKey: !ready,
+          zernioProfile: service === SERVICE ? profile.zernioProfile || null : null,
+          ...(service === DIRECT_API && {
+            directApi: {
+              hasYoutube: Boolean(profile.accounts?.youtube),
+              hasFacebook: Boolean(profile.accounts?.facebook),
+              youtubeClientId: profile.youtubeClientId || '',
+              facebookPageId: profile.facebookPageId || ''
+            }
+          }),
+          ...(service === DIRECT_BROWSER && {
+            directBrowser: {
+              browser: profile.browser || '',
+              enableYoutube: profile.enableYoutube !== false,
+              enableFacebook: Boolean(profile.enableFacebook),
+              youtubeChannelId: profile.youtubeChannelId || '',
+              facebookPageId: profile.facebookPageId || ''
+            }
+          }),
           platforms: ready ? profile.platforms || [] : [], destinations: ready ? profile.destinations || {} : {},
           accounts: ready ? profile.accounts || {} : {},
           lastVerified: ready ? profile.lastVerified || null : null, connectionId: profile.connectionId
@@ -473,7 +528,116 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     const connection = await verify(key, zernioProfileId, sameProfile ? profile.accountPins || profile.accounts : undefined);
     const cipher = await encryptKey(key);
     delete profile.profileCipher;
+    delete profile.youtubeClientId;
+    delete profile.youtubeChannelId;
+    delete profile.facebookPageId;
+    delete profile.browser;
+    delete profile.enableYoutube;
+    delete profile.enableFacebook;
     Object.assign(profile, connection, { cipher });
+  }
+
+  function redactText(text, secrets = []) {
+    let out = String(text || '');
+    for (const secret of secrets) {
+      if (typeof secret === 'string' && secret.length >= 6) out = out.replaceAll(secret, '[redacted]');
+    }
+    return out;
+  }
+
+  async function connectDirectApi(profile, input = {}, previousCreds = null) {
+    const ytIn = input?.youtube && typeof input.youtube === 'object' ? input.youtube : {};
+    const fbIn = input?.facebook && typeof input.facebook === 'object' ? input.facebook : {};
+    const ytEnabled = ytIn.enabled !== undefined
+      ? Boolean(ytIn.enabled)
+      : Boolean(ytIn.clientId || ytIn.clientSecret || ytIn.refreshToken);
+    const fbEnabled = fbIn.enabled !== undefined
+      ? Boolean(fbIn.enabled)
+      : Boolean(fbIn.pageId || fbIn.accessToken);
+    if (!ytEnabled && !fbEnabled) {
+      throw new Error('Enable at least one platform (YouTube Data API or Facebook Page Reels API).');
+    }
+
+    const creds = {};
+    const accounts = {};
+    const destinations = {};
+    const platforms = [];
+    let youtubeClientId = '';
+    let youtubeChannelId = '';
+    let facebookPageId = '';
+
+    if (ytEnabled) {
+      const clientId = String(ytIn.clientId ?? previousCreds?.youtube?.clientId ?? '').trim();
+      const clientSecret = String(ytIn.clientSecret || previousCreds?.youtube?.clientSecret || '').trim();
+      const refreshToken = String(ytIn.refreshToken || previousCreds?.youtube?.refreshToken || '').trim();
+      if (!clientId || !clientSecret || !refreshToken) {
+        throw new Error('Enter your YouTube OAuth Client ID, Client Secret, and sign in with Google first.');
+      }
+      const ytCreds = { clientId, clientSecret, refreshToken };
+      const channel = await directApi.verifyYoutube(ytCreds);
+      creds.youtube = ytCreds;
+      accounts.youtube = 'yt-api:' + channel.id;
+      destinations.youtube = channel.title.slice(0, 120);
+      platforms.push('youtube');
+      youtubeClientId = clientId;
+      youtubeChannelId = channel.id;
+    }
+
+    if (fbEnabled) {
+      const pageId = String(fbIn.pageId ?? previousCreds?.facebook?.pageId ?? '').trim();
+      const accessToken = String(fbIn.accessToken || previousCreds?.facebook?.accessToken || '').trim();
+      if (!pageId || !accessToken) {
+        throw new Error('Enter both your Facebook Page ID and Page Access Token.');
+      }
+      const fbCreds = { pageId, accessToken };
+      const page = await directApi.verifyFacebook(fbCreds);
+      creds.facebook = fbCreds;
+      accounts.facebook = 'fb-api:' + page.id;
+      destinations.facebook = page.name.slice(0, 120);
+      platforms.push('facebook');
+      facebookPageId = page.id;
+    }
+
+    const cipher = await encryptKey(JSON.stringify(creds));
+    delete profile.profileCipher;
+    delete profile.zernioProfile;
+    delete profile.accountPins;
+    delete profile.browser;
+    delete profile.enableYoutube;
+    delete profile.enableFacebook;
+    Object.assign(profile, {
+      service: DIRECT_API,
+      cipher,
+      youtubeClientId,
+      youtubeChannelId,
+      facebookPageId,
+      accounts,
+      platforms,
+      destinations,
+      lastVerified: new Date().toISOString(),
+      connectionId: randomUUID()
+    });
+  }
+
+  async function connectDirectBrowser(profile, input = {}) {
+    const verified = await directBrowser.verifyBrowser({
+      browser: input?.browser,
+      enableYoutube: input?.enableYoutube !== false,
+      enableFacebook: Boolean(input?.enableFacebook),
+      youtubeChannelId: String(input?.youtubeChannelId || '').trim(),
+      facebookPageId: String(input?.facebookPageId || '').trim()
+    });
+    delete profile.cipher;
+    delete profile.profileCipher;
+    delete profile.zernioProfile;
+    delete profile.accountPins;
+    delete profile.youtubeClientId;
+    Object.assign(profile, {
+      service: DIRECT_BROWSER,
+      ...verified,
+      lastVerified: new Date().toISOString(),
+      connectionId: randomUUID()
+    });
   }
 
   async function saveProfiles(registry) {
@@ -488,6 +652,40 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     registry.activeId = profile.id;
     return saveProfiles(registry);
   });
+
+  const addDirectApiProfile = (inputName, config) => withProfiles(async registry => {
+    const profile = { id: randomUUID(), name: profileName(registry, inputName) };
+    await connectDirectApi(profile, config, null);
+    registry.profiles.push(profile);
+    registry.activeId = profile.id;
+    return saveProfiles(registry);
+  });
+
+  const updateDirectApiProfile = (id, config) => withProfiles(async registry => {
+    const profile = findProfile(registry, id);
+    const previousCreds = profile.service === DIRECT_API ? await directApiCredentials(profile).catch(() => null) : null;
+    await connectDirectApi(profile, config, previousCreds);
+    return saveProfiles(registry);
+  });
+
+  const addDirectBrowserProfile = (inputName, config) => withProfiles(async registry => {
+    const profile = { id: randomUUID(), name: profileName(registry, inputName) };
+    await connectDirectBrowser(profile, config);
+    registry.profiles.push(profile);
+    registry.activeId = profile.id;
+    return saveProfiles(registry);
+  });
+
+  const updateDirectBrowserProfile = (id, config) => withProfiles(async registry => {
+    const profile = findProfile(registry, id);
+    await connectDirectBrowser(profile, config);
+    return saveProfiles(registry);
+  });
+
+  const listBrowsers = () => directBrowser.listBrowsers();
+
+  const startYoutubeOAuth = (clientId, clientSecret) =>
+    directApi.startYoutubeOAuth({ clientId, clientSecret, openUrl: openExternal });
 
   const selectProfile = id => withProfiles(registry => {
     findProfile(registry, id);
@@ -510,6 +708,24 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
 
   const verifyProfile = id => withProfiles(async registry => {
     const profile = findProfile(registry, id);
+    if (profile.service === DIRECT_API) {
+      const creds = await directApiCredentials(profile);
+      await connectDirectApi(profile, {
+        youtube: creds.youtube ? { enabled: true, ...creds.youtube } : { enabled: false },
+        facebook: creds.facebook ? { enabled: true, ...creds.facebook } : { enabled: false }
+      }, creds);
+      return saveProfiles(registry);
+    }
+    if (profile.service === DIRECT_BROWSER) {
+      await connectDirectBrowser(profile, {
+        browser: profile.browser,
+        enableYoutube: profile.enableYoutube !== false,
+        enableFacebook: Boolean(profile.enableFacebook),
+        youtubeChannelId: profile.youtubeChannelId || '',
+        facebookPageId: profile.facebookPageId || ''
+      });
+      return saveProfiles(registry);
+    }
     const { key, zernioProfileId } = await credentials(profile);
     Object.assign(profile, await verify(key, zernioProfileId, profile.accountPins || profile.accounts));
     return saveProfiles(registry);
@@ -546,14 +762,55 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
   }
 
   async function youtubeLearning(profileId, expectedAccountId, clips) {
-    const { key, zernioProfileId, accountId } = await withProfiles(async registry => {
+    const ctx = await withProfiles(async registry => {
       const profile = findProfile(registry, profileId);
       const accountId = profile.accounts?.youtube;
       if (!accountId || accountId !== expectedAccountId) {
         throw new Error('Review the YouTube publishing destination and save this Autopilot before syncing.');
       }
-      return { ...await credentials(profile), accountId };
+      if (profile.service === DIRECT_API) {
+        const creds = await directApiCredentials(profile);
+        if (!creds.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
+        return { service: DIRECT_API, ytCreds: creds.youtube, accountId };
+      }
+      if (profile.service === DIRECT_BROWSER) {
+        return { service: DIRECT_BROWSER, accountId };
+      }
+      return { service: SERVICE, ...await credentials(profile), accountId };
     });
+
+    if (ctx.service === DIRECT_API || ctx.service === DIRECT_BROWSER) {
+      const posts = [];
+      const destination = receiptKey('youtube', ctx.accountId);
+      for (const clip of clips) {
+        const version = clipVersion(clip, ctx.service);
+        const current = await readJson(receiptFile(version));
+        const receipt = current && Object.hasOwn(current, destination) ? current[destination] : null;
+        if (typeof receipt?.id !== 'string' || !receipt.id) continue;
+        posts.push({
+          postId: receipt.id, clipId: clip.id, title: clip.title, sourceKey: clip.source?.key || '',
+          startSec: clip.startSec, endSec: clip.endSec, durationSec: clip.durationSec,
+          hookText: clip.hookText, hookShown: clip.hookShown, subtitleStyle: clip.subtitleStyle, layout: clip.layout,
+          createdAt: clip.createdAt ? new Date(clip.createdAt).toISOString() : null, scheduledAt: receipt.scheduleDate
+        });
+      }
+      if (ctx.service === DIRECT_API) {
+        return {
+          posts,
+          async checkAccess() { await directApi.verifyYoutube(ctx.ytCreds); },
+          readPerformance: id => directApi.readYoutubeVideoPerformance(ctx.ytCreds, id),
+          readRetention: videoId => directApi.readYoutubeRetention(ctx.ytCreds, videoId)
+        };
+      }
+      return {
+        posts,
+        async checkAccess() {},
+        readPerformance: id => directBrowser.readPublicYoutubePerformance(engineDir, id),
+        readRetention: async () => null
+      };
+    }
+
+    const { key, zernioProfileId, accountId } = ctx;
     const posts = [];
     for (const clip of clips) {
       const version = clipVersion(clip);
@@ -604,14 +861,27 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
    * { publishedAt, views, durationSec }. Autopilot learns posting times from them. Read-only.
    */
   async function youtubeHistory(profileId, expectedAccountId) {
-    const { key, accountId } = await withProfiles(async registry => {
+    const ctx = await withProfiles(async registry => {
       const profile = findProfile(registry, profileId);
       const accountId = profile.accounts?.youtube;
       if (!accountId || accountId !== expectedAccountId) {
         throw new Error('Review the YouTube publishing destination and save this Autopilot again.');
       }
-      return { ...await credentials(profile), accountId };
+      if (profile.service === DIRECT_API) {
+        const creds = await directApiCredentials(profile);
+        if (!creds.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
+        return { service: DIRECT_API, ytCreds: creds.youtube };
+      }
+      if (profile.service === DIRECT_BROWSER) {
+        const channelId = profile.youtubeChannelId || accountId.replace(/^browser:/, '');
+        return { service: DIRECT_BROWSER, channelId };
+      }
+      return { service: SERVICE, ...await credentials(profile), accountId };
     });
+    if (ctx.service === DIRECT_API) return directApi.readYoutubeHistory(ctx.ytCreds);
+    if (ctx.service === DIRECT_BROWSER) return directBrowser.readPublicYoutubeHistory(engineDir, ctx.channelId);
+
+    const { key, accountId } = ctx;
     const fromDate = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
     const posts = [];
     for (let page = 1; page <= HISTORY_PAGES; page++) {
@@ -746,7 +1016,7 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     if (scheduleDate !== null && (typeof scheduleDate !== 'string' || !(Date.parse(scheduleDate) > Date.now() + 5 * 60_000))) {
       throw new Error('Choose a posting time at least five minutes from now.');
     }
-    const { key, zernioProfileId, platforms, accounts, accountPins, labels } = await withProfiles(async registry => {
+    const resolved = await withProfiles(async registry => {
       const profile = findProfile(registry, profileId);
       if (!automated && (profile.id !== registry.activeId || profile.connectionId !== connectionId)) {
         throw new Error('Your publishing profile changed. Review the destinations and confirm again.');
@@ -754,9 +1024,29 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
       if (automated && connectionId && profile.connectionId !== connectionId) {
         throw new Error('The publishing profile changed during this run. Review the destinations before starting Autopilot again.');
       }
-      return { ...await credentials(profile), platforms: profile.platforms || [], accounts: profile.accounts || {},
-        accountPins: profile.accountPins || profile.accounts || {}, labels: profile.destinations || {} };
+      const common = {
+        service: profile.service,
+        platforms: profile.platforms || [],
+        accounts: profile.accounts || {},
+        accountPins: profile.accountPins || profile.accounts || {},
+        labels: profile.destinations || {}
+      };
+      if (profile.service === DIRECT_API) {
+        return { ...common, apiCreds: await directApiCredentials(profile) };
+      }
+      if (profile.service === DIRECT_BROWSER) {
+        return {
+          ...common,
+          browserConfig: {
+            browser: profile.browser || '',
+            youtubeChannelId: profile.youtubeChannelId || '',
+            facebookPageId: profile.facebookPageId || ''
+          }
+        };
+      }
+      return { ...common, ...await credentials(profile) };
     });
+    const { service, platforms, accounts, accountPins, labels } = resolved;
     if (!Array.isArray(requested) || !requested.length || requested.some(p => !platforms.includes(p) || !accounts[p])) {
       throw new Error('Select a connected platform.');
     }
@@ -766,6 +1056,96 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
     const file = await resolveVideo(id, 'ready');
     const { size, mtimeMs } = await fs.stat(file);
     const durationSec = await clipDuration(file, id);
+
+    if (service === DIRECT_API || service === DIRECT_BROWSER) {
+      const version = [engineDir, id, size, mtimeMs, service];
+      const fileName = receiptFile(version);
+      const saved = await withReceipts(async () => (await readJson(fileName)) || {});
+      const receipts = Object.fromEntries(destinations.map(platform => [platform, saved[receiptKey(platform, accounts[platform])]]));
+      const scheduledBookings = () => destinations.flatMap(platform => {
+        const date = receipts[platform]?.scheduleDate;
+        return date ? [{ accountId: accounts[platform], date }] : [];
+      });
+      const scheduleInfo = () => {
+        const bookings = scheduledBookings();
+        return { bookings, scheduledDates: [...new Set(bookings.map(item => item.date))] };
+      };
+      const secrets = service === DIRECT_API ? [
+        resolved.apiCreds?.youtube?.clientSecret,
+        resolved.apiCreds?.youtube?.refreshToken,
+        resolved.apiCreds?.facebook?.accessToken
+      ].filter(Boolean) : [];
+      let lockedPrivateNotice = false;
+
+      for (const platform of destinations) {
+        const accountId = accounts[platform];
+        const keyForAccount = receiptKey(platform, accountId);
+        const idForJob = jobKey(id, keyForAccount);
+        const activity = { title, destination: labels[platform] || '', scheduleDate, updatedAt: Date.now() };
+        const store = async (receipt, error = '') => {
+          receipts[platform] = receipt;
+          await saveReceipt(fileName, keyForAccount, receipt, { ...activity, error });
+        };
+        if (receipts[platform]?.accepted) continue;
+        sending.set(idForJob, { id: idForJob, clipId: id, platform, accountId, service, status: 'sending', ...activity, error: '' });
+        notifyJobs();
+        try {
+          let post;
+          if (platform === 'youtube') {
+            const yt = youtubePayload(details, durationSec);
+            if (service === DIRECT_API) {
+              if (!resolved.apiCreds?.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
+              post = await directApi.publishYoutube(resolved.apiCreds.youtube, { file, ...yt, scheduleDate });
+            } else {
+              post = await directBrowser.publishYoutubeViaBrowser({
+                browser: resolved.browserConfig.browser,
+                youtubeChannelId: resolved.browserConfig.youtubeChannelId,
+                file, ...yt, scheduleDate
+              });
+            }
+          } else if (platform === 'facebook') {
+            const fbDesc = String(details?.description || '').trim();
+            if (service === DIRECT_API) {
+              if (!resolved.apiCreds?.facebook) throw new Error('Facebook Page Reels API is not connected on this profile.');
+              post = await directApi.publishFacebook(resolved.apiCreds.facebook, { file, title, description: fbDesc, scheduleDate });
+            } else {
+              post = await directBrowser.publishFacebookViaBrowser({
+                browser: resolved.browserConfig.browser,
+                facebookPageId: resolved.browserConfig.facebookPageId,
+                file, title, description: fbDesc, scheduleDate
+              });
+            }
+          } else {
+            throw new Error(`Direct publishing does not support ${platform} yet.`);
+          }
+          if (post.lockedPrivate) lockedPrivateNotice = true;
+          checkedPosts.delete(post.id);
+          await store({ ...post, accountId, service, accepted: true, createdAt: Date.now() });
+        } catch (error) {
+          const clean = redactText(error.message || 'Direct publish failed.', secrets).slice(0, 240);
+          await store(receipts[platform] || null, clean).catch(() => {});
+          const sent = destinations.filter(name => receipts[name]?.accepted);
+          throw Object.assign(
+            new Error(platform + ': ' + clean + (sent.length ? ' Already accepted: ' + sent.join(', ') + '.' : '')),
+            scheduleInfo()
+          );
+        } finally {
+          sending.delete(idForJob);
+          notifyJobs();
+        }
+      }
+      try { await moveClip(id, 'ready', 'completed'); }
+      catch (error) { throw Object.assign(error, scheduleInfo()); }
+      const result = scheduleInfo();
+      const via = service === DIRECT_API ? 'directly via API' : 'directly via browser';
+      const verb = result.scheduledDates.some(date => Date.parse(date) > Date.now()) ? `Scheduled ${via} for ` : `Published ${via} to `;
+      const extra = lockedPrivateNotice
+        ? ' Note: YouTube kept the video Private until your Google API project passes YouTube’s free Compliance Audit.'
+        : '';
+      return { message: verb + destinations.join(', ') + '.' + extra, ...result };
+    }
+
+    const { key, zernioProfileId } = resolved;
     const version = [engineDir, id, size, mtimeMs, SERVICE];
     const fileName = receiptFile(version);
     const credential = digest([key]);
@@ -860,22 +1240,75 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
       }
       requestedSchedule = new Date(targetMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
     }
-    const { key, zernioProfileId, accountPins, label } = await withProfiles(async registry => {
-      const profile = registry.profiles.find(item => item.service === SERVICE && item.accounts?.[platform] === accountId) ||
+    const targetCtx = await withProfiles(async registry => {
+      const profile = registry.profiles.find(item => ACTIVE_SERVICES.has(item.service) && item.accounts?.[platform] === accountId) ||
         registry.profiles.find(item => item.service === SERVICE && item.accountPins?.[platform] === accountId);
       if (!profile) throw new Error('The publishing profile for this destination is no longer connected.');
+      const base = { service: profile.service, label: profile.destinations?.[platform] || '' };
+      if (profile.service === DIRECT_API) return { ...base, apiCreds: await directApiCredentials(profile) };
+      if (profile.service === DIRECT_BROWSER) return { ...base, browser: profile.browser || '' };
       return {
+        ...base,
         ...await credentials(profile),
-        accountPins: profile.accountPins || profile.accounts || {},
-        label: profile.destinations?.[platform] || ''
+        accountPins: profile.accountPins || profile.accounts || {}
       };
     });
     const clip = (await listClips()).find(item => item.id === clipId);
     if (!clip) throw new Error('That clip is no longer in your library.');
+    const keyForAccount = receiptKey(platform, accountId);
+
+    if (targetCtx.service === DIRECT_BROWSER) {
+      throw new Error('Rescheduling directly via browser is not supported yet. Update the time in YouTube Studio / Meta Business Suite, or cancel and schedule again.');
+    }
+    if (targetCtx.service === DIRECT_API) {
+      if (platform !== 'youtube') {
+        throw new Error('Facebook Reels cannot be rescheduled in place via the Graph API. Cancel this post and schedule a new time instead.');
+      }
+      if (!targetCtx.apiCreds?.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
+      const version = clipVersion(clip, DIRECT_API);
+      const fileName = receiptFile(version);
+      const saved = await withReceipts(async () => (await readJson(fileName)) || {});
+      const receipt = saved[keyForAccount];
+      const attempt = saved.jobs?.[keyForAccount];
+      if (!receipt || receipt.id !== postId) {
+        throw new Error('Could not find the saved Direct API post for this clip. Refresh status and try again.');
+      }
+      const observed = checkedPosts.get(postId);
+      const knownStatus = observed?.status || receipt.status;
+      if (knownStatus === 'published') throw new Error('This post has already been published and cannot be rescheduled.');
+      const idForJob = jobKey(clipId, keyForAccount);
+      if (knownStatus === 'publishing' || sending.has(idForJob)) throw new Error('This post is already being published.');
+      const previousScheduleDate = observed?.scheduleDate || receipt.scheduleDate || attempt?.scheduleDate || null;
+      const title = attempt?.title || clip.title || clip.id;
+      const destinationLabel = attempt?.destination || targetCtx.label;
+      sending.set(idForJob, {
+        id: idForJob, clipId, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId, postId,
+        service: DIRECT_API, title, destination: destinationLabel, status: immediate ? 'publishing' : 'sending',
+        scheduleDate: immediate ? previousScheduleDate : requestedSchedule, updatedAt: Date.now(), error: ''
+      });
+      notifyJobs();
+      try {
+        const post = await directApi.rescheduleYoutube(targetCtx.apiCreds.youtube, {
+          videoId: postId, scheduleDate: requestedSchedule, publishNow: immediate
+        });
+        checkedPosts.set(post.id, { status: post.status, scheduleDate: post.scheduleDate, error: '' });
+        await saveReceipt(fileName, keyForAccount, { ...receipt, ...post, accepted: true }, {
+          title, destination: destinationLabel, scheduleDate: post.scheduleDate, updatedAt: Date.now(), error: ''
+        });
+        return {
+          id: idForJob, clipId, platform, accountId, postId: post.id, status: post.status,
+          previousScheduleDate, scheduleDate: post.scheduleDate
+        };
+      } finally {
+        sending.delete(idForJob);
+        notifyJobs();
+      }
+    }
+
+    const { key, zernioProfileId, accountPins, label } = targetCtx;
     const version = clipVersion(clip);
     const fileName = receiptFile(version);
     const credential = digest([key]);
-    const keyForAccount = receiptKey(platform, accountId);
     const saved = await loadReceipts(fileName, legacyReceipt(version, key, zernioProfileId), accountPins, credential);
     const receipt = saved[keyForAccount];
     const attempt = saved.jobs?.[keyForAccount];
@@ -952,22 +1385,82 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
         typeof accountId !== 'string' || !accountId.trim() || typeof postId !== 'string' || !postId.trim()) {
       throw new Error('The cancel request is incomplete.');
     }
-    const { key, zernioProfileId, accountPins, label } = await withProfiles(async registry => {
-      const profile = registry.profiles.find(item => item.service === SERVICE && item.accounts?.[platform] === accountId) ||
+    const targetCtx = await withProfiles(async registry => {
+      const profile = registry.profiles.find(item => ACTIVE_SERVICES.has(item.service) && item.accounts?.[platform] === accountId) ||
         registry.profiles.find(item => item.service === SERVICE && item.accountPins?.[platform] === accountId);
       if (!profile) throw new Error('The publishing profile for this destination is no longer connected.');
+      const base = { service: profile.service, label: profile.destinations?.[platform] || '' };
+      if (profile.service === DIRECT_API) return { ...base, apiCreds: await directApiCredentials(profile) };
+      if (profile.service === DIRECT_BROWSER) return { ...base, browser: profile.browser || '' };
       return {
+        ...base,
         ...await credentials(profile),
-        accountPins: profile.accountPins || profile.accounts || {},
-        label: profile.destinations?.[platform] || ''
+        accountPins: profile.accountPins || profile.accounts || {}
       };
     });
     const clip = (await listClips()).find(item => item.id === clipId);
     if (!clip) throw new Error('That clip is no longer in your library.');
+    const keyForAccount = receiptKey(platform, accountId);
+
+    if (targetCtx.service === DIRECT_API || targetCtx.service === DIRECT_BROWSER) {
+      const version = clipVersion(clip, targetCtx.service);
+      const fileName = receiptFile(version);
+      const saved = await withReceipts(async () => (await readJson(fileName)) || {});
+      const receipt = saved[keyForAccount];
+      const attempt = saved.jobs?.[keyForAccount];
+      if (!receipt || receipt.id !== postId) {
+        throw new Error('Could not find the saved direct post for this clip. Refresh status and try again.');
+      }
+      const observed = checkedPosts.get(postId);
+      const knownStatus = observed?.status || receipt.status;
+      const previousScheduleDate = observed?.scheduleDate || receipt.scheduleDate || attempt?.scheduleDate || null;
+      const stillScheduledInFuture = Number.isFinite(Date.parse(previousScheduleDate)) && Date.parse(previousScheduleDate) > Date.now();
+      if (knownStatus === 'published' && !stillScheduledInFuture) {
+        throw new Error('This post has already been published and cannot be cancelled.');
+      }
+      const idForJob = jobKey(clipId, keyForAccount);
+      if (knownStatus === 'publishing' || sending.has(idForJob)) throw new Error('This post is already being published.');
+      const title = attempt?.title || clip.title || clip.id;
+      const destinationLabel = attempt?.destination || targetCtx.label;
+      sending.set(idForJob, {
+        id: idForJob, clipId, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId, postId,
+        service: targetCtx.service, title, destination: destinationLabel, status: 'sending',
+        scheduleDate: previousScheduleDate, updatedAt: Date.now(), error: ''
+      });
+      notifyJobs();
+      try {
+        if (targetCtx.service === DIRECT_API) {
+          if (platform === 'youtube') {
+            if (!targetCtx.apiCreds?.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
+            await directApi.cancelYoutube(targetCtx.apiCreds.youtube, { videoId: postId });
+          } else if (platform === 'facebook') {
+            if (!targetCtx.apiCreds?.facebook) throw new Error('Facebook Page Reels API is not connected on this profile.');
+            await directApi.cancelFacebook(targetCtx.apiCreds.facebook, { videoId: postId });
+          } else {
+            throw new Error(`Direct cancellation is not supported for ${platform}.`);
+          }
+        } else if (platform === 'youtube') {
+          await directBrowser.cancelYoutubeViaBrowser({ browser: targetCtx.browser, videoId: postId });
+        } else {
+          throw new Error('Cancel scheduled Facebook Reels directly in Meta Business Suite.');
+        }
+        checkedPosts.delete(postId);
+        await saveReceipt(fileName, keyForAccount, null, {
+          title, destination: destinationLabel, status: 'cancelled', scheduleDate: null, updatedAt: Date.now(), error: ''
+        });
+        return {
+          id: idForJob, clipId, platform, accountId, postId, status: 'cancelled', previousScheduleDate
+        };
+      } finally {
+        sending.delete(idForJob);
+        notifyJobs();
+      }
+    }
+
+    const { key, zernioProfileId, accountPins, label } = targetCtx;
     const version = clipVersion(clip);
     const fileName = receiptFile(version);
     const credential = digest([key]);
-    const keyForAccount = receiptKey(platform, accountId);
     const saved = await loadReceipts(fileName, legacyReceipt(version, key, zernioProfileId), accountPins, credential);
     const receipt = saved[keyForAccount];
     const attempt = saved.jobs?.[keyForAccount];
@@ -1041,10 +1534,14 @@ function createPublishing({ engineDir, storage, safeStorage, resolveVideo, moveC
   }
 
   return {
-    accounts: () => withProfiles(summary), addProfile, selectProfile, renameProfile, removeProfile,
-    verifyProfile, updateProfileKeys, zernioProfiles, publishClip, reschedulePublishingJob,
-    cancelPublishingJob, youtubeLearning, youtubeHistory, publishingJobs
+    accounts: () => withProfiles(summary), addProfile, addDirectApiProfile, updateDirectApiProfile,
+    addDirectBrowserProfile, updateDirectBrowserProfile, listBrowsers, startYoutubeOAuth,
+    selectProfile, renameProfile, removeProfile, verifyProfile, updateProfileKeys, zernioProfiles,
+    publishClip, reschedulePublishingJob, cancelPublishingJob, youtubeLearning, youtubeHistory, publishingJobs
   };
 }
 
-module.exports = { createPublishing, postBody, youtubeCategoryId, youtubeTags, youtubeShortsHashtags };
+module.exports = {
+  createPublishing, postBody, youtubePayload, youtubeCategoryId, youtubeTags, youtubeShortsHashtags,
+  SERVICE, DIRECT_API, DIRECT_BROWSER
+};

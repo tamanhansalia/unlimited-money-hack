@@ -69,6 +69,8 @@ export function openRescheduleDialog(post) {
       chip(status.label, { kind: status.tone, live: status.live, dot: true, small: true })),
     currentTime && h('p', { class: 'reschedule__current num', text: `Currently scheduled for ${currentTime}` }));
 
+  const providerName = post.service === 'direct-api' ? platform.name
+    : post.service === 'direct-browser' ? `${platform.name} Studio` : 'Zernio';
   const scheduleRadio = h('input', { type: 'radio', name: 'mode', id: 'reschedule-mode-time', value: 'schedule', checked: true });
   const nowRadio = h('input', { type: 'radio', name: 'mode', id: 'reschedule-mode-now', value: 'now' });
   const cancelRadio = cancellable
@@ -93,7 +95,7 @@ export function openRescheduleDialog(post) {
       icon('trash'),
       h('span', { class: 'reschedule__mode-text' },
         h('strong', { text: 'Cancel post' }),
-        h('span', { text: 'Delete from Zernio and free slot' }))));
+        h('span', { text: `Delete from ${providerName} and free slot` }))));
 
   const dateInput = h('input', {
     class: 'input reschedule__input', id: 'reschedule-date', name: 'date', type: 'date',
@@ -143,13 +145,13 @@ export function openRescheduleDialog(post) {
     icon('paper-plane-tilt'),
     h('div', { class: 'callout__body' },
       h('strong', { text: `Publish to ${platform.name} right away` }),
-      h('span', { text: 'Zernio will start posting immediately instead of waiting for the scheduled slot.' })));
+      h('span', { text: `Publishes immediately through ${providerName} instead of waiting for the scheduled slot.` })));
 
   const cancelNote = h('div', { class: 'callout callout--bad reschedule__notice', id: 'reschedule-cancel-note', hidden: true },
     icon('trash'),
     h('div', { class: 'callout__body' },
       h('strong', { text: `Cancel this scheduled ${platform.name} post` }),
-      h('span', { text: 'Deletes the pending post in Zernio, frees its Autopilot posting slot, and keeps the clip in your Library.' })));
+      h('span', { text: `Deletes the pending post from ${providerName}, frees its Autopilot posting slot, and keeps the clip in your Library.` })));
 
   const apiErrorText = h('span');
   const apiError = h('div', { class: 'callout callout--bad reschedule__notice', role: 'alert', hidden: true },

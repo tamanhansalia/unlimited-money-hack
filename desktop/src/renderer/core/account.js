@@ -67,6 +67,12 @@ async function updateAccounts(method, ...args) {
 }
 
 export const addProfile = (name, key, zernioProfileId) => updateAccounts('addProfile', name, key, zernioProfileId);
+export const addDirectApiProfile = (name, config) => updateAccounts('addDirectApiProfile', name, config);
+export const updateDirectApiProfile = (id, config) => updateAccounts('updateDirectApiProfile', id, config);
+export const addDirectBrowserProfile = (name, config) => updateAccounts('addDirectBrowserProfile', name, config);
+export const updateDirectBrowserProfile = (id, config) => updateAccounts('updateDirectBrowserProfile', id, config);
+export const listBrowsers = () => api.listBrowsers();
+export const startYoutubeOAuth = (clientId, clientSecret) => api.startYoutubeOAuth(clientId, clientSecret);
 export const selectProfile = id => updateAccounts('selectProfile', id);
 export const renameProfile = (id, name) => updateAccounts('renameProfile', id, name);
 export const removeProfile = id => updateAccounts('removeProfile', id);

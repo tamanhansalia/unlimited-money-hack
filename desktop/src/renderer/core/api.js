@@ -13,6 +13,12 @@ const TIMEOUTS = {
   autopilotSyncLearning: 300_000,
   publishingJobs: 90_000,
   addProfile: 270_000,
+  addDirectApiProfile: 270_000,
+  updateDirectApiProfile: 270_000,
+  addDirectBrowserProfile: 270_000,
+  updateDirectBrowserProfile: 270_000,
+  listBrowsers: 25_000,
+  startYoutubeOAuth: 200_000,
   verifyProfile: 270_000,
   updateProfileKeys: 270_000,
   zernioProfiles: 135_000,
@@ -23,7 +29,8 @@ const TIMEOUTS = {
   cancelPublishingJob: 135_000
 };
 const WRITES = new Set([
-  'moveClip', 'deleteClips', 'dismissAutomatedJob', 'addProfile', 'selectProfile', 'renameProfile',
+  'moveClip', 'deleteClips', 'dismissAutomatedJob', 'addProfile', 'addDirectApiProfile', 'updateDirectApiProfile',
+  'addDirectBrowserProfile', 'updateDirectBrowserProfile', 'selectProfile', 'renameProfile',
   'removeProfile', 'verifyProfile', 'updateProfileKeys', 'reschedulePublishingJob', 'cancelPublishingJob',
   'autopilotSave', 'autopilotStart', 'autopilotStop', 'autopilotRemove', 'autopilotSyncLearning',
   'autopilotRevertOptimization', 'cancelGeneration'
@@ -53,7 +60,7 @@ function call(method, ...args) {
   // The native picker waits for the user. The generation queue owns the engine process and its watchdog.
   if (method === 'chooseVideo' || method === 'generate') return request.catch(normalize);
   const message = method === 'publishClip'
-    ? 'Publishing took too long to confirm. Check Zernio and refresh the library before trying again.'
+    ? 'Publishing took too long to confirm. Check your publishing destination and refresh the library before trying again.'
     : WRITES.has(method)
       ? 'The desktop did not confirm the change in time. Refresh and check its status before trying again.'
       : 'The desktop did not respond in time. Try again.';
@@ -85,6 +92,12 @@ export const api = {
   dismissAutomatedJob: id => call('dismissAutomatedJob', id),
   accounts: () => call('accounts'),
   addProfile: (name, key, zernioProfileId) => call('addProfile', name, key, zernioProfileId),
+  addDirectApiProfile: (name, config) => call('addDirectApiProfile', name, config),
+  updateDirectApiProfile: (id, config) => call('updateDirectApiProfile', id, config),
+  addDirectBrowserProfile: (name, config) => call('addDirectBrowserProfile', name, config),
+  updateDirectBrowserProfile: (id, config) => call('updateDirectBrowserProfile', id, config),
+  listBrowsers: () => call('listBrowsers'),
+  startYoutubeOAuth: (clientId, clientSecret) => call('startYoutubeOAuth', clientId, clientSecret),
   selectProfile: id => call('selectProfile', id),
   renameProfile: (id, name) => call('renameProfile', id, name),
   removeProfile: id => call('removeProfile', id),

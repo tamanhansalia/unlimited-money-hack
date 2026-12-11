@@ -25,7 +25,12 @@ const sources = new Set();
 const publishingIds = new Set();
 const videoExtensions = ['mp4', 'mov', 'mkv', 'webm', 'm4v', 'avi', 'mpeg', 'mpg'];
 const validProviderId = id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(id);
-const externalHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'zernio.com', 'www.zernio.com', 'docs.zernio.com']);
+const externalHosts = new Set([
+  'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'studio.youtube.com',
+  'zernio.com', 'www.zernio.com', 'docs.zernio.com',
+  'accounts.google.com', 'console.cloud.google.com',
+  'developers.facebook.com', 'business.facebook.com'
+]);
 // Height of the title bar strip the renderer draws (.titlebar in src/renderer/styles/shell.css reads it back as
 // env(titlebar-area-height)). Each OS centres its window controls in it.
 const titleBarHeight = 32;
@@ -127,7 +132,7 @@ function externalUrl(value) {
   }
   const trustedHost = externalHosts.has(url.hostname);
   if (url.protocol !== 'https:' || url.username || url.password || url.port || !trustedHost) {
-    throw new Error('Only https links to YouTube or Zernio can be opened from 2PixelHack.');
+    throw new Error('Only trusted https links (YouTube, Google, Meta, or Zernio) can be opened from 2PixelHack.');
   }
   return url.href;
 }
@@ -312,6 +317,7 @@ function registerHandlers(engineDir, library) {
   const chat = createChat({ runtime: () => generatorRuntime(engineDir), validProvider: validProviderId, youtubeVideoId });
   const { publishClip, reschedulePublishingJob, cancelPublishingJob, ...publishing } = createPublishing({
     engineDir, storage: app.getPath('userData'), safeStorage, ...library,
+    openExternal: url => shell.openExternal(externalUrl(url)),
     notifyJobs: () => sendToWindow('studio:publishing-jobs-changed')
   });
   protocol.handle('clip-media', request => mediaResponse(request, library.resolveVideo));

@@ -79,7 +79,44 @@
   .pub-skel-chip { flex: none; width: 61px; height: 21px; }
 
   /* ───────── Connect dialog ───────── */
+  .conn .dialog__panel { max-width: 560px; }
   .conn-reveal[aria-pressed="true"] { color: var(--fg); background: var(--glass-2); }
   .conn-link { font-weight: 500; color: var(--accent); text-decoration: underline; text-underline-offset: 2.5px; transition: color var(--d-fast) var(--ease); }
   .conn-link:hover { color: var(--accent-2); }
+  .conn-tabs {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+    padding: 4px; border-radius: var(--r-lg); background: var(--glass-1); border: 1px solid var(--stroke);
+  }
+  .conn-tab {
+    display: grid; gap: 2px; justify-items: center; padding: 8px 6px; border-radius: var(--r-md);
+    border: 1px solid transparent; background: transparent; color: var(--fg-2); cursor: pointer;
+    font-size: 12.5px; font-weight: 600; text-align: center;
+    transition: background-color var(--d-fast) var(--ease), color var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease);
+  }
+  .conn-tab__sub { font-size: 10.5px; font-weight: 450; color: var(--fg-3); }
+  .conn-tab:hover { color: var(--fg); background: var(--glass-2); }
+  .conn-tab[aria-pressed="true"] {
+    color: var(--fg); background: var(--accent-soft);
+    border-color: color-mix(in oklab, var(--accent) 34%, var(--stroke));
+  }
+  .conn-tab[aria-pressed="true"] .conn-tab__sub { color: var(--accent-2); }
+  .conn-panel { display: grid; gap: 12px; }
+  .conn-panel[hidden] { display: none; }
+  .conn-section {
+    display: grid; gap: 10px; padding: 12px; border-radius: var(--r-lg);
+    background: var(--glass-1); border: 1px solid var(--stroke);
+  }
+  .conn-section__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .conn-check {
+    display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600;
+    color: var(--fg); cursor: pointer;
+  }
+  .conn-check input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+  .conn-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .conn-row > .input { flex: 1 1 180px; min-width: 0; }
+  .conn-subfields { display: grid; gap: 10px; }
+  .conn-subfields[hidden] { display: none; }
+  .conn-oauth-status { font-size: 12px; color: var(--fg-2); }
+  .conn-oauth-status[data-tone="ok"] { color: var(--ok); }
+  .conn-oauth-status[data-tone="error"] { color: var(--bad); }
 }

@@ -41,7 +41,10 @@ function statusOf(vm, verifying) {
 
 function noteFor(vm) {
   if (vm.first || vm.failed || vm.legacy || vm.linked.size) return '';
-  return vm.connected ? 'Link accounts in Zernio, then verify again.' : 'Add a publishing profile to get started.';
+  if (!vm.connected) return 'Add a publishing profile to get started.';
+  if (vm.account?.service === 'direct-browser') return 'Enable YouTube or Facebook in Edit connection, then verify again.';
+  if (vm.account?.service === 'direct-api') return 'Connect YouTube or Facebook API credentials in Edit connection, then verify again.';
+  return 'Link accounts in Zernio, then verify again.';
 }
 
 /** Swap the content of `slot` only when `key` changed, so chips are not rebuilt on every store tick. */
@@ -117,8 +120,9 @@ function buildConnection({ onVerify, onRetry }) {
   const replace = button({ label: 'Update API key', icon: 'key', onClick: () => openProfileDialog('keys') });
   const remove = button({ label: 'Remove', icon: 'trash', onClick: () => openProfileDialog('remove') });
   const verify = button({ label: 'Verify again', icon: 'arrows-clockwise', onClick: onVerify });
-  const dashboard = h('a', { class: 'pub-link', href: DASHBOARD_URL, onclick: event => { event.preventDefault(); openDashboard(); } },
-    h('span', { text: 'Open Zernio dashboard' }),
+  const dashboardLabel = h('span', { text: 'Open Zernio dashboard' });
+  const dashboard = h('a', { class: 'pub-link', href: DASHBOARD_URL, onclick: event => { event.preventDefault(); openDashboard(dashboard.href); } },
+    dashboardLabel,
     icon('arrow-square-out'));
 
   const root = h('section', { class: 'pub-card pub-conn glass', 'aria-labelledby': 'pub-conn-title' },
@@ -129,7 +133,7 @@ function buildConnection({ onVerify, onRetry }) {
     error,
     h('div', { class: 'pub-actions' }, skeleton, verify, rename, replace, remove, dashboard));
 
-  return { root, status, error, errorText, retry, skeleton, name, description, verified, rename, replace, remove, verify };
+  return { root, status, error, errorText, retry, skeleton, name, description, verified, rename, replace, remove, verify, dashboard, dashboardLabel };
 }
 
 function buildDestinations() {
@@ -217,6 +221,11 @@ export function createPublishingView() {
       toast(`Connection verified. ${plural(count, 'destination')} linked.`);
       return;
     }
+    const isDirect = state.account?.service === 'direct-api' || state.account?.service === 'direct-browser';
+    if (isDirect) {
+      toast('No linked destinations. Update your connection settings, then verify again.', { kind: 'info' });
+      return;
+    }
     toast('No linked destinations. Link an account in Zernio, then verify again.',
       { kind: 'info', action: { label: 'Open dashboard', run: () => openDashboard() } });
   }
@@ -225,13 +234,32 @@ export function createPublishingView() {
     const status = statusOf(vm, verifying);
     setSlot(conn.status, status.key, () => (status.busy ? busyChip(status.text) : chip(status.text, { kind: status.kind, dot: true })));
     conn.root.setAttribute('aria-busy', String(status.busy === true));
-    setText(conn.name, vm.account?.name ?? 'Zernio');
+    setText(conn.name, vm.account?.name ?? 'Publishing');
+    const svc = vm.account?.service || '';
     const profileName = vm.account?.zernioProfile?.name;
-    const scope = !vm.account || vm.legacy ? '' : !profileName ? 'All connected accounts'
-      : profileName === vm.account.name ? '' : 'Zernio profile · ' + profileName;
+    let scope = '';
+    if (vm.account && !vm.legacy) {
+      if (svc === 'direct-browser') {
+        scope = 'Direct Browser · ' + (vm.account.directBrowser?.browser || 'Chrome');
+      } else if (svc === 'direct-api') {
+        scope = 'Direct API · Official YouTube / Facebook';
+      } else {
+        scope = !profileName ? 'Zernio · All connected accounts'
+          : profileName === vm.account.name ? 'Zernio' : 'Zernio profile · ' + profileName;
+      }
+    }
     conn.description.hidden = !scope;
     setText(conn.description, scope);
-    setText(conn.replace.querySelector('.btn__label'), vm.legacy ? 'Add Zernio key' : 'Update API key');
+    const isDirect = svc === 'direct-api' || svc === 'direct-browser';
+    setText(conn.replace.querySelector('.btn__label'),
+      vm.legacy ? 'Add Zernio key' : isDirect ? 'Edit connection' : 'Update API key');
+    if (isDirect) {
+      conn.dashboard.href = 'https://studio.youtube.com/';
+      setText(conn.dashboardLabel, 'Open YouTube Studio');
+    } else {
+      conn.dashboard.href = DASHBOARD_URL;
+      setText(conn.dashboardLabel, 'Open Zernio dashboard');
+    }
 
     const lastVerified = vm.account?.lastVerified;
     const verifiedAt = new Date(lastVerified || NaN);

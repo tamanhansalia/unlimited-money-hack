@@ -826,13 +826,14 @@ function createEditor(path) {
   const timingMode = segmented('Posting times mode', [['auto', 'Auto (YouTube skills)'], ['custom', 'Custom times']]);
   const autoTimesText = h('span');
   const autoTimesCard = h('p', { class: 'callout callout--info ap-auto-times' }, icon('sparkle'), autoTimesText);
-  const learnSwitch = toggleSwitch('ap-learn', 'Collect YouTube performance', 'Uses Zernio Analytics to record views, likes and comments after publishing.');
+  const learnSwitch = toggleSwitch('ap-learn', 'Collect YouTube performance',
+    'Records views, likes, comments and retention via Direct API, public stats, or Zernio.');
   const learn = learnSwitch.input;
   const optimizeSwitch = toggleSwitch('ap-auto-optimize', 'Auto-optimize settings (YouTube skills)',
     'Tests one change at a time (clip length, hook, captions) on a 50/50 split and adopts winners with 1-click revert.');
   const autoOptimize = optimizeSwitch.input;
   const smartSwitch = toggleSwitch('ap-smart-times', 'Best posting times from my channel',
-    'Reads your YouTube history in Zernio and moves a posting time when another hour clearly earns more views.');
+    'Reads your YouTube channel history and moves a posting time when another hour clearly earns more views.');
   const smartTimes = smartSwitch.input;
   const times = h('div', { class: 'ap-times' });
   const addTime = button({ label: 'Add time', icon: 'plus', size: 'sm', onClick: () => {
