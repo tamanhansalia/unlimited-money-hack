@@ -11,7 +11,7 @@ const SNAPSHOT_MAX = 1.5 * 1024 * 1024;
 const FOCUS_REFRESH_AFTER = 30000;
 const CHANGE_DEBOUNCE = 300;
 
-const CLIP_FIELDS = ['id', 'status', 'jobId', 'title', 'creator', 'hook', 'description', 'xPost', 'tags', 'durationSec',
+const CLIP_FIELDS = ['id', 'status', 'jobId', 'title', 'creator', 'hook', 'description', 'xPost', 'firstComment', 'tags', 'durationSec',
   'fileSizeBytes', 'videoUrl', 'updatedAt', 'createdAt', 'startSec', 'endSec'];
 const SOURCE_FIELDS = ['key', 'kind', 'id', 'url', 'title', 'creator', 'file'];
 
@@ -57,7 +57,7 @@ function saveSnapshot(clips) {
 
 /* ───────── Refresh ───────── */
 
-const TEXT_FIELDS = ['title', 'hook', 'description', 'xPost', 'tags'];
+const TEXT_FIELDS = ['title', 'hook', 'description', 'xPost', 'firstComment', 'tags'];
 
 /**
  * Cheap structural comparison: same clips in the same order, same status and file revision, and the same

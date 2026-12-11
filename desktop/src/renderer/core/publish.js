@@ -1,13 +1,13 @@
 // Publishing details: field limits and validation, per-clip drafts, and the publish call.
-// `values` is always { title, description, tags, xPost } with string fields (tags is comma separated).
+// `values` is always { title, description, tags, xPost, firstComment } with string fields (tags is comma separated).
 
 import { state, subscribe } from './store.js';
 import { api } from './api.js';
 import { refreshLibrary } from './library.js';
 
-export const LIMITS = { title: 100, description: 2200, tags: 500, xPost: 280 };
+export const LIMITS = { title: 100, description: 2200, tags: 500, xPost: 280, firstComment: 180 };
 
-const FIELDS = ['title', 'description', 'tags', 'xPost'];
+const FIELDS = ['title', 'description', 'tags', 'xPost', 'firstComment'];
 const X_PLATFORMS = ['twitter', 'x'];
 
 const text = (values, field) => String(values?.[field] ?? '').trim();
@@ -49,14 +49,18 @@ export function validateDetails(values, { force = false, touched, platforms = []
   const title = text(values, 'title');
   const description = text(values, 'description');
   const xPost = text(values, 'xPost');
+  const firstComment = text(values, 'firstComment');
   const tags = parseTags(values?.tags);
   const tagsLength = tags.join(',').length + 2 * tags.filter(tag => tag.includes(' ')).length;
-  const counts = { title: title.length, description: description.length, tags: tagsLength, xPost: xPost.length };
+  const counts = { title: title.length, description: description.length, tags: tagsLength, xPost: xPost.length, firstComment: firstComment.length };
 
   const problems = {};
   if (!title) problems.title = 'Add a title before publishing.';
   if (platforms.includes('youtube') && tagsLength > LIMITS.tags) {
     problems.tags = `Tags use ${tagsLength} of YouTube’s ${LIMITS.tags} characters. Remove ${tagsLength - LIMITS.tags} or shorten some.`;
+  }
+  if (platforms.includes('youtube') && firstComment.length > LIMITS.firstComment) {
+    problems.firstComment = `Shorten the first YouTube comment to ${LIMITS.firstComment} characters or fewer.`;
   }
   if (platforms.some(name => X_PLATFORMS.includes(name)) && xPostText(values).length > LIMITS.xPost) {
     problems.xPost = xPost
@@ -126,7 +130,8 @@ export async function publishClip(clip, platforms, values, profile) {
       title: text(values, 'title'),
       description: text(values, 'description'),
       tags: parseTags(values?.tags).join(', '),
-      xPost: text(values, 'xPost')
+      xPost: text(values, 'xPost'),
+      firstComment: text(values, 'firstComment')
     }, profile.id, profile.connectionId);
     clearDraft(clip);
     const refreshed = await refreshLibrary({ quiet: true });

@@ -19,7 +19,7 @@ from uuid import uuid4
 from clip_ai import (AUTO_CLIPS, LENGTHS, MAX_CLIPS, PROVIDERS, assert_source_can_fit, available_clis, chat,
                      cli_path, command_for, highlights, test_cli, write_captions, write_clip, write_seo)
 from finder import is_protected_source, reuse_license, seo_search_examples
-from playbook import prune_unsupported_tags
+from playbook import prune_unsupported_tags, sanitize_first_comment
 from generation_options import (FPS, MAX_BOTTOM_CROP, OVERLAY_HOLD_RATIO, auto_clips, content_options, manual_intervals,
                                 parse_options, trend_options, resolve_layout, spoken_groups, video_filter)
 from subtitle_render import write_caption_filter
@@ -358,7 +358,7 @@ def detect_framing(path, start, end):
         result = subprocess.run([
             sys.executable, str(Path(__file__).resolve().with_name("generation_options.py")),
             "--framing", str(path), str(start), str(end),
-        ], capture_output=True, encoding="utf-8", timeout=30, check=True)
+        ], capture_output=True, encoding="utf-8", timeout=60, check=True)
         data = json.loads(result.stdout)
         if isinstance(data, dict):
             return data.get("track"), float(data.get("letterbox") or 0.0), float(data.get("bottomCrop") or 0.0)
@@ -503,7 +503,6 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
         packaging["reviewIssues"] = [*(packaging.get("reviewIssues") or []), OVERLAY_ISSUE]
         fields = {**fields, "packaging": packaging}
     if source["url"]:
-        attribution = source["url"]
         if source.get("license"):
             attribution = (f'Original: {source["title"]} by {source["creator"]}\n'
                            f'Source: {source["url"]}\n'
@@ -511,7 +510,12 @@ def render(source, group, fields, clip_id, workdir, job_id, provider, seo_provid
                            'Changes: shortened and reframed vertically.')
             if subtitles != "off":
                 attribution += "\nRoman Hinglish captions added."
-        fields = {**fields, "description": fields["description"] + "\n\n" + attribution}
+        else:
+            # For non-CC clips, credit the comedian cleanly without pasting a competing YouTube link.
+            creator = (source.get("creator") or "").strip()
+            attribution = f"Credit: {creator}" if creator else ""
+        if attribution:
+            fields = {**fields, "description": fields["description"] + "\n\n" + attribution}
     meta = {
         "id": clip_id, "video": video.name, **fields, "creator": source["creator"],
         "durationSec": duration, "duration": f"{duration:.1f}s",
@@ -570,8 +574,10 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
             seo_source.update(title=info["title"], channel=info["creator"])
         recent_titles = options.get("recentTitles")
         recent_titles = [title[:100] for title in recent_titles[:10] if isinstance(title, str)] if fast and isinstance(recent_titles, list) else []
+        recent_comments = options.get("recentComments")
+        recent_comments = [comment[:180] for comment in recent_comments[:10] if isinstance(comment, str)] if fast and isinstance(recent_comments, list) else []
         seo_options = {"source": seo_source, "trend": trend, "autopilot": fast, "show_hook": show_hook,
-                       "recent_titles": recent_titles}
+                       "recent_titles": recent_titles, "recent_comments": recent_comments}
         print(f"Source loaded: {info['title']}", flush=True)
         intervals = None
         if mode == "auto":
@@ -615,10 +621,15 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
                 translated = write_captions(provider, group)
                 print(f"Writing SEO for clip {number} with {seo_label}...", flush=True)
                 fields = write_seo(seo_provider, group, niche, translated=translated, **seo_options)
+            speech_text = " ".join(text for _, _, text in translated)
+            fields = sanitize_first_comment(fields, seo_source, speech_text, recent_comments)
             if fast:
-                fields = prune_unsupported_tags(fields, seo_source, " ".join(text for _, _, text in translated))
+                fields = prune_unsupported_tags(fields, seo_source, speech_text)
                 recent_titles.insert(0, fields["title"])
                 del recent_titles[10:]
+                if fields.get("firstComment"):
+                    recent_comments.insert(0, fields["firstComment"])
+                    del recent_comments[10:]
             print(f"Rendering clip {number} of {len(cuts)}...", flush=True)
             outputs.append(render(info, translated, fields, f"clip_{job_id}_{number:02d}", workdir, job_id,
                                   provider, seo_provider, interval, layout, position, regions, subtitles,

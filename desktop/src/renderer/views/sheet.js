@@ -20,6 +20,7 @@ const FIELDS = [
   { name: 'title', label: 'Title', required: true, tag: 'input' },
   { name: 'description', label: 'Description', tag: 'textarea', rows: 5 },
   { name: 'tags', label: 'YouTube tags', tag: 'input', hint: 'Separate tags with commas.' },
+  { name: 'firstComment', label: 'First comment (YouTube)', tag: 'textarea', rows: 2, hint: 'Optional clip-specific question posted as the first YouTube comment.' },
   { name: 'xPost', label: 'Post for X', tag: 'textarea', rows: 3, hint: 'Uses the title and description when blank.' }
 ];
 const FIELD_NAMES = FIELDS.map(field => field.name);
@@ -74,7 +75,7 @@ const publishRuns = new Map();
 
 /* ───────── Pure helpers ───────── */
 
-const clipValues = clip => ({ title: clip.title || '', description: clip.description || '', tags: clip.tags || '', xPost: clip.xPost || '' });
+const clipValues = clip => ({ title: clip.title || '', description: clip.description || '', tags: clip.tags || '', firstComment: clip.firstComment || '', xPost: clip.xPost || '' });
 const isEdited = () => FIELD_NAMES.some(name => S.values[name] !== S.base[name]);
 const joinNames = names => new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(names);
 const connectedPlatforms = () => (Array.isArray(state.account?.platforms) ? state.account.platforms : []);

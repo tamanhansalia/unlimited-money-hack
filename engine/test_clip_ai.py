@@ -366,6 +366,44 @@ class ClipCopyTests(unittest.TestCase):
         self.assertEqual(fields["title"], "Gaadi ka 3 lakh hisaab")
         self.assertEqual(fields["packaging"]["reviewIssues"], [])
 
+    def test_first_comment_rewrites_generic_bait_and_sanitizes_unfixed_spam(self):
+        from playbook import sanitize_first_comment
+
+        draft = {
+            **self.metadata,
+            "description": "Gaadi ka hisaab aur twist sun kar sab has pade. Gaadi ka kharcha bhi badh gaya.",
+            "hookText": "Papa ne roka",
+            "searchOptions": ["gaadi ka twist", "gaadi ka kharcha"],
+            "firstComment": "Sabse funny line kaunsi lagi? Comment mein batao!",
+        }
+        revised = {
+            **draft,
+            "firstComment": "Gaadi ka kharcha dekh kar aap bhi plan badal dete kya?",
+        }
+        with patch("clip_ai.ask", side_effect=[draft, revised]) as ask:
+            fields = write_seo("codex", self.group, autopilot=True,
+                               recent_comments=["Old comment on another clip"])
+        self.assertEqual(ask.call_count, 2)
+        self.assertIn("Replace the generic firstComment", ask.call_args_list[1].args[1])
+        self.assertEqual(fields["firstComment"], revised["firstComment"])
+        self.assertEqual(fields["packaging"]["reviewIssues"], [])
+
+        # If a generic or duplicate firstComment still survives retry, sanitize_first_comment drops it instead of posting spam or holding the clip.
+        with patch("clip_ai.ask", side_effect=[draft, draft]):
+            stuck = write_seo("codex", self.group, autopilot=True)
+        self.assertTrue(any("firstComment" in issue for issue in stuck["packaging"]["reviewIssues"]))
+        cleaned = sanitize_first_comment(stuck, speech="Mujhe laga it was easy.")
+        self.assertEqual(cleaned["firstComment"], "")
+        self.assertEqual(cleaned["packaging"]["reviewIssues"], [])
+
+        # Repeating a recent pinned comment is also flagged and rewritten.
+        dup = {**revised}
+        fresh = {**revised, "firstComment": "Gaadi lene se pehle itna hisaab kaun lagata hai?"}
+        with patch("clip_ai.ask", side_effect=[dup, fresh]) as ask:
+            fields = write_seo("codex", self.group, autopilot=True, recent_comments=[revised["firstComment"]])
+        self.assertIn("distinct from recent Shorts", ask.call_args_list[1].args[1])
+        self.assertEqual(fields["firstComment"], fresh["firstComment"])
+
 
 if __name__ == "__main__":
     unittest.main()

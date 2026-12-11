@@ -6,8 +6,10 @@ from tempfile import TemporaryDirectory
 
 from autoclipper import load_source, probe, render, run_tool
 from clip_ai import length_spec
-from generation_options import (OVERLAY_HOLD_RATIO, _bottom_text_lines, _frame_letterbox_fraction, analyze_framing,
-                                auto_clips, bottom_overlay_ratio, manual_intervals, parse_options, video_filter)
+from generation_options import (OVERLAY_HOLD_RATIO, _bottom_text_lines, _detect_face_candidates,
+                                _detect_primary_face, _frame_letterbox_fraction, _smooth_face_track,
+                                analyze_framing, auto_clips, bottom_overlay_ratio, crop_expression,
+                                manual_intervals, parse_options, video_filter)
 
 
 class CutTests(unittest.TestCase):
@@ -212,5 +214,90 @@ class ExportTests(unittest.TestCase):
                     self.assertLessEqual(framing["bottomCrop"], 0.22)
                 else:
                     self.assertEqual(framing["bottomCrop"], 0.0)
+
+    def test_face_candidate_filter_rejects_audience_heads_and_non_skin_logos(self):
+        import numpy as np
+
+        class FakeDetector:
+            def __init__(self, rects):
+                self.rects = rects
+
+            def detectMultiScale3(self, image, **_kwargs):
+                return self.rects, [1] * len(self.rects), [2.5] * len(self.rects)
+
+        # 480x270 BGR frame: dark audience silhouette at bottom-left, gray logo at upper-left, warm skin stage face at right.
+        bgr = np.full((270, 480, 3), (45, 45, 45), dtype=np.uint8)
+        bgr[200:265, 30:110] = (12, 12, 12)       # dark audience head (cy > 0.65 and low luma)
+        bgr[40:100, 60:120] = (190, 190, 190)     # bright neutral-gray wall logo (no skin chroma)
+        bgr[40:100, 310:370] = (125, 155, 205)    # lit stage speaker face (warm BGR skin tone)
+        gray = bgr[:, :, 1].copy()
+
+        detector = FakeDetector([
+            (30, 200, 80, 65),   # audience head
+            (60, 40, 60, 60),    # bright non-skin logo
+            (310, 40, 60, 60),   # real stage speaker face (cx = 340/480 = 0.7083)
+        ])
+        cands = _detect_face_candidates(gray, [(detector, False, 5, 1.35)], bgr=bgr)
+        self.assertEqual(len(cands), 1)
+        self.assertAlmostEqual(cands[0]["cx"], 340 / 480, places=3)
+        face = _detect_primary_face(gray, [(detector, False, 5, 1.35)], bgr=bgr)
+        self.assertIsNotNone(face)
+        self.assertAlmostEqual(face[0], 340 / 480, places=3)
+
+    def test_smooth_face_track_drops_spikes_preserves_walks_and_snaps_across_scene_cuts(self):
+        # Single-frame outlier spike is dropped and stationary jitter collapses to median.
+        jitter = [(0.0, 0.50), (0.5, 0.51), (1.0, 0.12), (1.5, 0.50), (2.0, 0.52)]
+        locked = _smooth_face_track(jitter, 2.0)
+        self.assertEqual(len(locked), 2)
+        self.assertAlmostEqual(locked[0][1], 0.505, places=3)
+        self.assertAlmostEqual(locked[1][1], 0.505, places=3)
+
+        # Fast stage walk turnpoint is preserved by RDP simplification instead of smoothed away.
+        walk = [(0.0, 0.35), (1.0, 0.35), (2.0, 0.36), (3.0, 0.58), (4.0, 0.59), (5.0, 0.34)]
+        tracked = _smooth_face_track(walk, 5.0)
+        self.assertTrue(any(abs(t - 3.0) < 0.01 and x >= 0.56 for t, x in tracked), tracked)
+
+        # Hard camera cut holds the previous shot position right up to the cut, then snaps cleanly.
+        two_shot = [(0.0, 0.40), (1.0, 0.41), (2.0, 0.40), (2.5, 0.68), (3.5, 0.67), (4.5, 0.68)]
+        snapped = _smooth_face_track(two_shot, 4.5, cut_times=[2.5])
+        self.assertTrue(all(b[0] > a[0] for a, b in zip(snapped, snapped[1:])))
+        # Immediately before the cut (2.46s) stays near 0.40, then at 2.50s snaps to ~0.68.
+        pre_cut = [x for t, x in snapped if 2.3 < t < 2.5]
+        at_cut = [x for t, x in snapped if abs(t - 2.5) < 0.02]
+        self.assertTrue(pre_cut and pre_cut[-1] < 0.45, snapped)
+        self.assertTrue(at_cut and at_cut[0] > 0.64, snapped)
+        # Valid strictly-increasing crop expression compiles cleanly.
+        self.assertIn("if(lt(t,", crop_expression(snapped))
+
+    def test_render_credits_non_cc_without_competing_url_and_preserves_cc_attribution(self):
+        with TemporaryDirectory() as temp:
+            workdir = Path(temp)
+            media = workdir / "source.mp4"
+            run_tool([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=80x90:r=25",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                "-t", "4", "-c:v", "libx264", "-c:a", "aac", str(media),
+            ])
+            base_source = load_source(str(media), workdir)
+            group = [(0.5, 2.5, "Ek test line hai.")]
+
+            non_cc = {**base_source, "url": "https://www.youtube.com/watch?v=WZxkkRsVuIw",
+                      "title": "CTC nahi badh raha", "creator": "Rajat Chauhan", "license": ""}
+            _, non_cc_meta = render(non_cc, group, {"description": "Salary ki baat.", "firstComment": "Aapka kya scene hai?"},
+                                    "noncc", workdir, "test", "codex", "codex", (0.5, 2.5), "fit", 0.5, None, "off")
+            non_cc_data = json.loads(non_cc_meta.read_text(encoding="utf-8"))
+            self.assertIn("Credit: Rajat Chauhan", non_cc_data["description"])
+            self.assertNotIn("youtube.com/watch", non_cc_data["description"])
+            self.assertEqual(non_cc_data["sourceUrl"], non_cc["url"])
+            self.assertEqual(non_cc_data["firstComment"], "Aapka kya scene hai?")
+
+            cc = {**non_cc, "license": "https://creativecommons.org/licenses/by/3.0/"}
+            _, cc_meta = render(cc, group, {"description": "Salary ki baat."},
+                                "cc", workdir, "test", "codex", "codex", (0.5, 2.5), "fit", 0.5, None, "classic")
+            cc_data = json.loads(cc_meta.read_text(encoding="utf-8"))
+            self.assertIn("Source: https://www.youtube.com/watch?v=WZxkkRsVuIw", cc_data["description"])
+            self.assertIn("Creative Commons Attribution 3.0:", cc_data["description"])
+
+
 
 

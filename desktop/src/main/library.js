@@ -92,6 +92,7 @@ function toClip(status, id, stat, meta) {
     id, status, jobId: text(meta, 'jobId'),
     title: text(meta, 'title') || id, creator,
     hook: text(meta, 'hook'), description: text(meta, 'description'), xPost: text(meta, 'xPost'),
+    firstComment: text(meta, 'firstComment'),
     hookText: text(meta, 'hookText'), hookShown: meta.hookShown === true,
     subtitleStyle: text(meta, 'subtitleStyle'), layout: text(meta, 'layout'),
     tags: Array.isArray(meta.tags) ? meta.tags.filter(tag => typeof tag === 'string').join(', ') : text(meta, 'tags'),

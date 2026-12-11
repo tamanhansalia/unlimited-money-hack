@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from playbook import (AUTOPILOT_PACKAGING_RULES, PACKAGING_RULES, SHORTS_RULES, niche_rule,
+from playbook import (AUTOPILOT_PACKAGING_RULES, PACKAGING_RULES, SHORTS_RULES, first_comment_issues, niche_rule,
                       overused_formula, packaging_issues, pick_title, trend_rule)
 from skills import is_filler
 
@@ -492,7 +492,7 @@ def plain_text(value, name, limit):
     value = " ".join(unicodedata.normalize("NFC", value).split())
     if (any((c.isalnum() and not c.isascii() and "LATIN" not in unicodedata.name(c, "")) or
             unicodedata.category(c).startswith(("M", "C")) for c in value)
-            or re.search(r"[#<>{}`]|(?:^|\s)(?:title|description|tags|captions?|xPost)\s*:", value, re.I)):
+            or re.search(r"[#<>{}`]|(?:^|\s)(?:title|description|tags|captions?|xPost|firstComment)\s*:", value, re.I)):
         raise ValueError(f"Write {name} in Roman Hinglish with no markup, field labels or hashtags.")
     return value
 
@@ -518,7 +518,7 @@ def verify_language(provider, **samples):
 
 CAPTION_FIELDS = '"captions":[{"id":0,"text":"..."}]'
 SEO_FIELDS = ('"title":"...","titleOptions":["..."],"hookText":"...","searchQuery":"...","description":"...",'
-              '"tags":["..."],"xPost":"..."')
+              '"tags":["..."],"xPost":"...","firstComment":"..."')
 HINGLISH_INSTRUCTIONS = (
     'Write every field in natural conversational Hinglish in Latin letters. '
     'For Hindi or Urdu speech, romanize faithfully and retain spoken English words. For other languages, '
@@ -548,12 +548,14 @@ def clip_speech(group):
     return [{"id": i, "speech": speech} for i, (_, _, speech) in enumerate(group)]
 
 
-def seo_data(group, source, trend=None, recent_titles=(), search_examples=()):
+def seo_data(group, source, trend=None, recent_titles=(), search_examples=(), recent_comments=()):
     data = {"segments": clip_speech(group), "source": source or {}}
     if trend and trend.get("examples"):
         data["nicheOutliers"] = trend["examples"]
     if recent_titles:
         data["recentCampaignTitles"] = recent_titles
+    if recent_comments:
+        data["recentFirstComments"] = recent_comments
     if search_examples:
         data["youtubeSearchResults"] = search_examples
     return data
@@ -593,6 +595,9 @@ def validate_seo(result):
     for key, limit in (("hookText", 60), ("searchQuery", 100)):
         value = result.get(key)
         fields[key] = plain_text(value, key, limit) if isinstance(value, str) and value.strip() else ""
+    raw_comment = result.get("firstComment")
+    if isinstance(raw_comment, str) and raw_comment.strip():
+        fields["firstComment"] = plain_text(raw_comment, "firstComment", 180)
     # Alternatives are optional. One that breaks the format is dropped rather than costing a retry.
     for key, label, limit, count in (("titleOptions", "title", 100, 9),
                                      ("hookOptions", "hookText", 60, 4),
@@ -619,7 +624,7 @@ def write_captions(provider, group):
                       CAPTION_INSTRUCTIONS + PLAIN_TEXT_INSTRUCTIONS, clip_speech(group), validate)
 
 
-def seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples):
+def seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples, recent_comments=()):
     full_fields = ',"hookOptions":["..."],"searchOptions":["..."]' if autopilot else ""
     rules = PACKAGING_RULES + (AUTOPILOT_PACKAGING_RULES if autopilot else "Write four additional titleOptions. ")
     if recent_titles:
@@ -627,44 +632,59 @@ def seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_
         repeated = overused_formula(recent_titles) if autopilot else ""
         if repeated:
             rules += f'Recent Shorts already used the "{repeated}" title shape; vary the title formula when another strong option fits this clip. '
+    if recent_comments:
+        rules += "Use recentFirstComments as reference data to avoid repeating recent pinned comments. "
     if search_examples:
         rules += ("youtubeSearchResults are public titles related to the source. Use them for audience phrasing only "
                   "when they match this clip's transcript. Do not copy titles or infer search volume from the results. ")
     def select(fields, speech):
         return pick_title(fields, source=source, niche=niche, full=autopilot, require_hook=show_hook or not autopilot,
                           speech=" ".join(text for _, _, text in speech), spoken_opening=speech[0][2],
-                          recent_titles=recent_titles)
-    def review(fields):
+                          recent_titles=recent_titles, recent_comments=recent_comments)
+    def review(fields, speech=""):
         if autopilot:
             return fields["packaging"]["reviewIssues"]
-        return packaging_issues(fields, source=source)
+        return packaging_issues(fields, source=source) + first_comment_issues(
+            fields.get("firstComment", ""), fields, source=source, speech=speech, recent_comments=recent_comments
+        )
     return SEO_FIELDS + full_fields, rules + trend_rule(trend) + niche_rule(niche), select, review
 
 
 def write_seo(provider, group, niche="", *, source=None, trend=None, autopilot=False, show_hook=True, recent_titles=(),
-              translated=None, search_examples=()):
-    schema, rules, select, review = seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples)
+              translated=None, search_examples=(), recent_comments=()):
+    schema, rules, select, review = seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples,
+                                              recent_comments=recent_comments)
+    speech_text = " ".join(text for _, _, text in (translated or group))
     def validate(result):
         fields = validate_seo(result)
-        verify_language(provider, description=fields["description"], xPost=fields["xPost"])
+        samples = {"description": fields["description"], "xPost": fields["xPost"]}
+        if fields.get("firstComment"):
+            samples["firstComment"] = fields["firstComment"]
+        verify_language(provider, **samples)
         return select(fields, translated or group)
 
     return structured(provider, f'Return {{{schema}}}. ' + HINGLISH_INSTRUCTIONS + SEO_INSTRUCTIONS +
-                      rules + PLAIN_TEXT_INSTRUCTIONS, seo_data(group, source, trend, recent_titles, search_examples),
-                      validate, review=review)
+                      rules + PLAIN_TEXT_INSTRUCTIONS,
+                      seo_data(group, source, trend, recent_titles, search_examples, recent_comments=recent_comments),
+                      validate, review=lambda fields: review(fields, speech_text))
 
 
 def write_clip(provider, group, niche="", *, source=None, trend=None, autopilot=False, show_hook=True, recent_titles=(),
-               search_examples=()):
-    schema, rules, select, review = seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples)
+               search_examples=(), recent_comments=()):
+    schema, rules, select, review = seo_rules(source, niche, trend, autopilot, show_hook, recent_titles, search_examples,
+                                              recent_comments=recent_comments)
     def validate(result):
         translated = validate_captions(result, group)
         fields = validate_seo(result)
-        verify_language(provider, captions=" ".join(text for _, _, text in translated),
-                        description=fields["description"], xPost=fields["xPost"])
+        samples = {"captions": " ".join(text for _, _, text in translated),
+                   "description": fields["description"], "xPost": fields["xPost"]}
+        if fields.get("firstComment"):
+            samples["firstComment"] = fields["firstComment"]
+        verify_language(provider, **samples)
         return translated, select(fields, translated)
 
     return structured(provider, f'Return {{{CAPTION_FIELDS},{schema}}}. ' + HINGLISH_INSTRUCTIONS +
                       CAPTION_INSTRUCTIONS + SEO_INSTRUCTIONS + rules +
-                      PLAIN_TEXT_INSTRUCTIONS, seo_data(group, source, trend, recent_titles, search_examples), validate,
-                      review=lambda value: review(value[1]))
+                      PLAIN_TEXT_INSTRUCTIONS,
+                      seo_data(group, source, trend, recent_titles, search_examples, recent_comments=recent_comments),
+                      validate, review=lambda value: review(value[1], " ".join(text for _, _, text in value[0])))

@@ -3,7 +3,8 @@
 The rules are adapted from the YouTube agent skills by Jake Schincariol (MIT licence,
 https://github.com/jakeschincariol/youtube-agent-skill): yt-shorts (what makes a moment stand on its
 own), yt-package (title and on-screen text as one pairing, linted for truncation, vagueness and
-repetition) and yt-seo (the query a real viewer types). yt-viral's ranking lives in finder.py.
+repetition), yt-seo (the query a real viewer types), and yt-comment (short, voice-matched,
+clip-specific first comments instead of generic engagement bait). yt-viral's ranking lives in finder.py.
 
 The skills are written for a person in a chat. Here they are rewritten as prompt rules plus
 deterministic checks, so they work with every supported CLI and never wait for an answer. The skills'
@@ -38,6 +39,9 @@ PACKAGING_RULES = (
     "description: open with the setup in plain language and leave the payoff for the clip. tags: up to 8 relevant "
     "names, common alternate spellings or specific terms. titleOptions: distinct titles that pair with the on-screen "
     "hook, each following the title rules; lead with a name, number or concrete detail where the clip has one. "
+    "firstComment: one short conversational question (under 20 words, no emoji) tied to a concrete detail or "
+    "relatable choice from this clip's setup without spoiling the punchline—write a real question viewers want "
+    "to answer, never generic bait like 'Sabse funny line kaunsi lagi?' or 'Comment mein batao'. "
 )
 AUTOPILOT_PACKAGING_RULES = (
     "For this Autopilot Short, write nine additional distinct titleOptions and four additional hookOptions. "
@@ -50,12 +54,16 @@ AUTOPILOT_PACKAGING_RULES = (
     "performer or the comedy format in the title. Identify the format in the first sentence of the description. "
     "Use the transcript, credited names, and the title or first two description sentences for tags. Keep useful "
     "spelling variants, skip duplicates that only change punctuation, and omit broad tags like 'viral' and 'trending'. "
+    "Write a unique, clip-specific firstComment anchored to this bit's premise (under 20 words, no generic comment "
+    "bait, no punchline spoilers, and never repeat a recent comment). "
     "Write as a third-party narrator and keep creator credit factual. "
 )
 
 TITLE_DESKTOP = 60
 # yt-package's title.py flags on-screen text over four words: at feed size a fifth word is a grey smear.
 HOOK_WORDS = (2, 4)
+# yt-comment: keep comments under 30 words so a thread starts a conversation instead of a monologue.
+FIRST_COMMENT_MAX_WORDS = 30
 
 # English and common Roman Hindi function words. They do not count as the subject of a title.
 STOP = {
@@ -82,6 +90,19 @@ COMEDY_FORMAT = re.compile(r"\b(?:stand[ -]?up|crowd[ -]?work|comedy)\b", re.I)
 GENERIC_HOOKS = {
     "wait for it", "watch till the end", "watch till end", "end tak dekho", "aakhir tak dekho",
     "dekho kya hua", "guess what happened",
+}
+GENERIC_COMMENT_RE = re.compile(
+    r"\b(?:sabse funny line|comment mein (?:batao|likho|naam)|neeche batao|tag (?:ya|karo)|"
+    r"next kis comedian|punchline expected|haan ya naa|yes or no|relate kiya|did you relate|"
+    r"favou?rite part|best part|best line|what do you think|let me know|tell us in the comments|"
+    r"drop a comment|like and subscribe|subscribe karo)\b",
+    re.I,
+)
+COMMENT_FILLER = {
+    "aap", "aapka", "aapke", "aapki", "aapko", "aapne", "tum", "tumhe", "tumhara", "tumhari", "koi",
+    "kaisa", "kaisi", "laga", "lagi", "lage", "batao", "likho", "comment", "comments", "reply",
+    "bolna", "kya", "kabhi", "sach", "mein", "bhi", "hua", "hui", "hota", "hoti", "karo", "karna",
+    "hoge", "hoga", "hogi", "would", "ever", "really", "think", "feel", "agree",
 }
 
 
@@ -287,7 +308,46 @@ def overused_formula(recent_titles):
     return ""
 
 
-def pick_title(fields, *, source=None, niche="", speech="", full=False, require_hook=True, spoken_opening="", recent_titles=()):
+def first_comment_issues(comment, fields, *, source=None, speech="", recent_comments=()):
+    """yt-comment checks for an optional clip-specific first comment: concise, grounded, never generic bait."""
+    text = " ".join(str(comment or "").split())
+    if not text:
+        return []
+    issues = []
+    if len(text.split()) > FIRST_COMMENT_MAX_WORDS:
+        issues.append(f"Shorten firstComment to under {FIRST_COMMENT_MAX_WORDS} words.")
+    if GENERIC_COMMENT_RE.search(text):
+        issues.append("Replace the generic firstComment with a question tied to a specific detail in this clip.")
+    recent = {tuple(words(item)) for item in recent_comments if words(item)}
+    comment_words = tuple(words(text))
+    if comment_words and comment_words in recent:
+        issues.append("Write a fresh firstComment distinct from recent Shorts.")
+    source = source or {}
+    creators = search_words(source.get("channel") or "")
+    evidence = topic_words(" ".join([fields.get("title", ""), fields.get("description", ""), speech]), creators)
+    comment_topics = topic_words(text, creators) - COMMENT_FILLER
+    if evidence and not any(has_term(term, evidence) for term in comment_topics):
+        issues.append("Tie firstComment to a specific detail or situation from this clip instead of a generic prompt.")
+    return issues
+
+
+def sanitize_first_comment(fields, source=None, speech="", recent_comments=()):
+    """Never ship a generic or ungrounded firstComment, and never hold a strong clip over an optional comment."""
+    comment = fields.get("firstComment", "")
+    issues = first_comment_issues(comment, fields, source=source, speech=speech, recent_comments=recent_comments)
+    if not issues:
+        return fields
+    cleaned = {**fields, "firstComment": ""}
+    packaging = cleaned.get("packaging")
+    if isinstance(packaging, dict) and isinstance(packaging.get("reviewIssues"), list):
+        issue_set = set(issues)
+        remaining = [item for item in packaging["reviewIssues"] if item not in issue_set]
+        cleaned["packaging"] = {**packaging, "reviewIssues": remaining}
+    return cleaned
+
+
+def pick_title(fields, *, source=None, niche="", speech="", full=False, require_hook=True, spoken_opening="",
+               recent_titles=(), recent_comments=()):
     """Keep the title, from the CLI's title and titleOptions, with the fewest packaging issues and the best
     title.py score. Returns the fields with the winner as title, plus the scored alternatives for review."""
     options = list(dict.fromkeys([fields["title"], *fields.get("titleOptions", [])]))
@@ -326,5 +386,8 @@ def pick_title(fields, *, source=None, niche="", speech="", full=False, require_
         "alternatives": [{"title": option, "score": lint["score"]} for option, _, _, lint, _ in ranked[1:4]],
     }
     if full:
-        chosen["packaging"]["reviewIssues"] = issues + tag_issues(chosen, source, speech)
+        comment_problems = first_comment_issues(
+            chosen.get("firstComment", ""), chosen, source=source, speech=speech, recent_comments=recent_comments
+        )
+        chosen["packaging"]["reviewIssues"] = issues + tag_issues(chosen, source, speech) + comment_problems
     return chosen
