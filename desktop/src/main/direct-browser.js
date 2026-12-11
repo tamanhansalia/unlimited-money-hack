@@ -116,16 +116,40 @@ function createBskSession(scope, run) {
     if (waitMs > 0) await sleep(waitMs);
   }
 
-  async function evaluate(js) {
+  async function evaluate(js, { unverified = false, timeout = 30_000 } = {}) {
+    if (unverified) {
+      try {
+        const { stdout } = await run(['evaluate', '--scope', scope, '--unverified', js], { timeout });
+        return stdout.trim();
+      } catch (err) {
+        if (/control context|observation/i.test(err.message || '')) {
+          await sync();
+          const { stdout } = await run(['evaluate', '--scope', scope, '--unverified', js], { timeout });
+          return stdout.trim();
+        }
+        throw err;
+      }
+    }
     const s = await sync();
-    const { stdout } = await run(['evaluate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, js], { timeout: 30_000 });
+    const { stdout } = await run(['evaluate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, js], { timeout });
     return stdout.trim();
   }
 
   async function click(target, { waitMs = 900 } = {}) {
-    const s = await sync();
-    await run(['click', '--scope', scope, '--context', s.ctx, '--observation', s.obs, target], { timeout: 25_000 });
-    if (waitMs > 0) await sleep(waitMs);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const s = await sync();
+        await run(['click', '--scope', scope, '--context', s.ctx, '--observation', s.obs, target], { timeout: 25_000 });
+        if (waitMs > 0) await sleep(waitMs);
+        return;
+      } catch (err) {
+        if (attempt === 0 && /clock|actionable|observation/i.test(err.message || '')) {
+          await sleep(800);
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   async function fill(target, value, { waitMs = 400 } = {}) {
@@ -134,24 +158,67 @@ function createBskSession(scope, run) {
     if (waitMs > 0) await sleep(waitMs);
   }
 
-  async function uploadFile(selectorOrRef, filePath, { isRef = false } = {}) {
-    const s = await sync();
-    const args = ['upload', '--scope', scope, '--context', s.ctx, '--observation', s.obs, '--file', filePath];
-    if (isRef) args.push('--ref', selectorOrRef);
-    else args.push('--selector', selectorOrRef);
-    await run(args, { timeout: 180_000 });
+  async function attachFileViaDataTransfer(selector, filePath) {
+    const buf = await fs.promises.readFile(filePath);
+    const b64 = buf.toString('base64');
+    const CHUNK = 550 * 1024;
+    await sync();
+    await evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
+    for (let offset = 0; offset < b64.length; offset += CHUNK) {
+      const part = b64.slice(offset, offset + CHUNK);
+      await evaluate(`window.__2pxChunks.push(${JSON.stringify(part)}); window.__2pxChunks.length`, { unverified: true });
+    }
+    const filename = path.basename(filePath);
+    const attached = await evaluate(`(() => {
+      const joined = (window.__2pxChunks || []).join('');
+      window.__2pxChunks = null;
+      const bin = atob(joined);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const fileObj = new File([bytes], ${JSON.stringify(filename)}, { type: 'video/mp4' });
+      const dt = new DataTransfer();
+      dt.items.add(fileObj);
+      const input = document.querySelector(${JSON.stringify(selector)});
+      if (!input) return 'NO_INPUT';
+      input.files = dt.files;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'OK:' + fileObj.size;
+    })()`, { timeout: 60_000 });
+    if (!attached.startsWith('OK:')) {
+      throw new Error(`Could not attach video file to upload input (${attached || 'missing input'}).`);
+    }
   }
 
-  async function findRef(pattern) {
+  async function uploadFile(selectorOrRef, filePath, { isRef = false, fallbackSelector = '' } = {}) {
+    if (!isRef) {
+      await attachFileViaDataTransfer(selectorOrRef, filePath);
+      return;
+    }
+    const s = await sync();
+    try {
+      await run(['upload', '--scope', scope, '--context', s.ctx, '--observation', s.obs, '--file', filePath, '--ref', selectorOrRef], { timeout: 180_000 });
+    } catch (err) {
+      if (/Not allowed|could not attach|file drop/i.test(err.message || '')) {
+        await sync();
+        await attachFileViaDataTransfer(fallbackSelector || 'input[type="file"]', filePath);
+        return;
+      }
+      throw err;
+    }
+  }
+
+  async function findRef(pattern, { last = false } = {}) {
     const s = await sync();
     const text = s?.observation?.text || '';
     const re = pattern instanceof RegExp ? pattern : new RegExp(pattern, 'i');
+    const matches = [];
     for (const line of text.split('\n')) {
       if (!re.test(line)) continue;
       const match = /@e\d+/.exec(line);
-      if (match) return match[0];
+      if (match) matches.push(match[0]);
     }
-    return null;
+    return matches.length ? (last ? matches.at(-1) : matches[0]) : null;
   }
 
   async function waitFor(checkFn, { timeoutMs = 45_000, intervalMs = 1500, label = 'page element' } = {}) {
@@ -180,6 +247,7 @@ async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 25
   try {
     return await fn(session);
   } finally {
+    await session.evaluate('window.onbeforeunload = null; "ok"', { unverified: true, timeout: 5_000 }).catch(() => {});
     await run(['close', '--scope', scope], { timeout: 15_000 }).catch(() => {});
   }
 }
@@ -249,9 +317,12 @@ async function verifyBrowser({
         const href = location.href;
         const url = new URL(href);
         const assetId = url.searchParams.get('asset_id') || '';
-        const text = (document.body.innerText || '').slice(0, 600);
+        const text = (document.body.innerText || '').slice(0, 800);
         const loggedOut = /\\/login|checkpoint/i.test(href) || /Log in to Facebook|Create new account/i.test(text);
-        return JSON.stringify({ href, assetId, loggedOut, title: document.title || '' });
+        const lines = text.split('\\n').map(s => s.replace(/\\u200b/g, '').trim()).filter(Boolean);
+        const postToIdx = lines.lastIndexOf('Post to');
+        const pageName = postToIdx >= 0 && lines[postToIdx + 1] && lines[postToIdx + 1].length <= 80 ? lines[postToIdx + 1] : '';
+        return JSON.stringify({ href, assetId, loggedOut, pageName, title: document.title || '' });
       })()`);
       return JSON.parse(raw);
     });
@@ -261,7 +332,8 @@ async function verifyBrowser({
     detectedFacebookPageId = fb.assetId || detectedFacebookPageId || 'default';
     platforms.push('facebook');
     accounts.facebook = 'browser-fb:' + detectedFacebookPageId;
-    destinations.facebook = (detectedFacebookPageId !== 'default' ? `Page ${detectedFacebookPageId}` : 'Facebook Reels') + ` (${resolvedBrowser})`;
+    const fbLabel = fb.pageName || (detectedFacebookPageId !== 'default' ? `Page ${detectedFacebookPageId}` : 'Facebook Reels');
+    destinations.facebook = `${fbLabel} (${resolvedBrowser})`;
   }
 
   return {
@@ -281,7 +353,9 @@ async function verifyBrowser({
 function formatLocalSchedule(isoDate) {
   const dt = new Date(isoDate);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const studioDate = `${months[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
+  const fullDate = `${dt.getDate()} ${fullMonths[dt.getMonth()]} ${dt.getFullYear()}`;
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
   const yyyy = dt.getFullYear();
@@ -295,11 +369,30 @@ function formatLocalSchedule(isoDate) {
   const ampm = h24 >= 12 ? 'PM' : 'AM';
   return {
     studioDate,
+    fullDate,
     usDate: `${mm}/${dd}/${yyyy}`,
+    euDate: `${dd}/${mm}/${yyyy}`,
     isoDay: `${yyyy}-${mm}-${dd}`,
+    hour24: hh24,
+    hour12: String(h12),
+    minute: mStr,
+    ampm,
     time24: `${hh24}:${mStr}`,
     time12: `${h12}:${mStr} ${ampm}`
   };
+}
+
+async function resolvePlaylistTitle(playlistId) {
+  if (!playlistId) return '';
+  try {
+    const url = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/playlist?list=${playlistId}`)}&format=json`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return typeof data?.title === 'string' ? data.title.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 async function publishYoutubeViaBrowser({
@@ -309,6 +402,7 @@ async function publishYoutubeViaBrowser({
   const studioUrl = YT_CHANNEL_ID.test(youtubeChannelId || '')
     ? `https://studio.youtube.com/channel/${youtubeChannelId}`
     : 'https://studio.youtube.com/';
+  const playlistTitle = playlistId ? await resolvePlaylistTitle(playlistId) : '';
 
   return withBskSession({ browser, url: studioUrl, run, waitMs: 3000 }, async bsk => {
     const href = await bsk.evaluate('location.href');
@@ -322,18 +416,24 @@ async function publishYoutubeViaBrowser({
     await bsk.click(createRef, { waitMs: 900 });
     const uploadMenuRef = await bsk.findRef(/menuitem "Upload videos"/i);
     if (uploadMenuRef) await bsk.click(uploadMenuRef, { waitMs: 1200 });
+    else {
+      await bsk.evaluate(`(() => {
+        const item = [...document.querySelectorAll('tp-yt-paper-item, [role="menuitem"]')].find(el => /Upload videos/i.test(el.innerText || ''));
+        if (item) item.click();
+        return 'ok';
+      })()`);
+      await sleep(1200);
+    }
 
-    // 2. Upload local MP4 through Studio's native file input.
+    // 2. Upload local MP4 through Studio's file input (with fast DataTransfer for Chrome 158+).
     await bsk.uploadFile('input[type="file"][name="Filedata"], ytcp-uploads-file-picker input[type="file"], input[type="file"]', file);
 
-    // 3. Wait for Details dialog + assigned video ID.
+    // 3. Wait for Details form + assigned video ID (works for both modal and full-page Video Details).
     const videoId = await bsk.waitFor(async () => {
       const raw = await bsk.evaluate(`(() => {
-        const dialog = document.querySelector('ytcp-uploads-dialog');
-        if (!dialog) return '';
-        const titleBox = dialog.querySelector('#title-textarea #textbox');
+        const titleBox = document.querySelector('#title-textarea #textbox');
         if (!titleBox) return '';
-        const link = dialog.querySelector('a[href*="youtu.be/"], a[href*="youtube.com/shorts/"], a[href*="youtube.com/watch"]');
+        const link = document.querySelector('a[href*="youtu.be/"], a[href*="youtube.com/shorts/"], a[href*="youtube.com/watch"]');
         const href = link ? link.getAttribute('href') || '' : '';
         const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/);
         return m ? m[1] : 'READY';
@@ -341,168 +441,246 @@ async function publishYoutubeViaBrowser({
       return raw || null;
     }, { timeoutMs: 60_000, intervalMs: 1500, label: 'YouTube Studio upload dialog' });
 
-    // 4. Fill Title & Description natively inside Studio's contenteditable boxes.
+    // 4. Fill Title & Description natively inside Studio's contenteditable boxes and verify they took effect.
     const cleanTitle = String(title || '').trim().slice(0, 100);
     const cleanDesc = String(description || '').trim().slice(0, 5000);
     await bsk.evaluate(`((titleVal, descVal) => {
       const setBox = (sel, val) => {
         const el = document.querySelector(sel);
         if (!el) return false;
+        el.scrollIntoView({ block: 'center' });
         el.focus();
-        document.execCommand('selectAll', false, null);
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const selObj = window.getSelection();
+        selObj.removeAllRanges();
+        selObj.addRange(range);
         document.execCommand('insertText', false, val);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        if ((el.innerText || '').trim() !== val.trim()) {
+          el.textContent = val;
+        }
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: val }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.blur();
         return true;
       };
-      setBox('ytcp-uploads-dialog #title-textarea #textbox', ${JSON.stringify(cleanTitle)});
-      setBox('ytcp-uploads-dialog #description-textarea #textbox', ${JSON.stringify(cleanDesc)});
+      setBox('#title-textarea #textbox', ${JSON.stringify(cleanTitle)});
+      setBox('#description-textarea #textbox', ${JSON.stringify(cleanDesc)});
       return 'ok';
     })()`);
-    await sleep(800);
+    await sleep(1000);
 
-    // 5. Audience: Not made for kids.
-    const notForKidsRef = await bsk.findRef(/radio "No, it['’]s not made for kids"/i);
-    if (notForKidsRef) await bsk.click(notForKidsRef, { waitMs: 500 });
-    else {
-      await bsk.evaluate(`(() => {
-        const rb = document.querySelector('tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]');
-        if (rb) rb.click();
-        return 'ok';
-      })()`);
-      await sleep(500);
+    // 5. Optional: Add to Playlist via VOM clicks (scroll into view -> Select playlists -> playlist button -> Done).
+    if (playlistId) {
+      await bsk.evaluate(`document.querySelector('ytcp-video-metadata-playlists')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+      await sleep(400);
+      const plTriggerRef = await bsk.findRef(/button "Select playlists"/i);
+      if (plTriggerRef) {
+        await bsk.click(plTriggerRef, { waitMs: 1100 });
+        let targetBtnRef = null;
+        if (playlistTitle) {
+          const escaped = playlistTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          targetBtnRef = await bsk.findRef(new RegExp(`button "${escaped}"`, 'i'), { last: true });
+        }
+        if (!targetBtnRef) {
+          targetBtnRef = await bsk.findRef(/checkbox "[^"]+"/i);
+        }
+        if (targetBtnRef) await bsk.click(targetBtnRef, { waitMs: 500 }).catch(() => {});
+        const plDoneRef = await bsk.findRef(/button "Done"/i);
+        if (plDoneRef) await bsk.click(plDoneRef, { waitMs: 800 });
+      }
     }
 
-    // 6. Optional: Tags & Category under "Show more".
+    // 6. Audience: ensure "No, it's not made for kids" is checked.
+    await bsk.evaluate(`(() => {
+      const rb = document.querySelector('tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]');
+      if (rb && rb.getAttribute('aria-checked') !== 'true') {
+        rb.scrollIntoView({ block: 'center' });
+        rb.click();
+      }
+      return 'ok';
+    })()`);
+    await sleep(500);
+
+    // 7. Tags & Category under "Show more" / "Show advanced settings".
     if (tags.length || (categoryId && YOUTUBE_CATEGORY_NAMES[categoryId])) {
-      const showMoreRef = await bsk.findRef(/button "Show more"/i);
-      if (showMoreRef) await bsk.click(showMoreRef, { waitMs: 900 });
+      await bsk.evaluate(`(() => {
+        const btn = document.querySelector('#toggle-button button, #toggle-button');
+        if (btn) {
+          btn.scrollIntoView({ block: 'center' });
+          btn.click();
+        }
+        return 'ok';
+      })()`);
+      await sleep(1000);
       if (tags.length) {
-        const tagLine = tags.join(', ');
-        await bsk.evaluate(`((tagText) => {
-          const input = document.querySelector('ytcp-uploads-dialog #tags-container input#text-input, ytcp-uploads-dialog ytcp-chip-bar input');
+        await bsk.evaluate(`((tagList) => {
+          const input = document.querySelector('#tags-container input#text-input, ytcp-chip-bar input');
           if (!input) return 'no-tag-input';
-          input.focus();
-          input.value = tagText;
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-          return 'ok';
-        })(${JSON.stringify(tagLine)})`);
-        await sleep(500);
+          input.scrollIntoView({ block: 'center' });
+          for (const rawTag of tagList) {
+            const tag = String(rawTag || '').trim();
+            if (!tag) continue;
+            input.focus();
+            input.value = tag;
+            input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', keyCode: 188, which: 188, bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          }
+          input.blur();
+          return 'ok:' + tagList.length;
+        })(${JSON.stringify(tags)})`);
+        await sleep(600);
       }
       const catName = YOUTUBE_CATEGORY_NAMES[categoryId];
       if (catName) {
-        await bsk.evaluate(`((wanted) => {
-          const cat = document.querySelector('ytcp-uploads-dialog #category ytcp-dropdown-trigger');
-          if (cat && !cat.innerText.includes(wanted)) cat.click();
-          return 'ok';
+        const needsCatChange = await bsk.evaluate(`((wanted) => {
+          const cat = document.querySelector('#category ytcp-dropdown-trigger');
+          if (!cat) return 'missing';
+          const txt = (cat.innerText || '').trim().toLowerCase();
+          if (txt.includes(wanted.toLowerCase())) return 'already';
+          cat.scrollIntoView({ block: 'center' });
+          cat.click();
+          return 'opened';
         })(${JSON.stringify(catName)})`);
-        await sleep(500);
-        const catItem = await bsk.findRef(new RegExp(`"${catName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`, 'i'));
-        if (catItem) await bsk.click(catItem, { waitMs: 400 });
+        if (needsCatChange === 'opened') {
+          await sleep(700);
+          await bsk.evaluate(`((wanted) => {
+            const items = [...document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu tp-yt-paper-item')];
+            const hit = items.find(el => (el.innerText || '').trim().toLowerCase() === wanted.toLowerCase());
+            if (hit) hit.click();
+            return hit ? 'set' : 'not-found';
+          })(${JSON.stringify(catName)})`);
+          await sleep(500);
+        }
       }
     }
 
-    // 7. Optional: Add to Playlist if playlistId is set (best-effort; match by first/only playlist or ID).
-    if (playlistId) {
-      await bsk.evaluate(`(() => {
-        const trigger = document.querySelector('ytcp-uploads-dialog ytcp-video-metadata-playlists ytcp-dropdown-trigger');
-        if (trigger) trigger.click();
-        return 'ok';
-      })()`);
-      await sleep(700);
-      await bsk.evaluate(`((wantedId) => {
-        const dlg = document.querySelector('ytcp-playlist-dialog');
-        if (!dlg) return 'none';
-        const items = [...dlg.querySelectorAll('ytcp-checkbox-group ytcp-checkbox-lit, li')];
-        const target = items.find(el => (el.innerHTML || '').includes(wantedId)) || (items.length === 1 ? items[0] : null);
-        if (target) target.click();
-        const done = dlg.querySelector('.done-button, ytcp-button[label="Done"]');
-        if (done) done.click();
-        return 'ok';
-      })(${JSON.stringify(playlistId)})`);
-      await sleep(500);
+    // 8. Scroll back to top of details page, save draft if present, then open Review and publish -> Visibility tab.
+    await bsk.evaluate(`(() => {
+      const target = document.querySelector('#review-and-publish, #save, #step-badge-3');
+      if (target) target.scrollIntoView({ block: 'center' });
+      else window.scrollTo(0, 0);
+      return 'ok';
+    })()`, { unverified: true });
+    await sleep(400);
+    const saveDraftRef = await bsk.findRef(/button "Save draft"/i);
+    if (saveDraftRef) await bsk.click(saveDraftRef, { waitMs: 1600 }).catch(() => {});
+    const reviewRef = await bsk.findRef(/button "Review and publish"/i);
+    if (reviewRef) await bsk.click(reviewRef, { waitMs: 1800 });
+
+    const visTabRef = await bsk.findRef(/tab "Visibility"/i);
+    if (visTabRef) {
+      await bsk.click(visTabRef, { waitMs: 1000 });
+    } else {
+      for (let step = 0; step < 3; step++) {
+        const nextRef = await bsk.findRef(/button "Next"/i);
+        if (nextRef) await bsk.click(nextRef, { waitMs: 900 });
+        else break;
+      }
     }
 
-    // 8. Step forward to Visibility (Details -> Video elements -> Checks -> Visibility).
-    for (let step = 0; step < 3; step++) {
-      const nextRef = await bsk.findRef(/button "Next"/i);
-      if (nextRef) await bsk.click(nextRef, { waitMs: 900 });
-      else break;
-    }
-
-    // 9. Set Public or Schedule.
+    // 9. Set Public or Schedule (handles both 2026 expandable Schedule section and classic Schedule radio).
     if (scheduleDate) {
       const sched = formatLocalSchedule(scheduleDate);
-      const schedRef = await bsk.findRef(/radio "Schedule"|button "Schedule"/i);
-      if (schedRef) await bsk.click(schedRef, { waitMs: 800 });
+      const expandRef = await bsk.findRef(/button "Click to expand"|radio "Schedule"/i);
+      if (expandRef) await bsk.click(expandRef, { waitMs: 1000 });
       else {
-        await bsk.evaluate(`(() => { const el = document.querySelector('#schedule-radio-button'); if (el) el.click(); return 'ok'; })()`);
-        await sleep(800);
+        await bsk.evaluate(`(() => { const el = document.querySelector('#second-container-expand-button button, #schedule-radio-button'); if (el) { el.scrollIntoView({ block: 'center' }); el.click(); } return 'ok'; })()`, { unverified: true });
+        await sleep(1000);
       }
-      await bsk.evaluate(`((dateStr, timeStr) => {
-        const dateBtn = document.querySelector('#datepicker-trigger');
-        if (dateBtn) dateBtn.click();
-        return 'ok';
-      })(${JSON.stringify(sched.studioDate)}, ${JSON.stringify(sched.time24)})`);
-      await sleep(500);
-      await bsk.evaluate(`((dateStr, timeStr) => {
-        const setInput = (sel, val) => {
-          const inp = document.querySelector(sel);
-          if (!inp) return false;
-          inp.focus();
-          inp.value = val;
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
-          inp.blur();
-          return true;
-        };
-        setInput('ytcp-date-picker input', dateStr);
-        setInput('#time-of-day-container input', timeStr);
-        return 'ok';
-      })(${JSON.stringify(sched.studioDate)}, ${JSON.stringify(sched.time24)})`);
+
+      // Open datepicker via VOM ref and enter exact studioDate ("Dec 11, 2026")
+      await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+      await sleep(300);
+      const dpRef = await bsk.findRef(/button "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+, \d{4}"/i, { last: true });
+      if (dpRef) await bsk.click(dpRef, { waitMs: 700 });
+      else {
+        await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.click(); 'ok'`, { unverified: true });
+        await sleep(700);
+      }
+      await bsk.evaluate(`((dateStr) => {
+        const inp = document.querySelector('ytcp-date-picker input');
+        if (!inp) return 'no-date-inp';
+        inp.focus();
+        inp.select();
+        inp.value = dateStr;
+        inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        inp.blur();
+        return 'ok:' + inp.value;
+      })(${JSON.stringify(sched.studioDate)})`, { unverified: true });
+      await sleep(800);
+
+      // Set time in 12-hour format ("7:00 PM") inside #time-of-day-container input + pick matching dropdown item
+      await bsk.evaluate(`((timeStr) => {
+        const inp = document.querySelector('#time-of-day-container input');
+        if (!inp) return 'no-time-inp';
+        inp.scrollIntoView({ block: 'center' });
+        inp.click();
+        inp.focus();
+        inp.select();
+        inp.value = timeStr;
+        inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        return 'ok:' + inp.value;
+      })(${JSON.stringify(sched.time12)})`, { unverified: true });
+      await sleep(600);
+      await bsk.evaluate(`((timeStr) => {
+        const norm = s => String(s || '').replace(/\\s+/g, ' ').trim().toUpperCase();
+        const items = [...document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu tp-yt-paper-item')];
+        const hit = items.find(el => norm(el.innerText) === norm(timeStr));
+        if (hit) { hit.scrollIntoView({ block: 'center' }); hit.click(); return 'picked'; }
+        return 'typed';
+      })(${JSON.stringify(sched.time12)})`, { unverified: true });
       await sleep(800);
     } else {
       const pubRef = await bsk.findRef(/radio "Public"/i);
-      if (pubRef) await bsk.click(pubRef, { waitMs: 600 });
+      if (pubRef) await bsk.click(pubRef, { waitMs: 700 });
       else {
-        await bsk.evaluate(`(() => { const el = document.querySelector('tp-yt-paper-radio-button[name="PUBLIC"]'); if (el) el.click(); return 'ok'; })()`);
-        await sleep(600);
+        await bsk.evaluate(`(() => { const el = document.querySelector('tp-yt-paper-radio-button[name="PUBLIC"]'); if (el) { el.scrollIntoView({ block: 'center' }); el.click(); } return 'ok'; })()`, { unverified: true });
+        await sleep(700);
       }
     }
 
-    // 10. Capture final video ID before clicking Publish / Schedule, wait until upload finishes.
+    // 10. Capture final video ID before clicking Publish / Schedule, wait until upload & checks finish.
     const finalVideoId = await bsk.waitFor(async () => {
       const raw = await bsk.evaluate(`(() => {
-        const dialog = document.querySelector('ytcp-uploads-dialog');
-        if (!dialog) return '';
-        const done = dialog.querySelector('#done-button');
+        const done = document.querySelector('#done-button');
         if (!done || done.hasAttribute('disabled') || done.getAttribute('aria-disabled') === 'true') return '';
-        const link = dialog.querySelector('a[href*="youtu.be/"], a[href*="youtube.com/shorts/"], a[href*="youtube.com/watch"]');
+        const txt = document.body.innerText || '';
+        if (/Uploading \\d+%/i.test(txt)) return '';
+        const link = document.querySelector('a[href*="youtu.be/"], a[href*="youtube.com/shorts/"], a[href*="youtube.com/watch"]');
         const href = link ? link.getAttribute('href') || '' : '';
         const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/);
         return m ? m[1] : 'DONE_READY';
-      })()`);
+      })()`, { unverified: true });
       return raw || null;
     }, { timeoutMs: 120_000, intervalMs: 2000, label: 'YouTube upload processing to finish' });
 
     const doneRef = await bsk.findRef(scheduleDate ? /button "Schedule"/i : /button "Publish"/i);
-    if (doneRef) await bsk.click(doneRef, { waitMs: 2500 });
+    if (doneRef) await bsk.click(doneRef, { waitMs: 3000 });
     else {
-      await bsk.evaluate(`(() => { const d = document.querySelector('#done-button'); if (d) d.click(); return 'ok'; })()`);
-      await sleep(2500);
+      await bsk.evaluate(`(document.querySelector('#done-button button') || document.querySelector('#done-button'))?.click(); 'ok'`, { unverified: true });
+      await sleep(3000);
     }
 
-    // Wait for published/scheduled confirmation dialog.
+    // Wait for published/scheduled confirmation (popup dialog OR 2026 Studio closing wizard back to /edit or /videos).
     const confirmedId = await bsk.waitFor(async () => {
       const raw = await bsk.evaluate(`(() => {
         const txt = document.body.innerText || '';
-        const ok = /Video published|Video scheduled|Shorts published|Video will be made public/i.test(txt);
-        const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"]');
+        const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
+        const wizardClosed = !document.querySelector('#done-button') && !/Review and publish/i.test(txt) && (/Undo changes/i.test(txt) || /\\/videos\\//i.test(location.href));
+        const ok = hasDialogConfirm || wizardClosed;
+        const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
         const href = link ? link.getAttribute('href') || '' : '';
-        const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/);
-        if (m) return m[1];
+        const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/) || location.href.match(/\\/video\\/([\\w-]{11})/);
+        if (ok && m) return m[1];
         return ok ? 'CONFIRMED' : '';
-      })()`);
+      })()`, { unverified: true });
       return raw || null;
     }, { timeoutMs: 45_000, intervalMs: 1500, label: 'YouTube publish confirmation' });
 
@@ -576,24 +754,77 @@ async function publishFacebookViaBrowser({
       throw new Error(`Facebook / Meta Business Suite is signed out in browser “${browser}”. Sign in at business.facebook.com and retry.`);
     }
 
-    // 1. Upload MP4 via native file input (Meta Business Suite mounts an input[type=file] for Add video).
-    const hasFileInput = await bsk.evaluate(`document.querySelector('input[type="file"]') ? 'yes' : ''`);
-    if (!hasFileInput) {
-      const addBtn = await bsk.findRef(/button "Add video"|button "Upload video"/i);
-      if (addBtn) await bsk.click(addBtn, { waitMs: 1000 });
-    }
-    await bsk.uploadFile('input[type="file"]', file);
+    // Dismiss promotional mobile-app QR dialog if Meta Business Suite displays one.
+    const promoDone = await bsk.findRef(/button "Done"/i);
+    if (promoDone) await bsk.click(promoDone, { waitMs: 800 }).catch(() => {});
 
-    // 2. Fill Reel caption / description.
-    const caption = [String(title || '').trim(), String(description || '').trim()].filter(Boolean).join('\n\n').slice(0, 2200);
+    // 1. Stream local MP4 into page memory and intercept Meta Business Suite's dynamic input[type=file].click().
+    const buf = await fs.promises.readFile(file);
+    const b64 = buf.toString('base64');
+    const CHUNK = 550 * 1024;
+    await bsk.sync();
+    await bsk.evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
+    for (let offset = 0; offset < b64.length; offset += CHUNK) {
+      await bsk.evaluate(`window.__2pxChunks.push(${JSON.stringify(b64.slice(offset, offset + CHUNK))}); window.__2pxChunks.length`, { unverified: true });
+    }
+    const hookState = await bsk.evaluate(`(() => {
+      const joined = (window.__2pxChunks || []).join('');
+      window.__2pxChunks = null;
+      const bin = atob(joined);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const fileObj = new File([bytes], ${JSON.stringify(path.basename(file))}, { type: 'video/mp4' });
+      const existing = document.querySelector('input[type="file"]');
+      if (existing) {
+        const dt = new DataTransfer();
+        dt.items.add(fileObj);
+        existing.files = dt.files;
+        existing.dispatchEvent(new Event('input', { bubbles: true }));
+        existing.dispatchEvent(new Event('change', { bubbles: true }));
+        return 'DIRECT';
+      }
+      window.__2pxFile = fileObj;
+      window.__2pxAttached = false;
+      const origClick = HTMLInputElement.prototype.click;
+      window.__2pxOrigClick = origClick;
+      HTMLInputElement.prototype.click = function(...args) {
+        if (this.type === 'file' && window.__2pxFile) {
+          HTMLInputElement.prototype.click = origClick;
+          const dt = new DataTransfer();
+          dt.items.add(window.__2pxFile);
+          window.__2pxFile = null;
+          Object.defineProperty(this, 'files', { value: dt.files, configurable: true });
+          this.dispatchEvent(new Event('input', { bubbles: true }));
+          this.dispatchEvent(new Event('change', { bubbles: true }));
+          window.__2pxAttached = true;
+          return;
+        }
+        return origClick.apply(this, args);
+      };
+      return 'HOOKED';
+    })()`, { unverified: true, timeout: 60_000 });
+
+    if (hookState === 'HOOKED') {
+      const addBtn = await bsk.findRef(/button "Add video"|button "Upload video"/i);
+      if (!addBtn) throw new Error('Could not find the Add video button in Meta Business Suite.');
+      await bsk.click(addBtn, { waitMs: 2200 });
+      await bsk.evaluate(`if (window.__2pxOrigClick) HTMLInputElement.prototype.click = window.__2pxOrigClick; 'ok'`, { unverified: true });
+      const attached = await bsk.evaluate(`window.__2pxAttached ? 'yes' : ''`, { unverified: true });
+      if (!attached) throw new Error('Meta Business Suite did not accept the video file.');
+    }
+
+    // 2. Fill Reel caption / description (with #reels hashtags if not already present).
+    const baseCaption = [String(title || '').trim(), String(description || '').trim()].filter(Boolean).join('\n\n');
+    const caption = (/#reels\b/i.test(baseCaption) ? baseCaption : `${baseCaption}\n\n#reels #hindicomedy #standupcomedy`).slice(0, 2200);
     await bsk.waitFor(async () => {
-      const ok = await bsk.evaluate(`document.querySelector('[contenteditable="true"][role="textbox"], textarea') ? 'ready' : ''`);
+      const ok = await bsk.evaluate(`document.querySelector('[contenteditable="true"][role="textbox"], textarea') ? 'ready' : ''`, { unverified: true });
       return ok || null;
     }, { timeoutMs: 45_000, intervalMs: 1500, label: 'Facebook Reel caption editor' });
 
     await bsk.evaluate(`((text) => {
       const el = document.querySelector('[contenteditable="true"][role="textbox"], textarea');
       if (!el) return 'none';
+      el.scrollIntoView({ block: 'center' });
       el.focus();
       if (el.tagName === 'TEXTAREA') {
         el.value = text;
@@ -601,59 +832,113 @@ async function publishFacebookViaBrowser({
       } else {
         document.execCommand('selectAll', false, null);
         document.execCommand('insertText', false, text);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
       }
       return 'ok';
-    })(${JSON.stringify(caption)})`);
+    })(${JSON.stringify(caption)})`, { unverified: true });
     await sleep(800);
 
-    // 3. Advance to Share / Schedule step (Create -> Edit -> Share).
+    // 3. Wait until video finishes uploading so "Next" becomes enabled, then step Create -> Edit -> Share.
+    await bsk.waitFor(async () => {
+      const ok = await bsk.evaluate(`(() => {
+        const b = [...document.querySelectorAll('[role="button"], button')].find(x => /^Next$/i.test((x.innerText || '').trim()));
+        return b && b.getAttribute('aria-disabled') !== 'true' && !b.hasAttribute('disabled') ? 'ready' : '';
+      })()`, { unverified: true });
+      return ok || null;
+    }, { timeoutMs: 120_000, intervalMs: 2000, label: 'Facebook Reel video upload' });
+
     for (let step = 0; step < 2; step++) {
-      const nextRef = await bsk.findRef(/button "Next"/i);
-      if (!nextRef) break;
-      await bsk.click(nextRef, { waitMs: 1400 });
+      const clicked = await bsk.evaluate(`(() => {
+        const b = [...document.querySelectorAll('[role="button"], button')].find(x => /^Next$/i.test((x.innerText || '').trim()) && x.getAttribute('aria-disabled') !== 'true');
+        if (!b) return '';
+        b.scrollIntoView({ block: 'center' });
+        b.click();
+        return 'ok';
+      })()`, { unverified: true });
+      if (!clicked) break;
+      await sleep(2200);
     }
 
-    // 4. Wait until video upload completes so Share / Schedule button is enabled.
+    // 4. Select Schedule or Share now, set date/time via native keyboard fill (so React spinbuttons commit), and submit.
     if (scheduleDate) {
       const sched = formatLocalSchedule(scheduleDate);
-      const schedTab = await bsk.findRef(/radio "Schedule"|button "Schedule"/i);
-      if (schedTab) await bsk.click(schedTab, { waitMs: 800 });
-      await bsk.evaluate(`((dateStr, timeStr) => {
-        const inputs = [...document.querySelectorAll('input')];
-        const dateInp = inputs.find(i => /date|mm\\/dd|dd\\/mm/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
-        const timeInp = inputs.find(i => /time|hh:mm/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
-        const setVal = (inp, val) => {
-          if (!inp) return;
-          inp.focus();
-          inp.value = val;
-          inp.dispatchEvent(new Event('input', { bubbles: true }));
-          inp.dispatchEvent(new Event('change', { bubbles: true }));
-          inp.blur();
-        };
-        setVal(dateInp, dateStr);
-        setVal(timeInp, timeStr);
-        return 'ok';
-      })(${JSON.stringify(sched.usDate)}, ${JSON.stringify(sched.time12)})`);
+      await bsk.evaluate(`(() => {
+        const el = [...document.querySelectorAll('[role="button"], button, [role="radio"]')].find(x => /^Schedule$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
+        if (el) { el.scrollIntoView({ block: 'center' }); el.click(); return 'ok'; }
+        return 'none';
+      })()`, { unverified: true });
+      await sleep(1200);
+
+      const datePlaceholder = await bsk.evaluate(`(() => {
+        const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+        if (inp) inp.scrollIntoView({ block: 'center' });
+        return (inp?.placeholder || '').toLowerCase();
+      })()`, { unverified: true });
+      const dateVal = datePlaceholder.startsWith('dd') ? sched.euDate
+        : datePlaceholder.startsWith('mm') ? sched.usDate : sched.fullDate;
+
+      const dateRef = await bsk.findRef(/textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+      if (dateRef) await bsk.fill(dateRef, dateVal, { waitMs: 500 }).catch(() => {});
+
+      const sSched = await bsk.sync();
+      const spinRefs = (sSched?.observation?.text || '').split('\n')
+        .filter(l => /spinbutton/i.test(l))
+        .map(l => /@e\d+/.exec(l)?.[0])
+        .filter(Boolean);
+      const meridiemRef = await bsk.findRef(/spinbutton "meridiem"|textbox "meridiem"|combobox "meridiem"/i);
+      const hoursRef = (await bsk.findRef(/spinbutton "hours"|textbox "hours"/i)) || spinRefs[0] || null;
+      const minsRef = (await bsk.findRef(/spinbutton "minutes"|textbox "minutes"/i)) || spinRefs[1] || null;
+      if (hoursRef) await bsk.fill(hoursRef, meridiemRef ? sched.hour12 : sched.hour24, { waitMs: 400 }).catch(() => {});
+      if (minsRef) await bsk.fill(minsRef, sched.minute, { waitMs: 400 }).catch(() => {});
+      if (meridiemRef) await bsk.fill(meridiemRef, sched.ampm, { waitMs: 400 }).catch(() => {});
       await sleep(800);
     } else {
-      const shareNow = await bsk.findRef(/radio "Share now"/i);
-      if (shareNow) await bsk.click(shareNow, { waitMs: 600 });
+      await bsk.evaluate(`(() => {
+        const el = [...document.querySelectorAll('[role="button"], button, [role="radio"]')].find(x => /^Share now$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
+        if (el) { el.scrollIntoView({ block: 'center' }); el.click(); }
+        return 'ok';
+      })()`, { unverified: true });
+      await sleep(800);
     }
 
-    const submitPattern = scheduleDate ? /button "Schedule"/i : /button "Share"|button "Publish"/i;
-    const submitRef = await bsk.waitFor(async () => {
-      const s = await bsk.sync();
-      const text = s?.observation?.text || '';
-      for (const line of text.split('\n')) {
-        if (!submitPattern.test(line) || /\[disabled\]/i.test(line)) continue;
-        const m = /@e\d+/.exec(line);
-        if (m) return m[0];
-      }
-      return null;
+    const submitWord = scheduleDate ? 'Schedule' : 'Share';
+    await bsk.waitFor(async () => {
+      const ok = await bsk.evaluate(`((word) => {
+        const matches = [...document.querySelectorAll('[role="button"], button')].filter(x =>
+          new RegExp('^' + word + '$', 'i').test((x.innerText || '').trim()) &&
+          x.offsetParent !== null &&
+          x.getAttribute('aria-disabled') !== 'true' &&
+          !x.hasAttribute('disabled')
+        );
+        return matches.length ? 'ready' : '';
+      })(${JSON.stringify(submitWord)})`, { unverified: true });
+      return ok || null;
     }, { timeoutMs: 120_000, intervalMs: 2000, label: 'Facebook Reel publish button' });
 
-    await bsk.click(submitRef, { waitMs: 3000 });
+    // Click the LAST matching button (the footer CTA next to "Back", not the scheduling-option card).
+    await bsk.evaluate(`((word) => {
+      const matches = [...document.querySelectorAll('[role="button"], button')].filter(x =>
+        new RegExp('^' + word + '$', 'i').test((x.innerText || '').trim()) &&
+        x.offsetParent !== null &&
+        x.getAttribute('aria-disabled') !== 'true' &&
+        !x.hasAttribute('disabled')
+      );
+      const btn = matches.at(-1);
+      if (btn) { btn.scrollIntoView({ block: 'center' }); btn.click(); return 'clicked'; }
+      return 'none';
+    })(${JSON.stringify(submitWord)})`, { unverified: true });
+
+    // Wait for Meta Business Suite to accept and leave reels_composer (or show confirmation).
+    await bsk.waitFor(async () => {
+      const state = await bsk.evaluate(`(() => {
+        if (!/reels_composer/i.test(location.href)) return 'REDIRECTED';
+        const txt = document.body.innerText || '';
+        if (/has been scheduled|Reel scheduled|Your reel is being processed|Your reel has been shared|View in Planner/i.test(txt)) return 'CONFIRMED';
+        return '';
+      })()`, { unverified: true });
+      return state || null;
+    }, { timeoutMs: 45_000, intervalMs: 2000, label: 'Facebook Reel confirmation' });
+
     return {
       id: 'fb-' + randomUUID().slice(0, 12),
       status: scheduleDate ? 'scheduled' : 'published',
