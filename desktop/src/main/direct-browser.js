@@ -130,9 +130,18 @@ function createBskSession(scope, run) {
         throw err;
       }
     }
-    const s = await sync();
-    const { stdout } = await run(['evaluate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, js], { timeout });
-    return stdout.trim();
+    try {
+      const s = await sync();
+      const { stdout } = await run(['evaluate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, js], { timeout });
+      return stdout.trim();
+    } catch (err) {
+      if (/explicit current observation|strict observation changed|control context/i.test(err.message || '')) {
+        await sync();
+        const { stdout } = await run(['evaluate', '--scope', scope, '--unverified', js], { timeout });
+        return stdout.trim();
+      }
+      throw err;
+    }
   }
 
   async function click(target, { waitMs = 900 } = {}) {
@@ -584,6 +593,8 @@ async function publishYoutubeViaBrowser({
     // 9. Set Public or Schedule (handles both 2026 expandable Schedule section and classic Schedule radio).
     if (scheduleDate) {
       const sched = formatLocalSchedule(scheduleDate);
+      await bsk.evaluate(`document.querySelector('#second-container-expand-button, #schedule-radio-button')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+      await sleep(300);
       const expandRef = await bsk.findRef(/button "Click to expand"|radio "Schedule"/i);
       if (expandRef) await bsk.click(expandRef, { waitMs: 1000 });
       else {
@@ -647,33 +658,44 @@ async function publishYoutubeViaBrowser({
     }
 
     // 10. Capture final video ID before clicking Publish / Schedule, wait until upload & checks finish.
+    const waitStart = Date.now();
     const finalVideoId = await bsk.waitFor(async () => {
-      const raw = await bsk.evaluate(`(() => {
+      const waitedMs = Date.now() - waitStart;
+      const raw = await bsk.evaluate(`((waited, isSched) => {
         const done = document.querySelector('#done-button');
         if (!done || done.hasAttribute('disabled') || done.getAttribute('aria-disabled') === 'true') return '';
+        const doneTxt = (done.innerText || '').trim();
+        if (isSched && !/Schedule/i.test(doneTxt)) return '';
         const txt = document.body.innerText || '';
         if (/Uploading \\d+%/i.test(txt)) return '';
+        // Give YouTube checks up to 35s to finish cleanly so "still checking" dialog does not interrupt scheduling.
+        if (waited < 35000 && /Checking/i.test(txt) && !/Checks complete/i.test(txt)) return '';
         const link = document.querySelector('a[href*="youtu.be/"], a[href*="youtube.com/shorts/"], a[href*="youtube.com/watch"]');
         const href = link ? link.getAttribute('href') || '' : '';
         const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/);
         return m ? m[1] : 'DONE_READY';
-      })()`, { unverified: true });
+      })(${waitedMs}, ${Boolean(scheduleDate)})`, { unverified: true });
       return raw || null;
     }, { timeoutMs: 120_000, intervalMs: 2000, label: 'YouTube upload processing to finish' });
 
     const doneRef = await bsk.findRef(scheduleDate ? /button "Schedule"/i : /button "Publish"/i);
-    if (doneRef) await bsk.click(doneRef, { waitMs: 3000 });
+    if (doneRef) await bsk.click(doneRef, { waitMs: 2000 });
     else {
       await bsk.evaluate(`(document.querySelector('#done-button button') || document.querySelector('#done-button'))?.click(); 'ok'`, { unverified: true });
-      await sleep(3000);
+      await sleep(2000);
     }
 
-    // Wait for published/scheduled confirmation (popup dialog OR 2026 Studio closing wizard back to /edit or /videos).
+    // If YouTube shows a "still checking" interstitial ("Schedule anyway" / "Publish anyway"), confirm it.
+    const anywayRef = await bsk.findRef(/button "(Schedule|Publish) anyway"/i);
+    if (anywayRef) await bsk.click(anywayRef, { waitMs: 2500 }).catch(() => {});
+
+    // Wait for published/scheduled confirmation (popup dialog OR 2026 Studio closing wizard back to /edit, /videos, or dashboard).
     const confirmedId = await bsk.waitFor(async () => {
       const raw = await bsk.evaluate(`(() => {
         const txt = document.body.innerText || '';
         const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
-        const wizardClosed = !document.querySelector('#done-button') && !/Review and publish/i.test(txt) && (/Undo changes/i.test(txt) || /\\/videos\\//i.test(location.href));
+        const wizardClosed = !document.querySelector('#done-button') && !/Review and publish/i.test(txt) &&
+          (/Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/videos\\//i.test(location.href));
         const ok = hasDialogConfirm || wizardClosed;
         const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
         const href = link ? link.getAttribute('href') || '' : '';

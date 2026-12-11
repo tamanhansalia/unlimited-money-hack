@@ -381,6 +381,7 @@ class FinderTests(unittest.TestCase):
         self.assertFalse(finder.is_protected_source("Are You an Asli Hindu? | Stand-up Comedy by Harshit Mahawar", "Harshit Mahawar"))
         self.assertTrue(finder.is_reaction_video("Engineering Stand Up Comedy by @AnubhavSinghBassi Reaction", "Hindi stand up"))
         self.assertTrue(finder.is_reaction_video("DELHI, MUMBAI & RICH PEOPLE | ABHISHEK UPMANYU", "Hindi stand up", "OUR STUPID REACTIONS"))
+        self.assertTrue(finder.is_reaction_video("Aakash Gupta Stand Up Comedy", "Hindi stand up", "Iman & Moazzam Reacts"))
         self.assertFalse(finder.is_reaction_video("Engineering Stand Up Comedy Reaction", "stand up reaction"))
         self.assertFalse(finder.query_matches_title(
             "Hindi crowd work stand up", "MoJo Brookzz Had This Crowd in Tears | 30 Minutes", "All About Chelbe"

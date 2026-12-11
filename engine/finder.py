@@ -71,7 +71,7 @@ OTT_DESCRIPTION_RE = re.compile(
     rf"|(?:©|copyright)\s*(?:\d{{4}}\s*)?(?:{OTT_BRANDS}|{STUDIO_NETWORKS})\b)",
     re.I,
 )
-REACTION_RE = re.compile(r"\breactions?\b", re.I)
+REACTION_RE = re.compile(r"\breact(?:s|ing|ions?)?\b", re.I)
 CREDIT_BY_RE = re.compile(
     r"(?:\b(?:by|ft\.?|feat\.?)\s+@?([A-Za-z][A-Za-z0-9_.'-]*(?:\s+[A-Za-z][A-Za-z0-9_.'-]*){0,2}))"
     r"|(?:^|[\s|:\-])([A-Za-z][A-Za-z0-9_.-]*(?:\s+[A-Za-z][A-Za-z0-9_.-]*)?)'s\b",
