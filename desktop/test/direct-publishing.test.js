@@ -233,7 +233,7 @@ test('Direct API connects YouTube + Facebook together, encrypts secrets, and pub
 
   assert.match(result.message, /Published directly via API to youtube, facebook\./);
   assert.equal(log.ytUploads, 1);
-  assert.equal(log.ytInit[0].snippet.categoryId, '23');
+  assert.equal(log.ytInit[0].snippet.categoryId, '24');
   assert.match(log.ytInit[0].snippet.description, /#shorts #hindicomedy #standupcomedy/);
   assert.equal(log.ytInit[0].status.selfDeclaredMadeForKids, false);
   assert.equal(log.ytPlaylists.length, 1);
@@ -531,7 +531,7 @@ test('Direct Browser profile publishes to YouTube + Facebook, lists jobs, and ca
   assert.match(res.message, /Scheduled directly via browser for youtube, facebook\./);
   assert.equal(calls.yt.length, 1);
   assert.equal(calls.yt[0].browser, 'ATX');
-  assert.equal(calls.yt[0].categoryId, '23');
+  assert.equal(calls.yt[0].categoryId, '24');
   assert.match(calls.yt[0].description, /#shorts #hindicomedy #standupcomedy/);
   assert.equal(calls.fb.length, 1);
   assert.equal(calls.fb[0].facebookPageId, FB_PAGE_ID);

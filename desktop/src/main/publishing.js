@@ -29,7 +29,7 @@ const X_LIMIT = 280;
 const YOUTUBE_TAGS = 500;
 const YOUTUBE_CATEGORY_IDS = new Set(['1', '2', '10', '15', '17', '19', '20', '22', '23', '24', '25', '26', '27', '28', '29']);
 const YOUTUBE_CATEGORY_RULES = [
-  ['23', /\b(comedy|comedian|stand[\s-]?up|crowd[\s-]?work|jokes?|funny|humou?r|roast|skits?|memes?|satire|parody|comic|mimicry)\b/i],
+  ['24', /\b(entertainment|comedy|comedian|stand[\s-]?up|crowd[\s-]?work|jokes?|funny|humou?r|roast|skits?|memes?|satire|parody|comic|mimicry|podcasts?|celebrity|interviews?|talk show|reaction)\b/i],
   ['20', /\b(gaming|gamer|gameplay|esports|minecraft|valorant|fortnite|pubg|bgmi|gta|playstation|xbox|nintendo|twitch)\b/i],
   ['10', /\b(music|songs?|singer|rapper|hip[\s-]?hop|guitar|piano|concert|lyrics|remix)\b/i],
   ['17', /\b(sports?|cricket|football|soccer|basketball|nba|ipl|ufc|mma|boxing|tennis|fitness|workout|gym)\b/i],
@@ -40,8 +40,7 @@ const YOUTUBE_CATEGORY_RULES = [
   ['19', /\b(travel|vlogs?|backpacking|tourism)\b/i],
   ['2', /\b(cars?|supercars?|motorcycles?|automotive|automobile)\b/i],
   ['15', /\b(pets?|dogs?|cats?|puppy|kitten|wildlife|animals?)\b/i],
-  ['1', /\b(movies?|cinema|anime|animation|trailers?|bollywood|hollywood)\b/i],
-  ['24', /\b(entertainment|podcasts?|celebrity|interviews?|talk show|reaction)\b/i]
+  ['1', /\b(movies?|cinema|anime|animation|trailers?|bollywood|hollywood)\b/i]
 ];
 const LEGACY_MESSAGE = 'This profile was set up for Ayrshare. Add a Zernio API key to it in Publishing to keep using it.';
 // Accepted on Zernio's side: published now, scheduled for later, or still uploading to the platform.
@@ -1112,7 +1111,7 @@ function createPublishing({
               post = await directBrowser.publishFacebookViaBrowser({
                 browser: resolved.browserConfig.browser,
                 facebookPageId: resolved.browserConfig.facebookPageId,
-                file, title, description: fbDesc, scheduleDate
+                file, title, description: fbDesc, tags: youtubeTags(details?.tags), scheduleDate
               });
             }
           } else {

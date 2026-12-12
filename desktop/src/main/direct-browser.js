@@ -325,7 +325,7 @@ async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 25
         if (await tryWakeChromeProfile(browser, run)) continue;
         throw new Error(`Chrome profile “${browser}” is not connected to BrowserSkill. Open your “${browser}” Chrome window and retry.`);
       }
-      if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed/i.test(msg)) {
+      if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed|main page failed to load/i.test(msg)) {
         await sleep(1200);
         continue;
       }
@@ -876,7 +876,7 @@ async function publishYoutubeViaBrowser({
 /* ───────── Native Facebook Reels Upload (Meta Business Suite) via BrowserSkill ───────── */
 
 async function publishFacebookViaBrowser({
-  browser, facebookPageId = '', file, title, description, scheduleDate = null, run = defaultRunner()
+  browser, facebookPageId = '', file, title, description, tags = [], scheduleDate = null, run = defaultRunner()
 }) {
   const composerUrl = facebookPageId
     ? `https://business.facebook.com/latest/reels_composer?asset_id=${encodeURIComponent(facebookPageId)}`
@@ -951,36 +951,56 @@ async function publishFacebookViaBrowser({
       if (!attached) throw new Error('Meta Business Suite did not accept the video file.');
     }
 
-    // 2. Fill Reel caption / description (with #reels hashtags if not already present).
+    // 2. Fill Reel caption / description via real CDP input (Meta Lexical ignores synthetic JS paste events).
     const baseCaption = [String(title || '').trim(), String(description || '').trim()].filter(Boolean).join('\n\n');
-    const caption = (/#reels\b/i.test(baseCaption) ? baseCaption : `${baseCaption}\n\n#reels #hindicomedy #standupcomedy`).slice(0, 2200);
+    const caption = (/#reels\b/i.test(baseCaption) ? baseCaption : `${baseCaption}\n\n#reels #entertainment #hindicomedy #standupcomedy`).slice(0, 2200);
     await bsk.waitFor(async () => {
       const ok = await bsk.evaluate(`document.querySelector('[contenteditable="true"][role="textbox"], textarea') ? 'ready' : ''`, { unverified: true });
       return ok || null;
     }, { timeoutMs: 45_000, intervalMs: 1500, label: 'Facebook Reel caption editor' });
 
-    await bsk.evaluate(`((text) => {
-      const el = document.querySelector('[contenteditable="true"][role="textbox"], textarea');
-      if (!el) return 'none';
-      el.scrollIntoView({ block: 'center' });
-      el.focus();
-      if (el.tagName === 'TEXTAREA') {
-        el.value = text;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      } else {
-        // Meta Business Suite uses Lexical: ClipboardEvent('paste') reliably updates Lexical state.
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-        if (!(el.innerText || '').trim()) {
+    await bsk.evaluate(`document.querySelector('[contenteditable="true"][role="textbox"], textarea')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+    await sleep(400);
+    const capRef = await bsk.findRef(/textbox "Write in the dialogue box|textbox "Describe your reel|textbox .*post/i);
+    if (capRef) {
+      await bsk.click(capRef, { waitMs: 350 }).catch(() => {});
+      await bsk.fill(capRef, caption, { waitMs: 600, noClear: true }).catch(() => {});
+    }
+    const filledLen = Number(await bsk.evaluate(`(document.querySelector('[contenteditable="true"][role="textbox"], textarea')?.innerText || document.querySelector('textarea')?.value || '').trim().length`, { unverified: true })) || 0;
+    if (!filledLen) {
+      await bsk.evaluate(`((text) => {
+        const el = document.querySelector('[contenteditable="true"][role="textbox"], textarea');
+        if (!el) return 'none';
+        el.scrollIntoView({ block: 'center' });
+        el.focus();
+        if (el.tagName === 'TEXTAREA') {
+          el.value = text;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
           document.execCommand('selectAll', false, null);
           document.execCommand('insertText', false, text);
           el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
         }
+        return 'ok';
+      })(${JSON.stringify(caption)})`, { unverified: true });
+      await sleep(600);
+    }
+
+    // 2b. Optional: Add up to 5 discovery Tags into Meta's Tags combobox so Facebook indexes the topic.
+    const cleanTags = (Array.isArray(tags) ? tags : []).map(t => String(t || '').trim()).filter(Boolean).slice(0, 5);
+    if (cleanTags.length) {
+      await bsk.evaluate(`document.querySelector('input[placeholder*="keywords" i], [role="combobox"][aria-label="Tags"]')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+      await sleep(300);
+      const tagsRef = await bsk.findRef(/combobox "Tags"/i);
+      if (tagsRef) {
+        for (const tag of cleanTags) {
+          await bsk.click(tagsRef, { waitMs: 250 }).catch(() => {});
+          await bsk.fill(tagsRef, tag, { waitMs: 250, noClear: true }).catch(() => {});
+          await bsk.press('Enter', { waitMs: 250 }).catch(() => {});
+        }
       }
-      return 'ok:' + (el.innerText || el.value || '').length;
-    })(${JSON.stringify(caption)})`, { unverified: true });
-    await sleep(800);
+    }
+    await sleep(600);
 
     // 3. Wait until video finishes uploading so "Next" becomes enabled, then step Create -> Edit -> Share.
     await bsk.waitFor(async () => {
@@ -989,7 +1009,7 @@ async function publishFacebookViaBrowser({
         return b && b.getAttribute('aria-disabled') !== 'true' && !b.hasAttribute('disabled') ? 'ready' : '';
       })()`, { unverified: true });
       return ok || null;
-    }, { timeoutMs: 120_000, intervalMs: 2000, label: 'Facebook Reel video upload' });
+    }, { timeoutMs: 240_000, intervalMs: 2000, label: 'Facebook Reel video upload' });
 
     for (let step = 0; step < 2; step++) {
       const clicked = await bsk.evaluate(`(() => {
