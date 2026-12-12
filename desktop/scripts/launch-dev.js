@@ -213,7 +213,9 @@ function main() {
   const executable = resolveElectronExecutable({ electronExe, desktopRoot, pkg });
   const args = [desktopRoot, ...process.argv.slice(2)];
 
-  const child = spawn(executable, args, { cwd: desktopRoot, stdio: 'inherit', windowsHide: false });
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const child = spawn(executable, args, { cwd: desktopRoot, env, stdio: 'inherit', windowsHide: false });
   let closed = false;
   child.on('error', error => {
     console.error(`Could not start ${executable}: ${error.message}`);

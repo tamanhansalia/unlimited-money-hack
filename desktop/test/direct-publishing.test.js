@@ -453,6 +453,22 @@ test('Direct Browser verifyBrowser connects YouTube + Facebook and always closes
   );
   assert.equal(scopesOpened.length, 3);
   assert.deepEqual(scopesClosed, scopesOpened);
+
+  // Verify transient `shared page control or observation changed` on `bsk open` retries cleanly and closes failed scope.
+  let openAttempts = 0;
+  const flakyOpenRun = async args => {
+    if (args[0] === 'open' && ++openAttempts === 1) {
+      scopesOpened.push(args[args.indexOf('--scope') + 1]);
+      throw new Error('error: shared page control or observation changed (The initial task tab changed; synchronize before acting)');
+    }
+    return mockRun(args);
+  };
+  const recovered = await directBrowser.verifyBrowser({
+    browser: 'ATX', enableYoutube: true, enableFacebook: false, run: flakyOpenRun
+  });
+  assert.equal(recovered.youtubeChannelId, YT_CHANNEL_ID);
+  assert.equal(openAttempts, 2);
+  assert.deepEqual(scopesClosed, scopesOpened);
 });
 
 test('Direct Browser profile publishes to YouTube + Facebook, lists jobs, and cancels scheduled YouTube posts', async t => {

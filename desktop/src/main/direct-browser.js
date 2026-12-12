@@ -3,7 +3,7 @@
 // - YouTube Studio native Shorts upload, scheduling, category/tags/playlist, firstComment, and cancel
 // - Meta Business Suite native Facebook Reels upload and scheduling
 
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -161,10 +161,30 @@ function createBskSession(scope, run) {
     }
   }
 
-  async function fill(target, value, { waitMs = 400 } = {}) {
+  async function fill(target, value, { waitMs = 400, noClear = false } = {}) {
     const s = await sync();
-    await run(['fill', '--scope', scope, '--context', s.ctx, '--observation', s.obs, target, String(value)], { timeout: 25_000 });
+    const args = ['fill', '--scope', scope, '--context', s.ctx, '--observation', s.obs];
+    if (noClear) args.push('--no-clear');
+    args.push('--value', String(value), target);
+    await run(args, { timeout: 25_000 });
     if (waitMs > 0) await sleep(waitMs);
+  }
+
+  async function press(key, { waitMs = 100 } = {}) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const s = await sync();
+        await run(['press', '--scope', scope, '--context', s.ctx, '--observation', s.obs, String(key)], { timeout: 15_000 });
+        if (waitMs > 0) await sleep(waitMs);
+        return;
+      } catch (err) {
+        if (attempt < 2 && /observation|control context|clock/i.test(err.message || '')) {
+          await sleep(350);
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   async function attachFileViaDataTransfer(selector, filePath) {
@@ -245,12 +265,76 @@ function createBskSession(scope, run) {
     throw new Error(`Timed out waiting for ${label}${lastError ? ` (${lastError.message})` : ''}.`);
   }
 
-  return { sync, nav, evaluate, click, fill, uploadFile, findRef, waitFor };
+  return { sync, nav, evaluate, click, fill, press, uploadFile, findRef, waitFor };
+}
+
+async function tryWakeChromeProfile(browserLabel, run) {
+  if (process.platform !== 'darwin' || !browserLabel) return false;
+  const chromeBin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const localState = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State');
+  if (!fs.existsSync(chromeBin) || !fs.existsSync(localState)) return false;
+  let profileDir = '';
+  try {
+    const data = JSON.parse(fs.readFileSync(localState, 'utf8'));
+    const cache = data?.profile?.info_cache || {};
+    const wanted = String(browserLabel).trim().toLowerCase();
+    for (const [dir, meta] of Object.entries(cache)) {
+      if (String(meta?.name || '').trim().toLowerCase() === wanted) {
+        profileDir = dir;
+        break;
+      }
+    }
+  } catch {
+    return false;
+  }
+  if (!profileDir) return false;
+  try {
+    const child = spawn(chromeBin, [`--profile-directory=${profileDir}`, 'about:blank'], {
+      detached: true, stdio: 'ignore'
+    });
+    child.unref();
+  } catch {
+    return false;
+  }
+  const deadline = Date.now() + 9000;
+  while (Date.now() < deadline) {
+    await sleep(1000);
+    try {
+      const connected = await listBrowsers({ run });
+      if (connected.some(item => item.label.toLowerCase() === browserLabel.toLowerCase() || item.instance.toLowerCase() === browserLabel.toLowerCase())) {
+        return true;
+      }
+    } catch { /* keep waiting */ }
+  }
+  return false;
 }
 
 async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 2500 }, fn) {
-  const scope = '2px-' + randomUUID().slice(0, 8);
-  await run(['open', '--browser', browser, '--scope', scope, '--wait-until', 'load', '--timeout-ms', '30000', url], { timeout: 45_000 });
+  let scope = '';
+  let wokeProfile = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    scope = '2px-' + randomUUID().slice(0, 8);
+    try {
+      await run(['open', '--browser', browser, '--scope', scope, '--wait-until', 'load', '--timeout-ms', '30000', url], { timeout: 45_000 });
+      break;
+    } catch (err) {
+      await run(['close', '--scope', scope], { timeout: 15_000 }).catch(() => {});
+      const msg = err.message || '';
+      if (!wokeProfile && /requested resource does not exist/i.test(msg)) {
+        wokeProfile = true;
+        if (await tryWakeChromeProfile(browser, run)) continue;
+        throw new Error(`Chrome profile “${browser}” is not connected to BrowserSkill. Open your “${browser}” Chrome window and retry.`);
+      }
+      if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed/i.test(msg)) {
+        await sleep(1200);
+        continue;
+      }
+      if (/requested resource does not exist/i.test(msg)) {
+        throw new Error(`Chrome profile “${browser}” is not connected to BrowserSkill. Open your “${browser}” Chrome window and retry.`);
+      }
+      throw err;
+    }
+  }
   if (waitMs > 0) await sleep(waitMs);
   const session = createBskSession(scope, run);
   try {
@@ -575,9 +659,41 @@ async function publishYoutubeViaBrowser({
     })()`, { unverified: true });
     await sleep(400);
     const saveDraftRef = await bsk.findRef(/button "Save draft"/i);
-    if (saveDraftRef) await bsk.click(saveDraftRef, { waitMs: 1600 }).catch(() => {});
-    const reviewRef = await bsk.findRef(/button "Review and publish"/i);
-    if (reviewRef) await bsk.click(reviewRef, { waitMs: 1800 });
+    if (saveDraftRef) {
+      await bsk.click(saveDraftRef, { waitMs: 1200 }).catch(() => {});
+      await bsk.waitFor(async () => {
+        const ready = await bsk.evaluate(`(() => {
+          const rev = document.querySelector('#review-and-publish');
+          if (!rev) return 'no-rev';
+          return rev.hasAttribute('disabled') || rev.getAttribute('aria-disabled') === 'true' ? '' : 'ready';
+        })()`, { unverified: true });
+        return ready || null;
+      }, { timeoutMs: 15_000, intervalMs: 700, label: 'Review and publish button' }).catch(() => {});
+    }
+    for (let openTry = 0; openTry < 3; openTry++) {
+      const hasDone = await bsk.evaluate(`(() => {
+        const d = document.querySelector('#done-button');
+        return d && d.offsetParent !== null ? 'yes' : '';
+      })()`, { unverified: true });
+      if (hasDone === 'yes') break;
+      const reviewRef = await bsk.findRef(/button "Review and publish"/i);
+      if (reviewRef) {
+        await bsk.click(reviewRef, { waitMs: 1800 }).catch(() => {});
+      } else {
+        await bsk.evaluate(`(() => {
+          const btn = document.querySelector('#review-and-publish button, #review-and-publish');
+          if (btn) { btn.scrollIntoView({ block: 'center' }); btn.click(); return 'clicked'; }
+          return '';
+        })()`, { unverified: true });
+        await sleep(1800);
+      }
+      const opened = await bsk.evaluate(`(() => {
+        const d = document.querySelector('#done-button');
+        return d && d.offsetParent !== null ? 'yes' : '';
+      })()`, { unverified: true });
+      if (opened === 'yes') break;
+      await sleep(1200);
+    }
 
     const visTabRef = await bsk.findRef(/tab "Visibility"/i);
     if (visTabRef) {
@@ -852,11 +968,17 @@ async function publishFacebookViaBrowser({
         el.value = text;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       } else {
-        document.execCommand('selectAll', false, null);
-        document.execCommand('insertText', false, text);
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+        // Meta Business Suite uses Lexical: ClipboardEvent('paste') reliably updates Lexical state.
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        if (!(el.innerText || '').trim()) {
+          document.execCommand('selectAll', false, null);
+          document.execCommand('insertText', false, text);
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true }));
+        }
       }
-      return 'ok';
+      return 'ok:' + (el.innerText || el.value || '').length;
     })(${JSON.stringify(caption)})`, { unverified: true });
     await sleep(800);
 
@@ -899,9 +1021,46 @@ async function publishFacebookViaBrowser({
       const dateVal = datePlaceholder.startsWith('dd') ? sched.euDate
         : datePlaceholder.startsWith('mm') ? sched.usDate : sched.fullDate;
 
-      const dateRef = await bsk.findRef(/textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
-      if (dateRef) await bsk.fill(dateRef, dateVal, { waitMs: 500 }).catch(() => {});
+      const dateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+      if (dateRef) {
+        await bsk.click(dateRef, { waitMs: 850 }).catch(() => {});
+        // Prefer clicking the exact target day directly inside Meta's open calendar grid when in the same month.
+        const targetDay = String(new Date(scheduleDate).getDate());
+        const targetMonth = new Date(scheduleDate).toLocaleString('en-US', { month: 'long' });
+        const pickedInCal = await bsk.evaluate(`((dayStr, monthStr) => {
+          const calText = document.body.innerText || '';
+          if (!new RegExp(monthStr, 'i').test(calText)) return '';
+          const cells = [...document.querySelectorAll('[role="gridcell"], [role="button"], button, div')].filter(el =>
+            el.offsetParent !== null &&
+            (el.innerText || '').trim() === dayStr &&
+            el.closest('[role="dialog"], [role="grid"], [role="application"], [aria-label*="calendar" i], [aria-label*="date" i]')
+          );
+          const hit = cells.find(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled'));
+          if (hit) { hit.click(); return 'picked:' + dayStr; }
+          return '';
+        })(${JSON.stringify(targetDay)}, ${JSON.stringify(targetMonth)})`, { unverified: true });
+        await sleep(500);
+        if (!pickedInCal) {
+          await bsk.evaluate(`(() => {
+            const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+            if (!inp) return 'none';
+            inp.focus();
+            inp.select();
+            try { inp.setSelectionRange(0, inp.value.length); } catch {}
+            return 'selected:' + inp.value.length;
+          })()`, { unverified: true });
+          await sleep(150);
+          await bsk.press('Backspace', { waitMs: 150 }).catch(() => {});
+          for (const ch of String(dateVal)) {
+            await bsk.press(ch, { waitMs: 60 }).catch(() => {});
+          }
+          await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
+        }
+        await bsk.press('Escape', { waitMs: 350 }).catch(() => {});
+      }
 
+      await bsk.evaluate(`document.querySelector('input[role="spinbutton"], [role="spinbutton"]')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
+      await sleep(300);
       const sSched = await bsk.sync();
       const spinRefs = (sSched?.observation?.text || '').split('\n')
         .filter(l => /spinbutton/i.test(l))
@@ -910,10 +1069,22 @@ async function publishFacebookViaBrowser({
       const meridiemRef = await bsk.findRef(/spinbutton "meridiem"|textbox "meridiem"|combobox "meridiem"/i);
       const hoursRef = (await bsk.findRef(/spinbutton "hours"|textbox "hours"/i)) || spinRefs[0] || null;
       const minsRef = (await bsk.findRef(/spinbutton "minutes"|textbox "minutes"/i)) || spinRefs[1] || null;
-      if (hoursRef) await bsk.fill(hoursRef, meridiemRef ? sched.hour12 : sched.hour24, { waitMs: 400 }).catch(() => {});
-      if (minsRef) await bsk.fill(minsRef, sched.minute, { waitMs: 400 }).catch(() => {});
-      if (meridiemRef) await bsk.fill(meridiemRef, sched.ampm, { waitMs: 400 }).catch(() => {});
-      await sleep(800);
+      const typeDigits = async (ref, str) => {
+        if (!ref) return;
+        await bsk.click(ref, { waitMs: 220 }).catch(() => {});
+        for (const ch of String(str)) {
+          await bsk.press(ch, { waitMs: 90 }).catch(() => {});
+        }
+        await sleep(200);
+      };
+      await typeDigits(hoursRef, meridiemRef ? sched.hour12.padStart(2, '0') : sched.hour24);
+      await typeDigits(minsRef, sched.minute);
+      if (meridiemRef) {
+        await bsk.click(meridiemRef, { waitMs: 200 }).catch(() => {});
+        await bsk.press(sched.ampm[0].toLowerCase(), { waitMs: 250 }).catch(() => {});
+      }
+      await bsk.press('Tab', { waitMs: 400 }).catch(() => {});
+      await sleep(600);
     } else {
       await bsk.evaluate(`(() => {
         const el = [...document.querySelectorAll('[role="button"], button, [role="radio"]')].find(x => /^Share now$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
