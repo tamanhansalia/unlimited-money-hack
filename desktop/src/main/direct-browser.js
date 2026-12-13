@@ -668,9 +668,9 @@ async function publishYoutubeViaBrowser({
           return rev.hasAttribute('disabled') || rev.getAttribute('aria-disabled') === 'true' ? '' : 'ready';
         })()`, { unverified: true });
         return ready || null;
-      }, { timeoutMs: 15_000, intervalMs: 700, label: 'Review and publish button' }).catch(() => {});
+      }, { timeoutMs: 45_000, intervalMs: 1000, label: 'Review and publish button' }).catch(() => {});
     }
-    for (let openTry = 0; openTry < 3; openTry++) {
+    for (let openTry = 0; openTry < 4; openTry++) {
       const hasDone = await bsk.evaluate(`(() => {
         const d = document.querySelector('#done-button');
         return d && d.offsetParent !== null ? 'yes' : '';
@@ -692,7 +692,7 @@ async function publishYoutubeViaBrowser({
         return d && d.offsetParent !== null ? 'yes' : '';
       })()`, { unverified: true });
       if (opened === 'yes') break;
-      await sleep(1200);
+      await sleep(1500);
     }
 
     const visTabRef = await bsk.findRef(/tab "Visibility"/i);
@@ -707,16 +707,34 @@ async function publishYoutubeViaBrowser({
     }
 
     // 9. Set Public or Schedule (handles both 2026 expandable Schedule section and classic Schedule radio).
+    const ensureScheduleExpanded = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const openState = await bsk.evaluate(`(() => {
+          const dp = document.querySelector('#datepicker-trigger');
+          const doneTxt = (document.querySelector('#done-button')?.innerText || '').trim();
+          if (dp && dp.offsetParent !== null && /Schedule/i.test(doneTxt)) return 'open';
+          const el = document.querySelector('#second-container-expand-button button, #second-container-expand-button, #schedule-radio-button');
+          if (el) {
+            el.scrollIntoView({ block: 'center' });
+            el.click();
+            return 'clicked-dom';
+          }
+          return 'missing';
+        })()`, { unverified: true });
+        if (openState === 'open') return true;
+        if (openState === 'missing') {
+          const expandRef = await bsk.findRef(/radio "Schedule"|button "Click to expand"/i, { last: true });
+          if (expandRef) await bsk.click(expandRef, { waitMs: 1000 }).catch(() => {});
+        } else {
+          await sleep(1000);
+        }
+      }
+      return false;
+    };
+
     if (scheduleDate) {
       const sched = formatLocalSchedule(scheduleDate);
-      await bsk.evaluate(`document.querySelector('#second-container-expand-button, #schedule-radio-button')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
-      await sleep(300);
-      const expandRef = await bsk.findRef(/button "Click to expand"|radio "Schedule"/i);
-      if (expandRef) await bsk.click(expandRef, { waitMs: 1000 });
-      else {
-        await bsk.evaluate(`(() => { const el = document.querySelector('#second-container-expand-button button, #schedule-radio-button'); if (el) { el.scrollIntoView({ block: 'center' }); el.click(); } return 'ok'; })()`, { unverified: true });
-        await sleep(1000);
-      }
+      await ensureScheduleExpanded();
 
       // Open datepicker via VOM ref and enter exact studioDate ("Dec 11, 2026")
       await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
@@ -779,9 +797,18 @@ async function publishYoutubeViaBrowser({
       const waitedMs = Date.now() - waitStart;
       const raw = await bsk.evaluate(`((waited, isSched) => {
         const done = document.querySelector('#done-button');
-        if (!done || done.hasAttribute('disabled') || done.getAttribute('aria-disabled') === 'true') return '';
+        if (!done || done.offsetParent === null) {
+          const rev = document.querySelector('#review-and-publish button, #review-and-publish');
+          if (rev && !rev.hasAttribute('disabled') && rev.getAttribute('aria-disabled') !== 'true') rev.click();
+          return '';
+        }
+        if (done.hasAttribute('disabled') || done.getAttribute('aria-disabled') === 'true') return '';
         const doneTxt = (done.innerText || '').trim();
-        if (isSched && !/Schedule/i.test(doneTxt)) return '';
+        if (isSched && !/Schedule/i.test(doneTxt)) {
+          const schedBtn = document.querySelector('#second-container-expand-button button, #second-container-expand-button, #schedule-radio-button');
+          if (schedBtn) schedBtn.click();
+          return '';
+        }
         const txt = document.body.innerText || '';
         if (/Uploading \\d+%/i.test(txt)) return '';
         // Give YouTube checks up to 35s to finish cleanly so "still checking" dialog does not interrupt scheduling.

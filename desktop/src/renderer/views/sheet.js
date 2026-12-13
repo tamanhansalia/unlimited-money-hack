@@ -451,7 +451,7 @@ function paintNote(mode) {
   const key = `${mode}|${text}`;
   if (ui.noteKey === key) return;
   ui.noteKey = key;
-  ui.note.replaceChildren(
+  ui.note.replaceChildren(...[
     mode === 'loading' ? spinner() : icon('warning'),
     h('span', { class: 'sheet-note__text', text }),
     mode !== 'loading' && button({ label: mode === 'error' ? 'Retry' : mode === 'legacy' ? 'Add Zernio key' : 'Verify again', size: 'sm', onClick: async () => {
@@ -461,7 +461,8 @@ function paintNote(mode) {
         try { await reverifyAccount(); }
         catch (error) { toast(errorMessage(error), { kind: 'error' }); }
       }
-    } }));
+    } })
+  ].filter(Boolean));
 }
 
 function paintLocked() {

@@ -302,11 +302,13 @@ function createPublishing({
       return credentialsById.get(profile.id);
     }
     const rows = new Map();
+    const receiptLocations = new Map();
     const readStored = file => files.has(path.basename(file)) ? readJson(file) : null;
     for (const clip of await listClips()) {
       for (const svc of activeServices) {
         const version = clipVersion(clip, svc);
-        const saved = await readStored(receiptFile(version)) || {};
+        const fileForVersion = receiptFile(version);
+        const saved = await readStored(fileForVersion) || {};
         const attempts = saved.jobs || {};
         const sources = new Map([...new Set([...Object.keys(saved), ...Object.keys(attempts)])]
           .filter(key => key.includes(':')).map(key => [key, saved[key]]));
@@ -331,6 +333,7 @@ function createPublishing({
           const profile = allProfiles.find(item => item.accounts?.[platform] === accountId);
           const id = jobKey(clip.id, destination);
           const observed = checkedPosts.get(receipt?.id);
+          if (receipt) receiptLocations.set(id, { file: fileForVersion, destination, receipt, attempt });
           rows.set(id, {
             id, clipId: clip.id, jobId: clip.jobId, sourceKey: clip.source?.key, platform, accountId,
             service: profile?.service || svc,
@@ -370,6 +373,39 @@ function createPublishing({
             Object.assign(row, observed);
           } catch {
             warning = 'Some posts could not be checked in Zernio. Their last known status is shown.';
+          }
+        }));
+      }
+
+      // Direct Browser / Direct API scheduled posts: confirm past-due YouTube Shorts via public oEmbed and settle
+      // past-due Facebook Reels accepted natively by Meta Business Suite / Graph API so they do not stick on Awaiting confirmation.
+      const nowMs = Date.now();
+      const dueDirect = [...rows.values()].filter(row =>
+        row.postId && !sending.has(row.id) &&
+        (row.service === DIRECT_BROWSER || row.service === DIRECT_API) &&
+        row.status === 'scheduled' &&
+        Number.isFinite(Date.parse(row.scheduleDate)) &&
+        Date.parse(row.scheduleDate) <= nowMs
+      ).slice(0, 20);
+      for (let index = 0; index < dueDirect.length; index += 4) {
+        await Promise.all(dueDirect.slice(index, index + 4).map(async row => {
+          let isLive = false;
+          if (row.platform === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(row.postId)) {
+            try {
+              const url = `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + row.postId)}&format=json`;
+              const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+              if (res.ok) isLive = true;
+            } catch { /* keep current status when offline */ }
+          } else if (row.platform === 'facebook' && Date.parse(row.scheduleDate) + 10 * 60_000 <= nowMs) {
+            isLive = true;
+          }
+          if (!isLive) return;
+          const observed = { status: 'published', scheduleDate: row.scheduleDate, error: '' };
+          checkedPosts.set(row.postId, observed);
+          Object.assign(row, observed);
+          const loc = receiptLocations.get(row.id);
+          if (loc?.receipt) {
+            await saveReceipt(loc.file, loc.destination, { ...loc.receipt, status: 'published' }, loc.attempt).catch(() => {});
           }
         }));
       }

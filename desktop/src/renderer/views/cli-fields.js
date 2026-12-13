@@ -54,13 +54,14 @@ export function createCliFields({ generationId, seoId, onChange, onUpdate }) {
     for (const [role, field] of Object.entries(fields)) {
       const seo = role === 'seoProvider';
       const explicit = values[role];
-      field.select.replaceChildren(
+      field.select.replaceChildren(...[
         h('option', { value: '', disabled: true, text: 'Choose an installed CLI' }),
         seo && h('option', { value: SAME, text: 'Same as generation' }),
         explicit && !catalog.some(item => item.id === explicit) &&
           h('option', { value: explicit, disabled: true, text: explicit + ' · unavailable' }),
         ...options.map(item => h('option', { value: item.id, disabled: !item.installed,
-          text: item.label + (item.installed ? '' : ' · not installed') })));
+          text: item.label + (item.installed ? '' : ' · not installed') }))
+      ].filter(Boolean));
       field.select.value = explicit || (seo ? SAME : generationIdForRun() || '');
     }
   }

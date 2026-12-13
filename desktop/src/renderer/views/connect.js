@@ -108,9 +108,11 @@ function zernioProfileField(selected) {
         throw new Error('Zernio returned an unexpected profile list.');
       }
       const missing = selected && !profiles.some(item => item.id === selected);
-      select.replaceChildren(missing && h('option', { value: selected, disabled: true, text: 'Saved Zernio profile unavailable' }),
+      select.replaceChildren(...[
+        missing && h('option', { value: selected, disabled: true, text: 'Saved Zernio profile unavailable' }),
         h('option', { value: ALL_ACCOUNTS, text: 'All connected accounts' }),
-        ...profiles.map(item => h('option', { value: item.id, text: item.name + (item.isDefault ? ' (default)' : '') })));
+        ...profiles.map(item => h('option', { value: item.id, text: item.name + (item.isDefault ? ' (default)' : '') }))
+      ].filter(Boolean));
       select.value = selected || ALL_ACCOUNTS;
       status = 'ready';
       setText(hint, missing ? 'Choose which accounts to use with this key.' : profiles.length > 1

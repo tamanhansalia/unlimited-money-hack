@@ -554,3 +554,50 @@ test('Direct Browser profile publishes to YouTube + Facebook, lists jobs, and ca
     clipId: 'clip_01', platform: 'facebook', accountId: profile.accounts.facebook, postId: 'fb-112233445566'
   }), /Meta Business Suite/);
 });
+
+test('Direct Browser past-due scheduled YouTube + Facebook posts settle to published on refresh', async t => {
+  const pastIso = new Date(Date.now() - 30 * 60_000).toISOString();
+  const fakeBrowserBackend = {
+    listBrowsers: async () => [{ label: 'ATX', browser: 'Chrome', connected: true }],
+    verifyBrowser: async input => ({
+      browser: input.browser,
+      enableYoutube: true,
+      enableFacebook: true,
+      platforms: ['youtube', 'facebook'],
+      accounts: { youtube: `browser:${YT_CHANNEL_ID}`, facebook: `browser-fb:${FB_PAGE_ID}` },
+      destinations: { youtube: 'ATX Comedy (ATX)', facebook: 'ATX Comedy Page (ATX)' },
+      youtubeChannelId: YT_CHANNEL_ID,
+      facebookPageId: FB_PAGE_ID
+    }),
+    publishYoutubeViaBrowser: async () => ({ id: 'AbCdEfGhIjK', videoId: 'AbCdEfGhIjK', status: 'scheduled', scheduleDate: pastIso }),
+    publishFacebookViaBrowser: async () => ({ id: 'fb-112233445566', status: 'scheduled', scheduleDate: pastIso })
+  };
+
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.hostname === 'www.youtube.com' && url.pathname === '/oembed') {
+      return Response.json({ title: 'Live Short', author_name: 'ATX Comedy' });
+    }
+    throw new Error(`Unexpected fetch: ${url.href}`);
+  });
+
+  const { open } = await setup(t, { directBrowser: fakeBrowserBackend });
+  const pub = open();
+  const state = await pub.addDirectBrowserProfile('ATX Chrome Direct', {
+    browser: 'ATX', enableYoutube: true, enableFacebook: true
+  });
+  const profile = state.profiles[0];
+
+  await pub.publishClip('clip_01', ['youtube', 'facebook'], {
+    title: 'Past Due Test', description: 'Credit: Comic', niche: 'Hindi stand-up comedy', language: 'hi'
+  }, profile.id, profile.connectionId, { scheduleDate: new Date(Date.now() + 3600_000).toISOString() });
+
+  const { jobs: refreshed } = await pub.publishingJobs(true);
+  assert.equal(refreshed.find(j => j.platform === 'youtube').status, 'published');
+  assert.equal(refreshed.find(j => j.platform === 'facebook').status, 'published');
+
+  // Persisted to receipt file: a fresh publishing instance sees published without re-fetching.
+  const { jobs: reloaded } = await open().publishingJobs(false);
+  assert.equal(reloaded.find(j => j.platform === 'youtube').status, 'published');
+  assert.equal(reloaded.find(j => j.platform === 'facebook').status, 'published');
+});

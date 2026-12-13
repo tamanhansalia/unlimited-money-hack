@@ -380,14 +380,15 @@ function clipsPanel() {
     row.dataset.key = key;
     const actionLabel = post.status === 'scheduled' ? 'Reschedule' : 'Schedule';
     const platformName = platformInfo(post.platform).name;
-    row.replaceChildren(
+    row.replaceChildren(...[
       chip(status.label, { kind: status.tone, live: status.live, dot: true, small: true }),
       h('span', { class: 'ap-clip__post-meta', text: [platformName, date].filter(Boolean).join(' · ') }),
       editable && button({
         label: actionLabel, icon: 'calendar-dots', variant: 'ghost', size: 'sm', cls: 'ap-clip__reschedule',
         ariaLabel: `${actionLabel} ${post.title || 'post'} on ${platformName}`,
         onClick: () => { if (row.post) void openRescheduleDialog(row.post); }
-      }));
+      })
+    ].filter(Boolean));
   }
 
   /** Returns the clip count. Tiles are built only while the tab is on screen, so closed rows load no posters. */
@@ -996,10 +997,11 @@ function createEditor(path) {
 
   function fillProfiles(selectedId) {
     const missing = selectedId && !state.profiles.some(item => item.id === selectedId);
-    publishProfile.replaceChildren(
+    publishProfile.replaceChildren(...[
       h('option', { value: '', disabled: true, text: 'Choose a publishing profile' }),
       missing && h('option', { value: selectedId, disabled: true, text: 'Saved profile unavailable' }),
-      ...state.profiles.map(item => h('option', { value: item.id, text: item.name })));
+      ...state.profiles.map(item => h('option', { value: item.id, text: item.name }))
+    ].filter(Boolean));
     publishProfile.value = selectedId || '';
   }
 
