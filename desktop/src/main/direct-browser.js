@@ -794,15 +794,16 @@ async function publishYoutubeViaBrowser({
       return raw || null;
     }, { timeoutMs: 120_000, intervalMs: 2000, label: 'YouTube upload processing to finish' });
 
-    const doneRef = await bsk.findRef(scheduleDate ? /button "Schedule"/i : /button "Publish"/i);
-    if (doneRef) await bsk.click(doneRef, { waitMs: 2000 });
-    else {
+    const doneRef = await bsk.findRef(scheduleDate ? /button "Schedule"/i : /button "Publish"/i, { last: true });
+    if (doneRef) await bsk.click(doneRef, { waitMs: 2000 }).catch(() => {});
+    const stillHasDone = await bsk.evaluate(`document.querySelector('#done-button') && document.querySelector('#done-button').offsetParent !== null ? 'yes' : ''`, { unverified: true });
+    if (stillHasDone === 'yes') {
       await bsk.evaluate(`(document.querySelector('#done-button button') || document.querySelector('#done-button'))?.click(); 'ok'`, { unverified: true });
       await sleep(2000);
     }
 
     // If YouTube shows a "still checking" interstitial ("Schedule anyway" / "Publish anyway"), confirm it.
-    const anywayRef = await bsk.findRef(/button "(Schedule|Publish) anyway"/i);
+    const anywayRef = await bsk.findRef(/button "(Schedule|Publish) anyway"/i, { last: true });
     if (anywayRef) await bsk.click(anywayRef, { waitMs: 2500 }).catch(() => {});
 
     // Wait for published/scheduled confirmation (popup dialog OR 2026 Studio closing wizard back to /edit, /videos, or dashboard).
@@ -810,8 +811,9 @@ async function publishYoutubeViaBrowser({
       const raw = await bsk.evaluate(`(() => {
         const txt = document.body.innerText || '';
         const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
-        const wizardClosed = !document.querySelector('#done-button') && !/Review and publish/i.test(txt) &&
-          (/Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/videos\\//i.test(location.href));
+        const doneEl = document.querySelector('#done-button');
+        const wizardClosed = (!doneEl || doneEl.offsetParent === null) && !/Review and publish/i.test(txt) &&
+          (/Scheduled|Public|Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
         const ok = hasDialogConfirm || wizardClosed;
         const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
         const href = link ? link.getAttribute('href') || '' : '';
@@ -1053,7 +1055,7 @@ async function publishFacebookViaBrowser({
           const cells = [...document.querySelectorAll('[role="gridcell"], [role="button"], button, div')].filter(el =>
             el.offsetParent !== null &&
             (el.innerText || '').trim() === dayStr &&
-            el.closest('[role="dialog"], [role="grid"], [role="application"], [aria-label*="calendar" i], [aria-label*="date" i]')
+            el.closest('[role="dialog"], [role="grid"], [role="group"], [role="application"], [aria-label*="calendar" i], [aria-label*="date" i]')
           );
           const hit = cells.find(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled'));
           if (hit) { hit.click(); return 'picked:' + dayStr; }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -541,6 +541,9 @@ if (!app.requestSingleInstanceLock()) {
     const library = createLibrary(engineDir);
     registerHandlers(engineDir, library);
     createWindow();
+    powerMonitor.on('resume', () => {
+      void automation?.resume().catch(error => console.error('Could not resume Autopilot after wake:', error));
+    });
     stopWatching = library.watch(() => sendToWindow('studio:library-changed'));
   });
   // Closing the last window ends the session on every platform.
