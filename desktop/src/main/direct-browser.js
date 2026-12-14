@@ -489,8 +489,8 @@ async function tryWakeChromeProfile(browserLabel, run, beforeState = null) {
   }
   if (!profileDir) return false;
   try {
-    // Launch Chrome profile silently in the background (-g: no focus, -j: hidden) so it never jumps onto the screen.
-    const child = spawn('/usr/bin/open', ['-g', '-j', '-a', 'Google Chrome', '--args', `--profile-directory=${profileDir}`, 'about:blank'], {
+    // Load the target Chrome profile silently without creating a startup window or stealing focus.
+    const child = spawn(chromeBin, [`--profile-directory=${profileDir}`, '--no-startup-window'], {
       detached: true, stdio: 'ignore'
     });
     child.unref();
