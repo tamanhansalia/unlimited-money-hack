@@ -52,9 +52,25 @@ function resolveExecutable(name, extraPaths = []) {
   return name;
 }
 
+const BEFOREUNLOAD_SUPPRESS_JS = `(() => {
+  if (!window.__2pxNoUnload) {
+    window.__2pxNoUnload = true;
+    const origAdd = window.addEventListener.bind(window);
+    origAdd('beforeunload', (e) => {
+      e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener = function(type, listener, options) {
+      if (String(type || '').toLowerCase() === 'beforeunload') return;
+      return origAdd(type, listener, options);
+    };
+  }
+  try { window.onbeforeunload = null; } catch {}
+  return 'ok';
+})()`;
+
 function defaultRunner() {
   const bskBin = resolveExecutable(process.platform === 'win32' ? 'bsk.exe' : 'bsk');
-  return async (args, { timeout = 90_000 } = {}) => {
+  const runner = async (args, { timeout = 90_000 } = {}) => {
     try {
       const { stdout, stderr } = await execFileAsync(bskBin, args, {
         timeout,
@@ -75,6 +91,149 @@ function defaultRunner() {
       throw new Error(detail || 'BrowserSkill command failed.');
     }
   };
+  runner.isDefault = true;
+  return runner;
+}
+
+function extractDialogIds(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  const ids = new Set();
+  const add = item => {
+    if (!item || typeof item !== 'object') return;
+    const raw = item.dialog_id ?? item.dialogId ?? item.id;
+    if (typeof raw === 'string' && raw.trim()) ids.add(raw.trim());
+    else if (typeof raw === 'number' && Number.isFinite(raw)) ids.add(String(raw));
+  };
+  add(payload);
+  add(payload.dialog);
+  for (const list of [payload.dialogs, payload.pending, payload.items]) {
+    if (Array.isArray(list)) list.forEach(add);
+  }
+  return [...ids];
+}
+
+async function dismissPendingDialogs(scope, run) {
+  try {
+    const { stdout } = await run(['dialog', 'status', '--scope', scope, '--json'], { timeout: 5_000 });
+    const parsed = JSON.parse(String(stdout || '{}'));
+    const ids = extractDialogIds(parsed);
+    for (const id of ids) {
+      await run(['dialog', 'accept', '--scope', scope, id], { timeout: 5_000 }).catch(() => {});
+    }
+    return ids.length;
+  } catch {
+    return 0;
+  }
+}
+
+async function captureMacWindowState() {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const script = `
+tell application "System Events"
+  set frontProc to first application process whose frontmost is true
+  set frontApp to name of frontProc
+  set frontBundle to ""
+  try
+    set frontBundle to bundle identifier of frontProc
+  end try
+end tell
+set chromeIds to ""
+set frontChrome to ""
+if application "Google Chrome" is running then
+  tell application "Google Chrome"
+    if (count of windows) > 0 then
+      set frontChrome to (id of window 1 as text)
+      set idList to {}
+      repeat with w in windows
+        set end of idList to (id of w as text)
+      end repeat
+      set AppleScript's text item delimiters to ","
+      set chromeIds to idList as text
+    end if
+  end tell
+end if
+return frontApp & linefeed & frontBundle & linefeed & frontChrome & linefeed & chromeIds`;
+    const { stdout } = await execFileAsync('/usr/bin/osascript', ['-e', script], { timeout: 2500 });
+    const [frontApp = '', frontBundle = '', frontChrome = '', idsRaw = ''] = String(stdout || '').split(/\r?\n/);
+    const chromeIds = idsRaw.split(',').map(s => s.trim()).filter(Boolean);
+    return {
+      frontApp: frontApp.trim(),
+      frontBundle: frontBundle.trim(),
+      frontChrome: frontChrome.trim(),
+      chromeIds
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function keepNewChromeWindowsBehind(beforeState, { restoreOnly = false } = {}) {
+  if (process.platform !== 'darwin' || !beforeState) return;
+  try {
+    const script = `
+on run argv
+  set frontApp to item 1 of argv
+  set frontBundle to item 2 of argv
+  set frontChrome to item 3 of argv
+  set knownCsv to item 4 of argv
+  set restoreOnly to (item 5 of argv) is "1"
+  if not restoreOnly and application "Google Chrome" is running then
+    tell application "Google Chrome"
+      set totalWins to count of windows
+      if totalWins > 1 then
+        set knownList to {}
+        if knownCsv is not "" then
+          set AppleScript's text item delimiters to ","
+          set knownList to text items of knownCsv
+        end if
+        repeat with w in (every window)
+          set wid to (id of w as text)
+          if wid is not in knownList then
+            try
+              set index of w to totalWins
+            end try
+          end if
+        end repeat
+        if frontApp is "Google Chrome" and frontChrome is not "" then
+          repeat with w in (every window)
+            if (id of w as text) is frontChrome then
+              try
+                set index of w to 1
+              end try
+              exit repeat
+            end if
+          end repeat
+        end if
+      end if
+    end tell
+  end if
+  if frontApp is not "" and frontApp is not "Google Chrome" then
+    try
+      tell application "System Events"
+        set currentFront to name of first application process whose frontmost is true
+        if currentFront is "Google Chrome" then
+          if frontBundle is not "" then
+            try
+              set frontmost of (first application process whose bundle identifier is frontBundle) to true
+              return
+            end try
+          end if
+          set frontmost of process frontApp to true
+        end if
+      end tell
+    end try
+  end if
+end run`;
+    await execFileAsync('/usr/bin/osascript', [
+      '-e', script, '--',
+      beforeState.frontApp || '',
+      beforeState.frontBundle || '',
+      beforeState.frontChrome || '',
+      (beforeState.chromeIds || []).join(','),
+      restoreOnly ? '1' : '0'
+    ], { timeout: 2500 });
+  } catch { /* best-effort backgrounding */ }
 }
 
 /** Parse `bsk browsers` table output into connected browser records. */
@@ -111,9 +270,21 @@ function createBskSession(scope, run) {
   }
 
   async function nav(url, { waitMs = 2500, waitUntil = 'load' } = {}) {
+    await evaluate(BEFOREUNLOAD_SUPPRESS_JS, { unverified: true, timeout: 5_000 }).catch(() => {});
     const s = await sync();
-    await run(['navigate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, '--wait-until', waitUntil, url], { timeout: 45_000 });
+    try {
+      await run(['navigate', '--scope', scope, '--context', s.ctx, '--observation', s.obs, '--wait-until', waitUntil, url], { timeout: 45_000 });
+    } catch (err) {
+      if (/dialog|beforeunload/i.test(err.message || '')) {
+        await dismissPendingDialogs(scope, run);
+        const s2 = await sync();
+        await run(['navigate', '--scope', scope, '--context', s2.ctx, '--observation', s2.obs, '--wait-until', waitUntil, url], { timeout: 45_000 });
+      } else {
+        throw err;
+      }
+    }
     if (waitMs > 0) await sleep(waitMs);
+    await evaluate(BEFOREUNLOAD_SUPPRESS_JS, { unverified: true, timeout: 5_000 }).catch(() => {});
   }
 
   async function evaluate(js, { unverified = false, timeout = 30_000 } = {}) {
@@ -268,7 +439,7 @@ function createBskSession(scope, run) {
   return { sync, nav, evaluate, click, fill, press, uploadFile, findRef, waitFor };
 }
 
-async function tryWakeChromeProfile(browserLabel, run) {
+async function tryWakeChromeProfile(browserLabel, run, beforeState = null) {
   if (process.platform !== 'darwin' || !browserLabel) return false;
   const chromeBin = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const localState = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State');
@@ -289,7 +460,8 @@ async function tryWakeChromeProfile(browserLabel, run) {
   }
   if (!profileDir) return false;
   try {
-    const child = spawn(chromeBin, [`--profile-directory=${profileDir}`, 'about:blank'], {
+    // Launch Chrome profile silently in the background (-g: no focus, -j: hidden) so it never jumps onto the screen.
+    const child = spawn('/usr/bin/open', ['-g', '-j', '-a', 'Google Chrome', '--args', `--profile-directory=${profileDir}`, 'about:blank'], {
       detached: true, stdio: 'ignore'
     });
     child.unref();
@@ -302,6 +474,7 @@ async function tryWakeChromeProfile(browserLabel, run) {
     try {
       const connected = await listBrowsers({ run });
       if (connected.some(item => item.label.toLowerCase() === browserLabel.toLowerCase() || item.instance.toLowerCase() === browserLabel.toLowerCase())) {
+        await keepNewChromeWindowsBehind(beforeState);
         return true;
       }
     } catch { /* keep waiting */ }
@@ -312,17 +485,21 @@ async function tryWakeChromeProfile(browserLabel, run) {
 async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 2500 }, fn) {
   let scope = '';
   let wokeProfile = false;
+  const beforeState = run.isDefault ? await captureMacWindowState() : null;
   for (let attempt = 0; attempt < 4; attempt++) {
     scope = '2px-' + randomUUID().slice(0, 8);
     try {
-      await run(['open', '--browser', browser, '--scope', scope, '--wait-until', 'load', '--timeout-ms', '30000', url], { timeout: 45_000 });
+      await run(['open', '--no-focus', '--browser', browser, '--scope', scope, '--wait-until', 'load', '--timeout-ms', '30000', url], { timeout: 45_000 });
+      await keepNewChromeWindowsBehind(beforeState);
       break;
     } catch (err) {
+      await dismissPendingDialogs(scope, run).catch(() => {});
       await run(['close', '--scope', scope], { timeout: 15_000 }).catch(() => {});
+      await keepNewChromeWindowsBehind(beforeState, { restoreOnly: true });
       const msg = err.message || '';
       if (!wokeProfile && /requested resource does not exist/i.test(msg)) {
         wokeProfile = true;
-        if (await tryWakeChromeProfile(browser, run)) continue;
+        if (await tryWakeChromeProfile(browser, run, beforeState)) continue;
         throw new Error(`Chrome profile “${browser}” is not connected to BrowserSkill. Open your “${browser}” Chrome window and retry.`);
       }
       if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed|main page failed to load/i.test(msg)) {
@@ -337,11 +514,19 @@ async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 25
   }
   if (waitMs > 0) await sleep(waitMs);
   const session = createBskSession(scope, run);
+  await session.evaluate(BEFOREUNLOAD_SUPPRESS_JS, { unverified: true, timeout: 5_000 }).catch(() => {});
   try {
     return await fn(session);
   } finally {
-    await session.evaluate('window.onbeforeunload = null; "ok"', { unverified: true, timeout: 5_000 }).catch(() => {});
-    await run(['close', '--scope', scope], { timeout: 15_000 }).catch(() => {});
+    await session.evaluate(BEFOREUNLOAD_SUPPRESS_JS, { unverified: true, timeout: 5_000 }).catch(() => {});
+    await dismissPendingDialogs(scope, run).catch(() => {});
+    try {
+      await run(['close', '--scope', scope], { timeout: 15_000 });
+    } catch {
+      await dismissPendingDialogs(scope, run).catch(() => {});
+      await run(['close', '--scope', scope], { timeout: 15_000 }).catch(() => {});
+    }
+    await keepNewChromeWindowsBehind(beforeState, { restoreOnly: true });
   }
 }
 
@@ -1295,6 +1480,9 @@ async function readPublicYoutubeHistory(engineDir, channelId) {
 
 module.exports = {
   YOUTUBE_CATEGORY_NAMES,
+  BEFOREUNLOAD_SUPPRESS_JS,
+  extractDialogIds,
+  dismissPendingDialogs,
   parseBrowsersTable,
   formatLocalSchedule,
   listBrowsers,

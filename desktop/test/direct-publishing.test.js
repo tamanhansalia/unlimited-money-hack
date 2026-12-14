@@ -601,3 +601,60 @@ test('Direct Browser past-due scheduled YouTube + Facebook posts settle to publi
   assert.equal(reloaded.find(j => j.platform === 'youtube').status, 'published');
   assert.equal(reloaded.find(j => j.platform === 'facebook').status, 'published');
 });
+
+test('Direct Browser opens with --no-focus, suppresses beforeunload, and auto-accepts pending Leave dialogs', async () => {
+  assert.deepEqual(directBrowser.extractDialogIds({ dialog: { id: 'dlg-1', type: 'beforeunload' } }), ['dlg-1']);
+  assert.deepEqual(directBrowser.extractDialogIds({ dialogs: [{ dialog_id: 'd2' }, { dialogId: 'd3' }] }), ['d2', 'd3']);
+  assert.deepEqual(directBrowser.extractDialogIds({ pending: [] }), []);
+
+  const openCalls = [];
+  const acceptedDialogs = [];
+  let sawBeforeUnloadBlocker = false;
+  const mockRun = async args => {
+    if (args[0] === 'browsers') {
+      return { stdout: 'INSTANCE  BROWSER           EXT    LABEL  SESSIONS\n74698871  chrome 158.0.0.0  0.6.0  ATX    0\n', stderr: '' };
+    }
+    if (args[0] === 'open') {
+      openCalls.push(args);
+      return { stdout: '', stderr: '' };
+    }
+    if (args[0] === 'sync') {
+      return { stdout: JSON.stringify({ ctx: 'c1', obs: 'o1', observation: { text: '' } }), stderr: '' };
+    }
+    if (args[0] === 'evaluate') {
+      const code = args.at(-1) || '';
+      if (code.includes('stopImmediatePropagation') && code.includes('beforeunload')) {
+        sawBeforeUnloadBlocker = true;
+        return { stdout: 'ok', stderr: '' };
+      }
+      return {
+        stdout: JSON.stringify({
+          href: `https://studio.youtube.com/channel/${YT_CHANNEL_ID}`,
+          channelId: YT_CHANNEL_ID,
+          name: 'ATX Comedy'
+        }),
+        stderr: ''
+      };
+    }
+    if (args[0] === 'dialog' && args[1] === 'status') {
+      return { stdout: JSON.stringify({ dialogs: [{ id: 'leave-42', type: 'beforeunload' }] }), stderr: '' };
+    }
+    if (args[0] === 'dialog' && args[1] === 'accept') {
+      acceptedDialogs.push(args.at(-1));
+      return { stdout: 'ok', stderr: '' };
+    }
+    if (args[0] === 'close') {
+      return { stdout: '', stderr: '' };
+    }
+    throw new Error('Unexpected bsk cmd: ' + args.join(' '));
+  };
+
+  const verified = await directBrowser.verifyBrowser({
+    browser: 'ATX', enableYoutube: true, enableFacebook: false, run: mockRun
+  });
+  assert.equal(verified.youtubeChannelId, YT_CHANNEL_ID);
+  assert.equal(openCalls.length, 1);
+  assert.ok(openCalls[0].includes('--no-focus'), 'bsk open must pass --no-focus');
+  assert.equal(sawBeforeUnloadBlocker, true, 'must inject capture-phase beforeunload blocker');
+  assert.deepEqual(acceptedDialogs, ['leave-42'], 'must auto-accept pending beforeunload dialog before closing');
+});
