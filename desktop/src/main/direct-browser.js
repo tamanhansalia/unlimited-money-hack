@@ -53,6 +53,36 @@ function resolveExecutable(name, extraPaths = []) {
 }
 
 const BEFOREUNLOAD_SUPPRESS_JS = `(() => {
+  // Clear existing Blink onbeforeunload listener FIRST before locking the setter.
+  try { window.onbeforeunload = null; } catch {}
+  try {
+    Object.defineProperty(window, 'onbeforeunload', {
+      get() { return null; },
+      set() {},
+      configurable: true
+    });
+  } catch {}
+  try {
+    const origPD = Event.prototype.preventDefault;
+    if (origPD && !origPD.__2pxWrapped) {
+      const wrapped = function() {
+        if (this && this.type === 'beforeunload') return;
+        return origPD.apply(this, arguments);
+      };
+      wrapped.__2pxWrapped = true;
+      Event.prototype.preventDefault = wrapped;
+    }
+  } catch {}
+  try {
+    if (typeof BeforeUnloadEvent !== 'undefined') {
+      BeforeUnloadEvent.prototype.preventDefault = function() {};
+      Object.defineProperty(BeforeUnloadEvent.prototype, 'returnValue', {
+        get() { return ''; },
+        set() {},
+        configurable: true
+      });
+    }
+  } catch {}
   if (!window.__2pxNoUnload) {
     window.__2pxNoUnload = true;
     const origAdd = window.addEventListener.bind(window);
@@ -64,7 +94,6 @@ const BEFOREUNLOAD_SUPPRESS_JS = `(() => {
       return origAdd(type, listener, options);
     };
   }
-  try { window.onbeforeunload = null; } catch {}
   return 'ok';
 })()`;
 
@@ -1208,9 +1237,9 @@ async function publishFacebookViaBrowser({
       const tagsRef = await bsk.findRef(/combobox "Tags"/i);
       if (tagsRef) {
         for (const tag of cleanTags) {
-          await bsk.click(tagsRef, { waitMs: 250 }).catch(() => {});
-          await bsk.fill(tagsRef, tag, { waitMs: 250, noClear: true }).catch(() => {});
-          await bsk.press('Enter', { waitMs: 250 }).catch(() => {});
+          await bsk.click(tagsRef, { waitMs: 300 }).catch(() => {});
+          await bsk.fill(tagsRef, tag, { waitMs: 300 }).catch(() => {});
+          await bsk.press('Enter', { waitMs: 450 }).catch(() => {});
         }
       }
     }
