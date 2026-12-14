@@ -190,7 +190,7 @@ function createBskSession(scope, run) {
   async function attachFileViaDataTransfer(selector, filePath) {
     const buf = await fs.promises.readFile(filePath);
     const b64 = buf.toString('base64');
-    const CHUNK = 550 * 1024;
+    const CHUNK = 900 * 1024;
     await sync();
     await evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
     for (let offset = 0; offset < b64.length; offset += CHUNK) {
@@ -928,7 +928,7 @@ async function publishFacebookViaBrowser({
     // 1. Stream local MP4 into page memory and intercept Meta Business Suite's dynamic input[type=file].click().
     const buf = await fs.promises.readFile(file);
     const b64 = buf.toString('base64');
-    const CHUNK = 550 * 1024;
+    const CHUNK = 900 * 1024;
     await bsk.sync();
     await bsk.evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
     for (let offset = 0; offset < b64.length; offset += CHUNK) {
@@ -1031,18 +1031,37 @@ async function publishFacebookViaBrowser({
     }
     await sleep(600);
 
-    // 3. Wait until video finishes uploading so "Next" becomes enabled, then step Create -> Edit -> Share.
-    await bsk.waitFor(async () => {
-      const ok = await bsk.evaluate(`(() => {
-        const b = [...document.querySelectorAll('[role="button"], button')].find(x => /^Next$/i.test((x.innerText || '').trim()));
-        return b && b.getAttribute('aria-disabled') !== 'true' && !b.hasAttribute('disabled') ? 'ready' : '';
+    // 3. Wait until video finishes uploading so footer "Next" becomes enabled (skip Thumbnail carousel's Next arrow),
+    //    then step Create -> Edit -> Share. Fail fast if Meta's server hits a transient thumbnail error (95% stall).
+    let thumbFailSince = 0;
+    const uploadReady = await bsk.waitFor(async () => {
+      const state = await bsk.evaluate(`(() => {
+        const nextBtns = [...document.querySelectorAll('[role="button"], button')]
+          .filter(x => /^Next$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
+        const footerNext = nextBtns.at(-1);
+        if (footerNext && footerNext.getAttribute('aria-disabled') !== 'true' && !footerNext.hasAttribute('disabled')) return 'ready';
+        if (/The thumbnail you selected could not be added/i.test(document.body.innerText || '')) return 'thumb-err';
+        return '';
       })()`, { unverified: true });
-      return ok || null;
+      if (state === 'ready') return 'ready';
+      if (state === 'thumb-err') {
+        thumbFailSince ||= Date.now();
+        if (Date.now() - thumbFailSince >= 20_000) return 'META_THUMB_ERROR';
+      } else {
+        thumbFailSince = 0;
+      }
+      return null;
     }, { timeoutMs: 240_000, intervalMs: 2000, label: 'Facebook Reel video upload' });
+    if (uploadReady === 'META_THUMB_ERROR') {
+      throw new Error('Meta Business Suite hit a temporary upload error (stuck at 95% thumbnail processing). Retry shortly.');
+    }
 
     for (let step = 0; step < 2; step++) {
       const clicked = await bsk.evaluate(`(() => {
-        const b = [...document.querySelectorAll('[role="button"], button')].find(x => /^Next$/i.test((x.innerText || '').trim()) && x.getAttribute('aria-disabled') !== 'true');
+        const nextBtns = [...document.querySelectorAll('[role="button"], button')]
+          .filter(x => /^Next$/i.test((x.innerText || '').trim()) && x.offsetParent !== null &&
+            x.getAttribute('aria-disabled') !== 'true' && !x.hasAttribute('disabled'));
+        const b = nextBtns.at(-1);
         if (!b) return '';
         b.scrollIntoView({ block: 'center' });
         b.click();
