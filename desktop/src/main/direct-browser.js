@@ -716,6 +716,12 @@ async function publishYoutubeViaBrowser({
     if (/accounts\.google\.com/i.test(href)) {
       throw new Error(`YouTube Studio is signed out in browser “${browser}”. Sign in to Chrome and retry.`);
     }
+    if (YT_CHANNEL_ID.test(youtubeChannelId || '')) {
+      const mCh = String(href || '').match(/\/channel\/(UC[\w-]{10,})/);
+      if (mCh && mCh[1] !== youtubeChannelId) {
+        throw new Error(`YouTube Studio switched to channel ${mCh[1]} instead of target ${youtubeChannelId}. Switch to the target channel in Chrome and retry.`);
+      }
+    }
 
     // 1. Open Upload dialog via Create -> Upload videos.
     const createRef = await bsk.findRef(/button "Create"/i);
@@ -954,24 +960,33 @@ async function publishYoutubeViaBrowser({
       await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
       await sleep(300);
       const dpRef = await bsk.findRef(/button "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+, \d{4}"/i, { last: true });
-      if (dpRef) await bsk.click(dpRef, { waitMs: 700 });
-      else {
-        await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.click(); 'ok'`, { unverified: true });
-        await sleep(700);
+      const curYtDate = String(await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.innerText?.trim() || ''`, { unverified: true }) || '');
+      if (curYtDate.toLowerCase() !== sched.studioDate.toLowerCase()) {
+        if (dpRef) await bsk.click(dpRef, { waitMs: 700 });
+        else {
+          await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.click(); 'ok'`, { unverified: true });
+          await sleep(700);
+        }
+        const ytDateInpRef = await bsk.findRef(/textbox "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+, \d{4}"|textbox .*202\d/i, { last: true });
+        if (ytDateInpRef) {
+          await bsk.fill(ytDateInpRef, sched.studioDate, { waitMs: 300 }).catch(() => {});
+          await bsk.press('Enter', { waitMs: 600 }).catch(() => {});
+        } else {
+          await bsk.evaluate(`((dateStr) => {
+            const inp = document.querySelector('ytcp-date-picker input');
+            if (!inp) return 'no-date-inp';
+            inp.focus();
+            inp.select();
+            inp.value = dateStr;
+            inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+            inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            inp.blur();
+            return 'ok:' + inp.value;
+          })(${JSON.stringify(sched.studioDate)})`, { unverified: true });
+          await sleep(800);
+        }
       }
-      await bsk.evaluate(`((dateStr) => {
-        const inp = document.querySelector('ytcp-date-picker input');
-        if (!inp) return 'no-date-inp';
-        inp.focus();
-        inp.select();
-        inp.value = dateStr;
-        inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        inp.dispatchEvent(new Event('change', { bubbles: true }));
-        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-        inp.blur();
-        return 'ok:' + inp.value;
-      })(${JSON.stringify(sched.studioDate)})`, { unverified: true });
-      await sleep(800);
 
       // Set time in 12-hour format ("7:00 PM") inside #time-of-day-container input + pick matching dropdown item
       await bsk.evaluate(`((timeStr) => {
@@ -1048,22 +1063,41 @@ async function publishYoutubeViaBrowser({
     if (anywayRef) await bsk.click(anywayRef, { waitMs: 2500 }).catch(() => {});
 
     // Wait for published/scheduled confirmation (popup dialog OR 2026 Studio closing wizard back to /edit, /videos, or dashboard).
-    const confirmedId = await bsk.waitFor(async () => {
-      const raw = await bsk.evaluate(`(() => {
-        const txt = document.body.innerText || '';
-        const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
-        const doneEl = document.querySelector('#done-button');
-        const wizardClosed = (!doneEl || doneEl.offsetParent === null) && !/Review and publish/i.test(txt) &&
-          (/Scheduled|Public|Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
-        const ok = hasDialogConfirm || wizardClosed;
-        const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
-        const href = link ? link.getAttribute('href') || '' : '';
-        const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/) || location.href.match(/\\/video\\/([\\w-]{11})/);
-        if (ok && m) return m[1];
-        return ok ? 'CONFIRMED' : '';
-      })()`, { unverified: true });
-      return raw || null;
-    }, { timeoutMs: 45_000, intervalMs: 1500, label: 'YouTube publish confirmation' });
+    let confirmedId;
+    try {
+      confirmedId = await bsk.waitFor(async () => {
+        const raw = await bsk.evaluate(`(() => {
+          const txt = document.body.innerText || '';
+          const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
+          const doneEl = document.querySelector('#done-button');
+          const wizardClosed = (!doneEl || doneEl.offsetParent === null) && !/Review and publish/i.test(txt) &&
+            (/Scheduled|Public|Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
+          const ok = hasDialogConfirm || wizardClosed;
+          const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
+          const href = link ? link.getAttribute('href') || '' : '';
+          const m = href.match(/(?:youtu\\.be\\/|\\/shorts\\/|v=)([\\w-]{11})/) || location.href.match(/\\/video\\/([\\w-]{11})/);
+          if (ok && m) return m[1];
+          return ok ? 'CONFIRMED' : '';
+        })()`, { unverified: true });
+        return raw || null;
+      }, { timeoutMs: 45_000, intervalMs: 1500, label: 'YouTube publish confirmation' });
+    } catch (ytConfirmErr) {
+      const diag = await bsk.evaluate(`(() => {
+        const done = document.querySelector('#done-button');
+        const errs = [...document.querySelectorAll('.error-short, [role="alert"], .error-message, ytcp-ve-error-message')]
+          .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 3);
+        const dateInp = document.querySelector('ytcp-date-picker input')?.value || '';
+        const timeInp = document.querySelector('#time-of-day-container input')?.value || '';
+        return JSON.stringify({
+          href: location.href,
+          doneTxt: done ? (done.innerText || '').trim() : null,
+          doneDis: done ? (done.hasAttribute('disabled') || done.getAttribute('aria-disabled') === 'true') : null,
+          dateInp, timeInp, errs,
+          snippet: (document.body.innerText || '').slice(0, 400).replace(/\\s+/g, ' ')
+        });
+      })()`, { unverified: true }).catch(() => '');
+      throw new Error(`${ytConfirmErr.message}${diag ? ` [${diag}]` : ''}`);
+    }
 
     const resolvedId = [confirmedId, finalVideoId, videoId].find(v => YT_VIDEO_ID.test(v || '')) || ('yt-' + randomUUID().slice(0, 11));
 
@@ -1270,75 +1304,93 @@ async function publishFacebookViaBrowser({
       throw new Error('Meta Business Suite hit a temporary upload error (stuck at 95% thumbnail processing). Retry shortly.');
     }
 
-    for (let step = 0; step < 2; step++) {
-      const clicked = await bsk.evaluate(`(() => {
+    // Advance Create -> Edit -> Share reliably (wait until Scheduling options appear rather than fixed 2 clicks).
+    let lastNextAt = 0;
+    await bsk.waitFor(async () => {
+      const state = await bsk.evaluate(`((canClick) => {
+        const txt = document.body.innerText || '';
+        const hasShareStep = /Share now/i.test(txt) && /Schedule/i.test(txt) &&
+          [...document.querySelectorAll('[role="button"], button, [role="radio"]')].some(x => /^Share now$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
+        if (hasShareStep) return 'share';
+        if (!canClick) return '';
         const nextBtns = [...document.querySelectorAll('[role="button"], button')]
           .filter(x => /^Next$/i.test((x.innerText || '').trim()) && x.offsetParent !== null &&
             x.getAttribute('aria-disabled') !== 'true' && !x.hasAttribute('disabled'));
         const b = nextBtns.at(-1);
-        if (!b) return '';
-        b.scrollIntoView({ block: 'center' });
-        b.click();
-        return 'ok';
-      })()`, { unverified: true });
-      if (!clicked) break;
-      await sleep(2200);
-    }
+        if (b) {
+          b.scrollIntoView({ block: 'center' });
+          b.click();
+          return 'clicked-next';
+        }
+        return '';
+      })(${Date.now() - lastNextAt >= 2200})`, { unverified: true });
+      if (state === 'share') return 'share';
+      if (state === 'clicked-next') lastNextAt = Date.now();
+      return null;
+    }, { timeoutMs: 45_000, intervalMs: 1200, label: 'Facebook Reel Share step' });
+    await sleep(800);
 
     // 4. Select Schedule or Share now, set date/time via native keyboard fill (so React spinbuttons commit), and submit.
     if (scheduleDate) {
       const sched = formatLocalSchedule(scheduleDate);
       await bsk.evaluate(`(() => {
         const el = [...document.querySelectorAll('[role="button"], button, [role="radio"]')].find(x => /^Schedule$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
-        if (el) { el.scrollIntoView({ block: 'center' }); el.click(); return 'ok'; }
+        if (el) { el.setAttribute('data-2px-sched-opt', '1'); el.scrollIntoView({ block: 'center' }); el.click(); return 'ok'; }
         return 'none';
       })()`, { unverified: true });
       await sleep(1200);
 
-      const datePlaceholder = await bsk.evaluate(`(() => {
+      const dateInfo = JSON.parse(await bsk.evaluate(`(() => {
         const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
         if (inp) inp.scrollIntoView({ block: 'center' });
-        return (inp?.placeholder || '').toLowerCase();
-      })()`, { unverified: true });
+        return JSON.stringify({
+          placeholder: (inp?.placeholder || '').toLowerCase(),
+          value: (inp?.value || '').trim()
+        });
+      })()`, { unverified: true }) || '{}');
+      const datePlaceholder = String(dateInfo.placeholder || '');
+      const curDateVal = String(dateInfo.value || '').trim().toLowerCase();
       const dateVal = datePlaceholder.startsWith('dd') ? sched.euDate
         : datePlaceholder.startsWith('mm') ? sched.usDate : sched.fullDate;
+      const dateAlreadyMatches = [sched.fullDate, sched.euDate, sched.usDate, sched.studioDate]
+        .some(candidate => candidate && curDateVal === String(candidate).toLowerCase());
 
-      const dateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
-      if (dateRef) {
-        await bsk.click(dateRef, { waitMs: 850 }).catch(() => {});
-        // Prefer clicking the exact target day directly inside Meta's open calendar grid when in the same month.
-        const targetDay = String(new Date(scheduleDate).getDate());
-        const targetMonth = new Date(scheduleDate).toLocaleString('en-US', { month: 'long' });
-        const pickedInCal = await bsk.evaluate(`((dayStr, monthStr) => {
-          const calText = document.body.innerText || '';
-          if (!new RegExp(monthStr, 'i').test(calText)) return '';
-          const cells = [...document.querySelectorAll('[role="gridcell"], [role="button"], button, div')].filter(el =>
-            el.offsetParent !== null &&
-            (el.innerText || '').trim() === dayStr &&
-            el.closest('[role="dialog"], [role="grid"], [role="group"], [role="application"], [aria-label*="calendar" i], [aria-label*="date" i]')
-          );
-          const hit = cells.find(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled'));
-          if (hit) { hit.click(); return 'picked:' + dayStr; }
-          return '';
-        })(${JSON.stringify(targetDay)}, ${JSON.stringify(targetMonth)})`, { unverified: true });
-        await sleep(500);
-        if (!pickedInCal) {
-          await bsk.evaluate(`(() => {
-            const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
-            if (!inp) return 'none';
-            inp.focus();
-            inp.select();
-            try { inp.setSelectionRange(0, inp.value.length); } catch {}
-            return 'selected:' + inp.value.length;
-          })()`, { unverified: true });
-          await sleep(150);
-          await bsk.press('Backspace', { waitMs: 150 }).catch(() => {});
-          for (const ch of String(dateVal)) {
-            await bsk.press(ch, { waitMs: 60 }).catch(() => {});
+      if (!dateAlreadyMatches) {
+        // Click the visible Date textbox directly (Meta's "Date picker" button sits covered behind the textbox).
+        const dateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+        if (dateRef) {
+          await bsk.click(dateRef, { waitMs: 900 }).catch(() => {});
+          // Pick the topmost clickable full-date button in Meta's open calendar grid (e.g. button "Wednesday, 16 December 2026").
+          const sCal = await bsk.sync();
+          const escapedFullDate = sched.fullDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const dayLine = (sCal?.observation?.text || '').split('\n')
+            .find(l => new RegExp(`button "[^"]*\\b${escapedFullDate}"`, 'i').test(l) && !/\[disabled\]/i.test(l));
+          const dayRef = /@e\d+/.exec(dayLine || '')?.[0] || null;
+          if (dayRef) {
+            await bsk.click(dayRef, { waitMs: 700 }).catch(() => {});
           }
-          await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
+          const updatedVal = String(await bsk.evaluate(`(() => {
+            const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+            return (inp?.value || '').trim();
+          })()`, { unverified: true }) || '').toLowerCase();
+          const calSucceeded = [sched.fullDate, sched.euDate, sched.usDate, sched.studioDate]
+            .some(c => c && updatedVal === String(c).toLowerCase());
+          if (!calSucceeded) {
+            // Fallback for dates in another month: CDP fill (handles '/' cleanly instead of key-by-key press).
+            await bsk.click(dateRef, { waitMs: 200 }).catch(() => {});
+            await bsk.fill(dateRef, dateVal, { waitMs: 350 }).catch(() => {});
+            await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
+            const afterFill = String(await bsk.evaluate(`(() => {
+              const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+              return (inp?.value || '').trim();
+            })()`, { unverified: true }) || '').toLowerCase();
+            if (!afterFill || afterFill === curDateVal) {
+              await bsk.fill(dateRef, sched.fullDate, { waitMs: 350 }).catch(() => {});
+              await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
+            }
+          }
+          await bsk.press('Escape', { waitMs: 300 }).catch(() => {});
         }
-        await bsk.press('Escape', { waitMs: 350 }).catch(() => {});
       }
 
       await bsk.evaluate(`document.querySelector('input[role="spinbutton"], [role="spinbutton"]')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
@@ -1351,22 +1403,33 @@ async function publishFacebookViaBrowser({
       const meridiemRef = await bsk.findRef(/spinbutton "meridiem"|textbox "meridiem"|combobox "meridiem"/i);
       const hoursRef = (await bsk.findRef(/spinbutton "hours"|textbox "hours"/i)) || spinRefs[0] || null;
       const minsRef = (await bsk.findRef(/spinbutton "minutes"|textbox "minutes"/i)) || spinRefs[1] || null;
+      const targetHour = meridiemRef ? sched.hour12.padStart(2, '0') : sched.hour24;
       const typeDigits = async (ref, str) => {
         if (!ref) return;
-        await bsk.click(ref, { waitMs: 220 }).catch(() => {});
+        await bsk.click(ref, { waitMs: 250 }).catch(() => {});
         for (const ch of String(str)) {
-          await bsk.press(ch, { waitMs: 90 }).catch(() => {});
+          await bsk.press(ch, { waitMs: 110 }).catch(() => {});
         }
-        await sleep(200);
+        await sleep(220);
       };
-      await typeDigits(hoursRef, meridiemRef ? sched.hour12.padStart(2, '0') : sched.hour24);
-      await typeDigits(minsRef, sched.minute);
-      if (meridiemRef) {
-        await bsk.click(meridiemRef, { waitMs: 200 }).catch(() => {});
-        await bsk.press(sched.ampm[0].toLowerCase(), { waitMs: 250 }).catch(() => {});
+      for (let tTry = 0; tTry < 2; tTry++) {
+        await typeDigits(hoursRef, targetHour);
+        await typeDigits(minsRef, sched.minute);
+        if (meridiemRef) {
+          await bsk.click(meridiemRef, { waitMs: 200 }).catch(() => {});
+          await bsk.press(sched.ampm[0].toLowerCase(), { waitMs: 250 }).catch(() => {});
+        }
+        await bsk.press('Tab', { waitMs: 400 }).catch(() => {});
+        const timeOk = await bsk.evaluate(`((h, m) => {
+          const txt = (document.body.innerText || '').replace(/\\s+/g, ' ');
+          const mTxt = txt.match(/Time input[^A-Za-z0-9]*(\\d{1,2})\\s*:\\s*(\\d{2})/i);
+          if (!mTxt) return 'ok';
+          return (Number(mTxt[1]) === Number(h) && mTxt[2] === m) ? 'ok' : '';
+        })(${JSON.stringify(targetHour)}, ${JSON.stringify(sched.minute)})`, { unverified: true });
+        if (timeOk === 'ok') break;
+        await sleep(300);
       }
-      await bsk.press('Tab', { waitMs: 400 }).catch(() => {});
-      await sleep(600);
+      await sleep(500);
     } else {
       await bsk.evaluate(`(() => {
         const el = [...document.querySelectorAll('[role="button"], button, [role="radio"]')].find(x => /^Share now$/i.test((x.innerText || '').trim()) && x.offsetParent !== null);
@@ -1377,42 +1440,84 @@ async function publishFacebookViaBrowser({
     }
 
     const submitWord = scheduleDate ? 'Schedule' : 'Share';
-    await bsk.waitFor(async () => {
-      const ok = await bsk.evaluate(`((word) => {
-        const matches = [...document.querySelectorAll('[role="button"], button')].filter(x =>
+    // Wait for the FOOTER submit CTA specifically (excluding the scheduling-option card tagged above,
+    // and checking disabled BEFORE selecting .at(-1)), so a disabled footer "Schedule" button never
+    // falls back to clicking the "Schedule" option card.
+    try {
+      await bsk.waitFor(async () => {
+        const ok = await bsk.evaluate(`((word) => {
+          const all = [...document.querySelectorAll('[role="button"], button')].filter(x =>
+            new RegExp('^' + word + '$', 'i').test((x.innerText || '').trim()) &&
+            x.offsetParent !== null &&
+            x.getAttribute('data-2px-sched-opt') !== '1'
+          );
+          const footerBtn = all.at(-1);
+          if (!footerBtn) return '';
+          const disabled = footerBtn.getAttribute('aria-disabled') === 'true' || footerBtn.hasAttribute('disabled');
+          return disabled ? '' : 'ready';
+        })(${JSON.stringify(submitWord)})`, { unverified: true });
+        return ok || null;
+      }, { timeoutMs: 120_000, intervalMs: 2000, label: 'Facebook Reel publish button' });
+    } catch (btnErr) {
+      const diag = await bsk.evaluate(`(() => {
+        const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+        const timeTxt = (document.body.innerText || '').match(/Time input[\\s\\S]{0,60}/)?.[0] || '';
+        const alerts = [...document.querySelectorAll('[role="alert"], [aria-live]')]
+          .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 3);
+        return JSON.stringify({ dateVal: inp?.value || '', timeTxt, alerts });
+      })()`, { unverified: true }).catch(() => '');
+      throw new Error(`${btnErr.message}${diag ? ` [${diag}]` : ''}`);
+    }
+
+    // Click the footer CTA (next to "Back") via real CDP click when distinguishable, else DOM click.
+    const submitSnap = await bsk.sync();
+    const submitRe = new RegExp(`button "${submitWord}"`, 'i');
+    const submitRefs = (submitSnap?.observation?.text || '').split('\n')
+      .filter(l => submitRe.test(l))
+      .map(l => /@e\d+/.exec(l)?.[0])
+      .filter(Boolean);
+    const footerSubmitRef = (!scheduleDate || submitRefs.length >= 2) ? (submitRefs.at(-1) || null) : null;
+    if (footerSubmitRef) {
+      await bsk.click(footerSubmitRef, { waitMs: 1500 }).catch(() => {});
+    } else {
+      await bsk.evaluate(`((word) => {
+        const all = [...document.querySelectorAll('[role="button"], button')].filter(x =>
           new RegExp('^' + word + '$', 'i').test((x.innerText || '').trim()) &&
           x.offsetParent !== null &&
-          x.getAttribute('aria-disabled') !== 'true' &&
-          !x.hasAttribute('disabled')
+          x.getAttribute('data-2px-sched-opt') !== '1'
         );
-        return matches.length ? 'ready' : '';
+        const btn = all.at(-1);
+        if (btn && btn.getAttribute('aria-disabled') !== 'true' && !btn.hasAttribute('disabled')) {
+          btn.scrollIntoView({ block: 'center' });
+          btn.click();
+          return 'clicked';
+        }
+        return 'none';
       })(${JSON.stringify(submitWord)})`, { unverified: true });
-      return ok || null;
-    }, { timeoutMs: 120_000, intervalMs: 2000, label: 'Facebook Reel publish button' });
-
-    // Click the LAST matching button (the footer CTA next to "Back", not the scheduling-option card).
-    await bsk.evaluate(`((word) => {
-      const matches = [...document.querySelectorAll('[role="button"], button')].filter(x =>
-        new RegExp('^' + word + '$', 'i').test((x.innerText || '').trim()) &&
-        x.offsetParent !== null &&
-        x.getAttribute('aria-disabled') !== 'true' &&
-        !x.hasAttribute('disabled')
-      );
-      const btn = matches.at(-1);
-      if (btn) { btn.scrollIntoView({ block: 'center' }); btn.click(); return 'clicked'; }
-      return 'none';
-    })(${JSON.stringify(submitWord)})`, { unverified: true });
+    }
 
     // Wait for Meta Business Suite to accept and leave reels_composer (or show confirmation).
-    await bsk.waitFor(async () => {
-      const state = await bsk.evaluate(`(() => {
-        if (!/reels_composer/i.test(location.href)) return 'REDIRECTED';
-        const txt = document.body.innerText || '';
-        if (/has been scheduled|Reel scheduled|Your reel is being processed|Your reel has been shared|View in Planner/i.test(txt)) return 'CONFIRMED';
-        return '';
-      })()`, { unverified: true });
-      return state || null;
-    }, { timeoutMs: 45_000, intervalMs: 2000, label: 'Facebook Reel confirmation' });
+    try {
+      await bsk.waitFor(async () => {
+        const state = await bsk.evaluate(`(() => {
+          if (!/reels_composer/i.test(location.href)) return 'REDIRECTED';
+          const txt = document.body.innerText || '';
+          if (/has been scheduled|Reel scheduled|Your reel is being processed|Your reel has been shared|View in Planner/i.test(txt)) return 'CONFIRMED';
+          return '';
+        })()`, { unverified: true });
+        return state || null;
+      }, { timeoutMs: 60_000, intervalMs: 2000, label: 'Facebook Reel confirmation' });
+    } catch (confirmErr) {
+      const diag = await bsk.evaluate(`(() => {
+        const alerts = [...document.querySelectorAll('[role="alert"], [aria-live]')]
+          .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 3);
+        const btns = [...document.querySelectorAll('[role="button"], button')]
+          .filter(x => /^(Schedule|Share|Next|Back)$/i.test((x.innerText || '').trim()) && x.offsetParent !== null)
+          .map(x => (x.innerText || '').trim() + (x.getAttribute('aria-disabled') === 'true' || x.hasAttribute('disabled') ? ':disabled' : ':enabled'));
+        return JSON.stringify({ href: location.href, alerts, btns });
+      })()`, { unverified: true }).catch(() => '');
+      throw new Error(`${confirmErr.message}${diag ? ` [${diag}]` : ''}`);
+    }
 
     return {
       id: 'fb-' + randomUUID().slice(0, 12),
