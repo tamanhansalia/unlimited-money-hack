@@ -269,12 +269,34 @@ end run`;
 function parseBrowsersTable(output) {
   const lines = String(output || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const browsers = [];
+  let headerIdx = null;
   for (const line of lines) {
-    if (/^INSTANCE\b/i.test(line) || /^-+$/.test(line)) continue;
+    if (/^INSTANCE\b/i.test(line)) {
+      const headers = line.split(/\s{2,}/).map(h => h.trim().toUpperCase());
+      headerIdx = {
+        instance: headers.indexOf('INSTANCE'),
+        browser: headers.indexOf('BROWSER'),
+        ext: headers.indexOf('EXT'),
+        label: headers.indexOf('LABEL'),
+        sessions: headers.indexOf('SESSIONS')
+      };
+      continue;
+    }
+    if (/^-+$/.test(line) || /^note:/i.test(line)) continue;
     const cols = line.split(/\s{2,}/);
     if (cols.length < 4) continue;
-    const [instance, browser, ext, label, sessions] = cols;
+    const pick = (name, fallbackIdx) => {
+      const i = headerIdx && headerIdx[name] >= 0 ? headerIdx[name] : fallbackIdx;
+      return i >= 0 && i < cols.length ? cols[i] : '';
+    };
+    const isV07 = !headerIdx && cols.length >= 7;
+    const instance = pick('instance', 0);
+    const browser = pick('browser', 1);
+    const ext = pick('ext', isV07 ? 4 : 2);
+    const label = pick('label', isV07 ? 5 : 3);
+    const sessions = pick('sessions', isV07 ? 6 : 4);
     const cleanLabel = label && label !== '-' ? label.trim() : '';
+    if (!instance.trim()) continue;
     browsers.push({
       instance: instance.trim(),
       browser: browser.trim(),

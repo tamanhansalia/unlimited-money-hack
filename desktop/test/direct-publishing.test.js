@@ -371,6 +371,17 @@ test('Direct Browser helpers parse bsk browser list and round schedule times cle
   assert.deepEqual(parsed[1], { instance: 'efd608a4', browser: 'chrome 158.0.0.0', ext: '0.6.0', label: 'work profile', selector: 'work profile', sessions: 1 });
   assert.deepEqual(parsed[2], { instance: 'd02bea3e', browser: 'chrome 158.0.0.0', ext: '0.6.0', label: '', selector: 'd02bea3e', sessions: 0 });
 
+  // bsk 0.7.0+ adds ENGINE and ENHANCED columns before EXT / LABEL / SESSIONS.
+  const raw07 = [
+    'INSTANCE  BROWSER           ENGINE    ENHANCED  EXT    LABEL         SESSIONS',
+    'efd608a4  chrome 159.0.0.0  chromium  -         0.7.0  work profile  0',
+    '74698871  chrome 159.0.0.0  chromium  -         0.7.0  ATX           2'
+  ].join('\n');
+  const parsed07 = directBrowser.parseBrowsersTable(raw07);
+  assert.equal(parsed07.length, 2);
+  assert.deepEqual(parsed07[0], { instance: 'efd608a4', browser: 'chrome 159.0.0.0', ext: '0.7.0', label: 'work profile', selector: 'work profile', sessions: 0 });
+  assert.deepEqual(parsed07[1], { instance: '74698871', browser: 'chrome 159.0.0.0', ext: '0.7.0', label: 'ATX', selector: 'ATX', sessions: 2 });
+
   const formatted = directBrowser.formatLocalSchedule('2026-12-15T13:37:00.000Z');
   assert.match(formatted.studioDate, /^[A-Z][a-z]{2} \d{1,2}, 2026$/);
   assert.match(formatted.usDate, /^\d{2}\/\d{2}\/2026$/);
