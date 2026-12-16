@@ -367,14 +367,14 @@ function createBskSession(scope, run) {
   }
 
   async function click(target, { waitMs = 900 } = {}) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const s = await sync();
         await run(['click', '--scope', scope, '--context', s.ctx, '--observation', s.obs, target], { timeout: 25_000 });
         if (waitMs > 0) await sleep(waitMs);
         return;
       } catch (err) {
-        if (attempt === 0 && /clock|actionable|observation/i.test(err.message || '')) {
+        if (attempt < 2 && /clock|actionable|observation|control context/i.test(err.message || '')) {
           await sleep(800);
           continue;
         }
@@ -384,12 +384,23 @@ function createBskSession(scope, run) {
   }
 
   async function fill(target, value, { waitMs = 400, noClear = false } = {}) {
-    const s = await sync();
-    const args = ['fill', '--scope', scope, '--context', s.ctx, '--observation', s.obs];
-    if (noClear) args.push('--no-clear');
-    args.push('--value', String(value), target);
-    await run(args, { timeout: 25_000 });
-    if (waitMs > 0) await sleep(waitMs);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const s = await sync();
+        const args = ['fill', '--scope', scope, '--context', s.ctx, '--observation', s.obs];
+        if (noClear) args.push('--no-clear');
+        args.push('--value', String(value), target);
+        await run(args, { timeout: 25_000 });
+        if (waitMs > 0) await sleep(waitMs);
+        return;
+      } catch (err) {
+        if (attempt < 2 && /clock|observation|control context/i.test(err.message || '')) {
+          await sleep(500);
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   async function press(key, { waitMs = 100 } = {}) {
@@ -553,8 +564,8 @@ async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 25
         if (await tryWakeChromeProfile(browser, run, beforeState)) continue;
         throw new Error(`Chrome profile “${browser}” is not connected to BrowserSkill. Open your “${browser}” Chrome window and retry.`);
       }
-      if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed|main page failed to load/i.test(msg)) {
-        await sleep(1200);
+      if (attempt < 3 && /shared page control|observation changed|initial task tab changed|cannot be observed|main page failed to load|extension disconnected|transport closed/i.test(msg)) {
+        await sleep(2000);
         continue;
       }
       if (/requested resource does not exist/i.test(msg)) {
@@ -1106,10 +1117,15 @@ async function publishYoutubeViaBrowser({
         const raw = await bsk.evaluate(`(() => {
           const txt = document.body.innerText || '';
           const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
+          const dlg = document.querySelector('ytcp-uploads-dialog tp-yt-paper-dialog, ytcp-uploads-dialog');
+          const dlgStyle = dlg ? getComputedStyle(dlg) : null;
+          const dlgClosed = !dlg || dlg.getAttribute('aria-hidden') === 'true' || dlgStyle.display === 'none' || dlgStyle.visibility === 'hidden' || Number(dlgStyle.opacity) === 0;
           const doneEl = document.querySelector('#done-button');
-          const doneVisible = Boolean(doneEl && doneEl.offsetParent !== null && doneEl.getBoundingClientRect().width > 0);
-          const wizardClosed = !doneVisible && !/Review and publish/i.test(txt) &&
-            (/Scheduled|Public|Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
+          const doneStyle = doneEl ? getComputedStyle(doneEl) : null;
+          const doneVisible = Boolean(doneEl && !dlgClosed && doneEl.offsetParent !== null && doneEl.getBoundingClientRect().width > 0 && doneStyle.visibility !== 'hidden' && doneStyle.display !== 'none');
+          const doneDisabledOnDashboard = Boolean(doneEl && (doneEl.hasAttribute('disabled') || doneEl.getAttribute('aria-disabled') === 'true') && /Channel dashboard|Channel content|All changes saved/i.test(txt));
+          const wizardClosed = (!doneVisible || doneDisabledOnDashboard) && !/Review and publish/i.test(txt) &&
+            (/Scheduled|Public|Undo changes|Channel dashboard|Channel content|All changes saved/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
           const ok = hasDialogConfirm || wizardClosed;
           const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
           const href = link ? link.getAttribute('href') || '' : '';
@@ -1308,6 +1324,8 @@ async function publishFacebookViaBrowser({
     if (capRef) {
       await bsk.click(capRef, { waitMs: 350 }).catch(() => {});
       await bsk.fill(capRef, caption, { waitMs: 600, noClear: true }).catch(() => {});
+      await bsk.press('Escape', { waitMs: 250 }).catch(() => {});
+      await bsk.evaluate(`document.activeElement?.blur(); 'ok'`, { unverified: true }).catch(() => {});
     }
     const filledLen = Number(await bsk.evaluate(`(document.querySelector('[contenteditable="true"][role="textbox"], textarea')?.innerText || document.querySelector('textarea')?.value || '').trim().length`, { unverified: true })) || 0;
     if (!filledLen) {
@@ -1418,45 +1436,69 @@ async function publishFacebookViaBrowser({
       const curDateVal = String(dateInfo.value || '').trim().toLowerCase();
       const dateVal = datePlaceholder.startsWith('dd') ? sched.euDate
         : datePlaceholder.startsWith('mm') ? sched.usDate : sched.fullDate;
-      const dateAlreadyMatches = [sched.fullDate, sched.euDate, sched.usDate, sched.studioDate]
-        .some(candidate => candidate && curDateVal === String(candidate).toLowerCase());
+      const readDateVal = async () => String(await bsk.evaluate(`(() => {
+        const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+        return (inp?.value || '').trim();
+      })()`, { unverified: true }) || '').trim().toLowerCase();
+      const dateMatchesTarget = val => Boolean(val) && [sched.fullDate, sched.euDate, sched.usDate, sched.studioDate]
+        .some(candidate => candidate && val === String(candidate).toLowerCase());
 
-      if (!dateAlreadyMatches) {
-        // Click the visible Date textbox directly (Meta's "Date picker" button sits covered behind the textbox).
-        const dateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
-        if (dateRef) {
+      if (!dateMatchesTarget(curDateVal)) {
+        const escapedFullDate = sched.fullDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        let matched = false;
+        for (let dTry = 0; dTry < 3 && !matched; dTry++) {
+          await bsk.evaluate(`(() => {
+            const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
+            if (inp) inp.scrollIntoView({ block: 'center' });
+            return 'ok';
+          })()`, { unverified: true }).catch(() => {});
+          await sleep(250);
+          // Click the visible Date textbox directly (Meta's "Date picker" button sits covered behind the textbox).
+          const dateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+          if (!dateRef) {
+            await sleep(500);
+            continue;
+          }
           await bsk.click(dateRef, { waitMs: 900 }).catch(() => {});
-          // Pick the topmost clickable full-date button in Meta's open calendar grid (e.g. button "Wednesday, 16 December 2026").
+          // Pick the topmost clickable full-date button in Meta's open calendar grid (e.g. button "Friday, 18 December 2026").
           const sCal = await bsk.sync();
-          const escapedFullDate = sched.fullDate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           const dayLine = (sCal?.observation?.text || '').split('\n')
             .find(l => new RegExp(`button "[^"]*\\b${escapedFullDate}"`, 'i').test(l) && !/\[disabled\]/i.test(l));
           const dayRef = /@e\d+/.exec(dayLine || '')?.[0] || null;
           if (dayRef) {
-            await bsk.click(dayRef, { waitMs: 700 }).catch(() => {});
+            await bsk.click(dayRef, { waitMs: 800 }).catch(() => {});
           }
-          const updatedVal = String(await bsk.evaluate(`(() => {
-            const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
-            return (inp?.value || '').trim();
-          })()`, { unverified: true }) || '').toLowerCase();
-          const calSucceeded = [sched.fullDate, sched.euDate, sched.usDate, sched.studioDate]
-            .some(c => c && updatedVal === String(c).toLowerCase());
-          if (!calSucceeded) {
-            // Fallback for dates in another month: CDP fill (handles '/' cleanly instead of key-by-key press).
-            await bsk.click(dateRef, { waitMs: 200 }).catch(() => {});
-            await bsk.fill(dateRef, dateVal, { waitMs: 350 }).catch(() => {});
-            await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
-            const afterFill = String(await bsk.evaluate(`(() => {
-              const inp = [...document.querySelectorAll('input')].find(i => /dd\\/mm|mm\\/dd|date/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
-              return (inp?.value || '').trim();
-            })()`, { unverified: true }) || '').toLowerCase();
-            if (!afterFill || afterFill === curDateVal) {
-              await bsk.fill(dateRef, sched.fullDate, { waitMs: 350 }).catch(() => {});
-              await bsk.press('Enter', { waitMs: 400 }).catch(() => {});
+          if (dateMatchesTarget(await readDateVal())) {
+            matched = true;
+            break;
+          }
+          // Fallback for dates in another month or when calendar click missed: refresh ref and use CDP fill.
+          const freshDateRef = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+          if (freshDateRef) {
+            await bsk.click(freshDateRef, { waitMs: 250 }).catch(() => {});
+            await bsk.fill(freshDateRef, dateVal, { waitMs: 400 }).catch(() => {});
+            await bsk.press('Enter', { waitMs: 450 }).catch(() => {});
+            if (dateMatchesTarget(await readDateVal())) {
+              matched = true;
+              break;
+            }
+            const freshDateRef2 = await bsk.findRef(/textbox .*Date picker|textbox .*placeholder="(dd\/mm\/yyyy|mm\/dd\/yyyy)"|textbox .*202\d/i);
+            if (freshDateRef2) {
+              await bsk.fill(freshDateRef2, sched.fullDate, { waitMs: 400 }).catch(() => {});
+              await bsk.press('Enter', { waitMs: 450 }).catch(() => {});
+              if (dateMatchesTarget(await readDateVal())) {
+                matched = true;
+                break;
+              }
             }
           }
-          await bsk.press('Escape', { waitMs: 300 }).catch(() => {});
+          await bsk.press('Escape', { waitMs: 350 }).catch(() => {});
         }
+        const finalDateVal = await readDateVal();
+        if (!matched && !dateMatchesTarget(finalDateVal)) {
+          throw new Error(`Could not set Facebook Reel schedule date to ${sched.fullDate} (input stayed "${finalDateVal || 'empty'}").`);
+        }
+        await bsk.press('Escape', { waitMs: 250 }).catch(() => {});
       }
 
       await bsk.evaluate(`document.querySelector('input[role="spinbutton"], [role="spinbutton"]')?.scrollIntoView({ block: 'center' }); 'ok'`, { unverified: true });
