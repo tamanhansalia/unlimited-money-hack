@@ -1140,14 +1140,18 @@ function createPublishing({
             }
           } else if (platform === 'facebook') {
             const fbDesc = String(details?.description || '').trim();
+            const fbPrompt = String(details?.firstComment || '').trim();
+            const fbCreator = String(details?.creator || '').trim();
             if (service === DIRECT_API) {
               if (!resolved.apiCreds?.facebook) throw new Error('Facebook Page Reels API is not connected on this profile.');
-              post = await directApi.publishFacebook(resolved.apiCreds.facebook, { file, title, description: fbDesc, scheduleDate });
+              const caption = directBrowser.buildFacebookReelCaption({ title, description: fbDesc, firstComment: fbPrompt, creator: fbCreator });
+              post = await directApi.publishFacebook(resolved.apiCreds.facebook, { file, title, description: caption, scheduleDate });
             } else {
               post = await directBrowser.publishFacebookViaBrowser({
                 browser: resolved.browserConfig.browser,
                 facebookPageId: resolved.browserConfig.facebookPageId,
-                file, title, description: fbDesc, tags: youtubeTags(details?.tags), scheduleDate
+                file, title, description: fbDesc, firstComment: fbPrompt, creator: fbCreator,
+                tags: youtubeTags(details?.tags), scheduleDate
               });
             }
           } else {

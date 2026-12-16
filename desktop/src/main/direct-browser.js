@@ -1030,9 +1030,14 @@ async function publishYoutubeViaBrowser({
         const items = [...document.querySelectorAll('tp-yt-paper-item, ytcp-text-menu tp-yt-paper-item')];
         const hit = items.find(el => norm(el.innerText) === norm(timeStr));
         if (hit) { hit.scrollIntoView({ block: 'center' }); hit.click(); return 'picked'; }
+        document.querySelector('#time-of-day-container input')?.blur();
         return 'typed';
       })(${JSON.stringify(sched.time12)})`, { unverified: true });
-      await sleep(800);
+      await sleep(600);
+      // Dismiss any lingering time dropdown overlay so it cannot intercept the final Schedule click.
+      const timeMenuOpen = await bsk.evaluate(`document.querySelector('ytcp-text-menu[open], tp-yt-iron-dropdown[aria-hidden="false"] tp-yt-paper-item') ? 'open' : ''`, { unverified: true });
+      if (timeMenuOpen === 'open') await bsk.press('Escape', { waitMs: 350 }).catch(() => {});
+      await sleep(400);
     } else {
       const pubRef = await bsk.findRef(/radio "Public"/i);
       if (pubRef) await bsk.click(pubRef, { waitMs: 700 });
@@ -1073,11 +1078,21 @@ async function publishYoutubeViaBrowser({
     }, { timeoutMs: 120_000, intervalMs: 2000, label: 'YouTube upload processing to finish' });
 
     const doneRef = await bsk.findRef(scheduleDate ? /button "Schedule"/i : /button "Publish"/i, { last: true });
-    if (doneRef) await bsk.click(doneRef, { waitMs: 2000 }).catch(() => {});
-    const stillHasDone = await bsk.evaluate(`document.querySelector('#done-button') && document.querySelector('#done-button').offsetParent !== null ? 'yes' : ''`, { unverified: true });
-    if (stillHasDone === 'yes') {
-      await bsk.evaluate(`(document.querySelector('#done-button button') || document.querySelector('#done-button'))?.click(); 'ok'`, { unverified: true });
-      await sleep(2000);
+    if (doneRef) await bsk.click(doneRef, { waitMs: 2200 }).catch(() => {});
+    for (let clickTry = 0; clickTry < 2; clickTry++) {
+      const stillHasDone = await bsk.evaluate(`(() => {
+        const d = document.querySelector('#done-button');
+        if (!d || d.offsetParent === null || d.getBoundingClientRect().width === 0) return '';
+        if (d.hasAttribute('disabled') || d.getAttribute('aria-disabled') === 'true') return '';
+        return 'yes';
+      })()`, { unverified: true });
+      if (stillHasDone !== 'yes') break;
+      await bsk.evaluate(`(() => {
+        const d = document.querySelector('#done-button button') || document.querySelector('#done-button');
+        if (d) { d.scrollIntoView({ block: 'center' }); d.click(); }
+        return 'ok';
+      })()`, { unverified: true });
+      await sleep(2200);
     }
 
     // If YouTube shows a "still checking" interstitial ("Schedule anyway" / "Publish anyway"), confirm it.
@@ -1092,7 +1107,8 @@ async function publishYoutubeViaBrowser({
           const txt = document.body.innerText || '';
           const hasDialogConfirm = /Video published|Video scheduled|Shorts published|Video will be made public|scheduled to become public/i.test(txt);
           const doneEl = document.querySelector('#done-button');
-          const wizardClosed = (!doneEl || doneEl.offsetParent === null) && !/Review and publish/i.test(txt) &&
+          const doneVisible = Boolean(doneEl && doneEl.offsetParent !== null && doneEl.getBoundingClientRect().width > 0);
+          const wizardClosed = !doneVisible && !/Review and publish/i.test(txt) &&
             (/Scheduled|Public|Undo changes|Channel dashboard|Channel content/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
           const ok = hasDialogConfirm || wizardClosed;
           const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
@@ -1174,8 +1190,37 @@ async function publishYoutubeViaBrowser({
 
 /* ───────── Native Facebook Reels Upload (Meta Business Suite) via BrowserSkill ───────── */
 
+/**
+ * Build a spoiler-free, engagement-first Facebook Reels caption.
+ * Uses the clip's clip-specific `firstComment` question right under the title to drive comments & DM shares
+ * (Meta's top ranking signals past the 200–300 view test gate) while keeping creator attribution & clean hashtags.
+ */
+function buildFacebookReelCaption({ title = '', description = '', firstComment = '', creator = '' } = {}) {
+  const cleanTitle = String(title || '').trim();
+  const cleanDesc = String(description || '').trim();
+  const cleanPrompt = String(firstComment || '').trim();
+  const creditMatch = cleanDesc.match(/^Credit:\s*(.+)$/im);
+  const creditName = String(creator || (creditMatch ? creditMatch[1] : '') || '').trim();
+  const defaultTags = '#reels #hindicomedy #standupcomedy #comedyreels #entertainment';
+  const existingHashtags = (cleanDesc.match(/#[a-z0-9_]+/gi) || []).join(' ');
+
+  if (cleanPrompt) {
+    const ctaLine = /comment|share|tag/i.test(cleanPrompt)
+      ? `👇 ${cleanPrompt}`
+      : `👇 ${cleanPrompt} Comment & share with a friend!`;
+    const parts = [cleanTitle, ctaLine];
+    if (creditName) parts.push(`Credit: ${creditName}`);
+    parts.push(/#reels\b/i.test(existingHashtags) ? existingHashtags : defaultTags);
+    return parts.filter(Boolean).join('\n\n').slice(0, 2200);
+  }
+
+  const baseCaption = [cleanTitle, cleanDesc].filter(Boolean).join('\n\n');
+  return (/#reels\b/i.test(baseCaption) ? baseCaption : `${baseCaption}\n\n${defaultTags}`).slice(0, 2200);
+}
+
 async function publishFacebookViaBrowser({
-  browser, facebookPageId = '', file, title, description, tags = [], scheduleDate = null, run = defaultRunner()
+  browser, facebookPageId = '', file, title, description, firstComment = '', creator = '',
+  tags = [], scheduleDate = null, run = defaultRunner()
 }) {
   const composerUrl = facebookPageId
     ? `https://business.facebook.com/latest/reels_composer?asset_id=${encodeURIComponent(facebookPageId)}`
@@ -1251,8 +1296,7 @@ async function publishFacebookViaBrowser({
     }
 
     // 2. Fill Reel caption / description via real CDP input (Meta Lexical ignores synthetic JS paste events).
-    const baseCaption = [String(title || '').trim(), String(description || '').trim()].filter(Boolean).join('\n\n');
-    const caption = (/#reels\b/i.test(baseCaption) ? baseCaption : `${baseCaption}\n\n#reels #entertainment #hindicomedy #standupcomedy`).slice(0, 2200);
+    const caption = buildFacebookReelCaption({ title, description, firstComment, creator });
     await bsk.waitFor(async () => {
       const ok = await bsk.evaluate(`document.querySelector('[contenteditable="true"][role="textbox"], textarea') ? 'ready' : ''`, { unverified: true });
       return ok || null;
@@ -1641,6 +1685,7 @@ module.exports = {
   dismissPendingDialogs,
   parseBrowsersTable,
   formatLocalSchedule,
+  buildFacebookReelCaption,
   listBrowsers,
   verifyBrowser,
   publishYoutubeViaBrowser,

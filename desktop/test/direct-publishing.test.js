@@ -387,6 +387,23 @@ test('Direct Browser helpers parse bsk browser list and round schedule times cle
   assert.match(formatted.usDate, /^\d{2}\/\d{2}\/2026$/);
   assert.match(formatted.time24, /^\d{2}:(00|15|30|45)$/);
   assert.match(formatted.time12, /^\d{1,2}:(00|15|30|45) (AM|PM)$/);
+
+  // Facebook Reel captions prioritize the spoiler-free comment/share CTA over long summary paragraphs.
+  const fbCap = directBrowser.buildFacebookReelCaption({
+    title: 'Bangalore Interview Mein C++, Java Aur Kannada?! 😂 | Harshit Mahawar',
+    description: 'Long plot summary...\n\nCredit: Harshit Mahawar',
+    firstComment: 'Interview mein tum kaunsi language bologe?'
+  });
+  assert.match(fbCap, /👇 Interview mein tum kaunsi language bologe\? Comment & share with a friend!/);
+  assert.match(fbCap, /Credit: Harshit Mahawar/);
+  assert.match(fbCap, /#reels #hindicomedy/);
+  assert.doesNotMatch(fbCap, /Long plot summary/);
+
+  const fbFallback = directBrowser.buildFacebookReelCaption({
+    title: 'Quick Clip',
+    description: 'Short summary'
+  });
+  assert.match(fbFallback, /Quick Clip[\s\S]+Short summary[\s\S]+#reels/);
 });
 
 test('Direct Browser verifyBrowser connects YouTube + Facebook and always closes bsk sessions (even on error)', async () => {
