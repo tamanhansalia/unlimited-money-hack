@@ -1,6 +1,19 @@
-"""Neural voiceover synthesis, word-level timing extraction, and broadcast loudness mastering."""
+"""Studio Voice Engine for 2PixelHack AI Explainer Studio.
+
+Engine priority (high-quality local first, never robotic OS `say` unless air-gapped):
+1. VoiceStudio (https://github.com/debpalash/voicestudio) at http://localhost:3900
+   - Supports cloned voices, designed voices, OmniVoice/Chatterbox/Qwen3-TTS/Kokoro engines
+   - Uses `/v1/text-to-speech/{voice_id}/with-timestamps` (exact character/word alignment) or `/v1/audio/speech`
+2. Built-in Local Neural Kokoro-ONNX (82M studio neural TTS running 100% locally on Apple Silicon)
+3. Edge Neural TTS (cloud backup with retries & same-language fallback)
+4. Offline OS fallback (for air-gapped unit tests only)
+
+All audio is aligned per scene, mixed with procedural studio SFX / ambient bed, checked for
+YouTube Shorts duration limits (<= 56s), and mastered to broadcast -14 LUFS / -1.0 dBTP.
+"""
 
 import asyncio
+import base64
 import json
 import math
 import os
@@ -8,22 +21,191 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import wave
 from pathlib import Path
 
+import explainer_sfx
+
 PRESETS = json.loads(Path(__file__).with_name("explainer-presets.json").read_text(encoding="utf-8"))
 VOICES_BY_ID = {voice["id"]: voice for voice in PRESETS["voices"]}
-MIN_SCENE_DURATION = 2.6
-INTER_SCENE_PAUSE = 0.24
-FINAL_TAIL_PAUSE = 0.45
+LEGACY_VOICE_MAP = {
+    "en-us-andrew": "kokoro:am_michael",
+    "en-us-brian": "kokoro:am_fenrir",
+    "en-us-ava": "kokoro:af_heart",
+    "en-in-neerja": "kokoro:af_bella",
+    "hi-in-swara": "kokoro:hf_alpha",
+}
+VOICESTUDIO_DEFAULT_URL = os.environ.get("VOICESTUDIO_URL", "http://127.0.0.1:3900").rstrip("/")
+KOKORO_CACHE_DIR = Path(os.environ.get("PIXELHACK_KOKORO_DIR", str(Path.home() / ".cache" / "2pixelhack" / "kokoro")))
+MIN_SCENE_DURATION = 2.4
+INTER_SCENE_PAUSE = 0.20
+FINAL_TAIL_PAUSE = 0.42
+
+_kokoro_singleton = None
+
+
+def _http_json(url, *, method="GET", payload=None, timeout=4.0, headers=None):
+    hdrs = {"Accept": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace")), dict(resp.headers.items())
+
+
+def _http_bytes(url, *, method="POST", payload=None, timeout=60.0, headers=None):
+    hdrs = {"Accept": "*/*"}
+    if headers:
+        hdrs.update(headers)
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read(), dict(resp.headers.items())
+
+
+def _voicestudio_app_installed():
+    if shutil.which("voicestudio"):
+        return True
+    if sys.platform == "darwin":
+        return Path("/Applications/VoiceStudio.app").exists() or (Path.home() / "Applications" / "VoiceStudio.app").exists()
+    return False
+
+
+def voicestudio_status(base_url=None):
+    """Probe local VoiceStudio backend (`http://127.0.0.1:3900`) and discover saved/cloned voices."""
+    url = (base_url or os.environ.get("VOICESTUDIO_URL") or VOICESTUDIO_DEFAULT_URL).rstrip("/")
+    installed = _voicestudio_app_installed()
+    result = {
+        "installed": installed,
+        "running": False,
+        "url": url,
+        "engine": "",
+        "voices": [],
+    }
+    try:
+        health, _ = _http_json(f"{url}/health", timeout=2.2)
+        if isinstance(health, dict):
+            result["running"] = True
+            result["engine"] = str(health.get("engine") or health.get("active_engine") or health.get("status") or "ready")
+    except Exception:
+        return result
+
+    # Discover saved/cloned/designed voices from VoiceStudio's ElevenLabs/OpenAI endpoints.
+    raw_voices = []
+    for endpoint in ("/v1/voices", "/v1/audio/voices"):
+        try:
+            body, _ = _http_json(f"{url}{endpoint}", timeout=3.0)
+            if isinstance(body, dict) and isinstance(body.get("voices"), list):
+                raw_voices = body["voices"]
+                break
+            if isinstance(body, list):
+                raw_voices = body
+                break
+        except Exception:
+            continue
+
+    voices = []
+    seen = set()
+    for item in raw_voices:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("voice_id") or item.get("id") or "").strip()
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        name = str(item.get("name") or vid).strip()
+        category = str(item.get("category") or "").strip()
+        labels = item.get("labels") if isinstance(item.get("labels"), dict) else {}
+        lang = str(labels.get("language") or item.get("language") or "en").lower()[:2]
+        suffix = f" · {category}" if category else ""
+        voices.append({
+            "id": f"voicestudio:{vid}",
+            "engine": "voicestudio",
+            "voicestudioVoice": vid,
+            "label": f"VoiceStudio · {name}{suffix}",
+            "language": "hi" if lang == "hi" else "en",
+        })
+    result["voices"] = voices
+    return result
+
+
+def kokoro_status():
+    """Check whether local Kokoro-ONNX package and model weights are ready."""
+    model_candidates = [
+        KOKORO_CACHE_DIR / "kokoro-v1.0.onnx",
+        KOKORO_CACHE_DIR / "kokoro-v1.0.int8.onnx",
+    ]
+    model_path = next((p for p in model_candidates if p.is_file() and p.stat().st_size > 1_000_000), None)
+    voices_path = KOKORO_CACHE_DIR / "voices-v1.0.bin"
+    has_pkg = False
+    try:
+        import kokoro_onnx  # noqa: F401
+        import soundfile  # noqa: F401
+        has_pkg = True
+    except Exception:
+        has_pkg = False
+    ready = bool(has_pkg and model_path and voices_path.is_file() and voices_path.stat().st_size > 100_000)
+    return {
+        "ready": ready,
+        "packageInstalled": has_pkg,
+        "modelPath": str(model_path) if model_path else "",
+        "voicesPath": str(voices_path) if voices_path.is_file() else "",
+    }
+
+
+def _get_kokoro():
+    global _kokoro_singleton
+    if _kokoro_singleton is not None:
+        return _kokoro_singleton
+    st = kokoro_status()
+    if not st["ready"]:
+        raise RuntimeError("Kokoro-ONNX model weights are not installed.")
+    from kokoro_onnx import Kokoro
+    _kokoro_singleton = Kokoro(st["modelPath"], st["voicesPath"])
+    return _kokoro_singleton
 
 
 def resolve_voice(voice_id, language="en"):
-    if voice_id in VOICES_BY_ID:
-        return VOICES_BY_ID[voice_id]
+    vid = str(voice_id or "").strip()
+    if vid.startswith("voicestudio:"):
+        raw_vs = vid.split(":", 1)[1] or "default"
+        return {
+            "id": vid,
+            "engine": "voicestudio",
+            "voicestudioVoice": raw_vs,
+            "kokoroVoice": "hm_omega" if language == "hi" else "am_michael",
+            "kokoroLang": "hi" if language == "hi" else "en-us",
+            "edgeVoice": "hi-IN-MadhurNeural" if language == "hi" else "en-US-AndrewMultilingualNeural",
+            "fallbackEdgeVoice": "en-IN-PrabhatNeural" if language == "hi" else "en-US-GuyNeural",
+            "language": "hi" if language == "hi" else "en",
+            "sayVoice": "Rishi" if language == "hi" else "Daniel",
+        }
+    if vid in LEGACY_VOICE_MAP:
+        vid = LEGACY_VOICE_MAP[vid]
+    if vid in VOICES_BY_ID:
+        return VOICES_BY_ID[vid]
     if language == "hi":
-        return VOICES_BY_ID["hi-in-madhur"]
-    return VOICES_BY_ID["en-us-andrew"]
+        return VOICES_BY_ID.get("kokoro:hm_omega", PRESETS["voices"][0])
+    return VOICES_BY_ID.get("voicestudio:default", PRESETS["voices"][0])
+
+
+def _rate_to_speed(rate_str):
+    match = re.search(r"([+-]?\d+(?:\.\d+)?)%", str(rate_str or "0%"))
+    if not match:
+        return 1.04
+    pct = float(match.group(1))
+    return max(0.75, min(1.35, round(1.0 + pct / 100.0, 3)))
 
 
 def ffprobe_duration(audio_path):
@@ -42,7 +224,7 @@ def ffprobe_duration(audio_path):
 
 
 def proportional_word_timings(text, duration_sec, start_offset=0.0):
-    """Fallback word timestamps distributed proportionally by character weight."""
+    """Word timestamps distributed proportionally by syllable/character & punctuation weight."""
     tokens = re.findall(r"\S+", str(text or "").strip())
     if not tokens or duration_sec <= 0:
         return []
@@ -60,6 +242,125 @@ def proportional_word_timings(text, duration_sec, start_offset=0.0):
         })
         cursor += span
     return result
+
+
+def _alignment_chars_to_words(alignment):
+    """Convert ElevenLabs / VoiceStudio character-level alignment arrays into word timestamps."""
+    if not isinstance(alignment, dict):
+        return []
+    chars = alignment.get("characters") or []
+    starts = alignment.get("character_start_times_seconds") or []
+    ends = alignment.get("character_end_times_seconds") or []
+    n = min(len(chars), len(starts), len(ends))
+    if n == 0:
+        return []
+    words = []
+    buf = []
+    w_start = None
+    w_end = None
+    for i in range(n):
+        ch = str(chars[i])
+        if ch.isspace():
+            if buf:
+                words.append({"word": "".join(buf), "start": round(float(w_start), 3), "end": round(max(float(w_start) + 0.05, float(w_end)), 3)})
+                buf = []
+                w_start = None
+                w_end = None
+        else:
+            if w_start is None:
+                w_start = float(starts[i])
+            w_end = float(ends[i])
+            buf.append(ch)
+    if buf and w_start is not None:
+        words.append({"word": "".join(buf), "start": round(float(w_start), 3), "end": round(max(float(w_start) + 0.05, float(w_end)), 3)})
+    return words
+
+
+def _voicestudio_scene(text, voice_spec, speed, out_mp3, base_url=None):
+    """Synthesize one scene via local VoiceStudio (https://github.com/debpalash/voicestudio)."""
+    url = (base_url or os.environ.get("VOICESTUDIO_URL") or VOICESTUDIO_DEFAULT_URL).rstrip("/")
+    vs_voice = voice_spec.get("voicestudioVoice") or "default"
+    lang = voice_spec.get("language") or "en"
+    encoded_voice = urllib.parse.quote(vs_voice, safe="")
+    temp_wav = Path(out_mp3).with_suffix(".vs.wav")
+    words = []
+
+    # 1. Try ElevenLabs-compatible /with-timestamps endpoint first (returns audio + alignment in one shot!)
+    try:
+        body, _ = _http_json(
+            f"{url}/v1/text-to-speech/{encoded_voice}/with-timestamps",
+            method="POST",
+            payload={
+                "text": text,
+                "model_id": "eleven_multilingual_v2",
+                "language_code": lang,
+                "output_format": "wav_44100",
+                "voice_settings": {"speed": speed},
+            },
+            timeout=90.0,
+        )
+        audio_b64 = body.get("audio_base64") if isinstance(body, dict) else ""
+        if audio_b64:
+            temp_wav.write_bytes(base64.b64decode(audio_b64))
+            align = body.get("normalized_alignment") or body.get("alignment")
+            words = _alignment_chars_to_words(align)
+    except Exception:
+        temp_wav.unlink(missing_ok=True)
+
+    # 2. Fallback to OpenAI-compatible /v1/audio/speech endpoint
+    if not temp_wav.is_file() or temp_wav.stat().st_size < 1000:
+        audio_bytes, headers = _http_bytes(
+            f"{url}/v1/audio/speech",
+            method="POST",
+            payload={
+                "model": "tts-1-hd",
+                "voice": vs_voice,
+                "input": text,
+                "speed": speed,
+                "response_format": "wav",
+            },
+            timeout=90.0,
+        )
+        ctype = (headers.get("Content-Type") or headers.get("content-type") or "").lower()
+        if "json" in ctype or len(audio_bytes) < 1000:
+            raise RuntimeError(f"VoiceStudio returned invalid audio payload ({len(audio_bytes)} bytes).")
+        temp_wav.write_bytes(audio_bytes)
+
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(temp_wav), "-ar", "44100", "-ac", "1", "-b:a", "192k", str(out_mp3)],
+            capture_output=True, text=True, check=True,
+        )
+    finally:
+        temp_wav.unlink(missing_ok=True)
+
+    dur = ffprobe_duration(out_mp3)
+    if dur <= 0:
+        raise RuntimeError("VoiceStudio produced unreadable audio.")
+    return words or proportional_word_timings(text, dur)
+
+
+def _kokoro_scene(text, voice_spec, speed, out_mp3):
+    """Synthesize one scene 100% locally via Kokoro-ONNX neural TTS."""
+    import soundfile as sf
+
+    kokoro = _get_kokoro()
+    k_voice = voice_spec.get("kokoroVoice") or ("hm_omega" if voice_spec.get("language") == "hi" else "am_michael")
+    k_lang = voice_spec.get("kokoroLang") or ("hi" if voice_spec.get("language") == "hi" else "en-us")
+    samples, sample_rate = kokoro.create(text, voice=k_voice, speed=speed, lang=k_lang)
+    temp_wav = Path(out_mp3).with_suffix(".kokoro.wav")
+    try:
+        sf.write(str(temp_wav), samples, int(sample_rate))
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(temp_wav), "-ar", "44100", "-ac", "1", "-b:a", "192k", str(out_mp3)],
+            capture_output=True, text=True, check=True,
+        )
+    finally:
+        temp_wav.unlink(missing_ok=True)
+    dur = ffprobe_duration(out_mp3)
+    if dur <= 0:
+        raise RuntimeError("Kokoro-ONNX produced empty audio.")
+    return proportional_word_timings(text, dur)
 
 
 async def _edge_tts_scene(text, edge_voice, rate, out_mp3):
@@ -87,8 +388,25 @@ async def _edge_tts_scene(text, edge_voice, rate, out_mp3):
     return words
 
 
+def _edge_tts_with_retries(text, voice_spec, rate, out_mp3):
+    candidates = [voice_spec["edgeVoice"]]
+    backup = voice_spec.get("fallbackEdgeVoice")
+    if backup and backup not in candidates:
+        candidates.append(backup)
+    last_err = None
+    for voice_name in candidates:
+        for attempt in range(3):
+            try:
+                return asyncio.run(asyncio.wait_for(_edge_tts_scene(text, voice_name, rate, out_mp3), timeout=28))
+            except Exception as err:
+                last_err = err
+                if attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+    raise RuntimeError(f"Edge TTS failed after retries: {last_err}") from last_err
+
+
 def _offline_say_scene(text, say_voice, out_mp3):
-    """Offline fallback on macOS using `say` + FFmpeg, or silent paced audio when no TTS binary exists."""
+    """Last-resort offline fallback (only when VoiceStudio, Kokoro-ONNX, and Edge TTS are all unavailable)."""
     temp_aiff = Path(out_mp3).with_suffix(".aiff")
     say_bin = shutil.which("say") if sys.platform == "darwin" else None
     if say_bin:
@@ -108,7 +426,6 @@ def _offline_say_scene(text, say_voice, out_mp3):
                 return proportional_word_timings(text, dur)
         temp_aiff.unlink(missing_ok=True)
 
-    # Last-resort deterministic paced silent WAV -> MP3 (useful in air-gapped CI/tests).
     word_count = max(4, len(re.findall(r"\S+", text)))
     duration = max(MIN_SCENE_DURATION, round(word_count / 2.6, 2))
     _write_silence_wav(temp_aiff.with_suffix(".wav"), duration)
@@ -129,21 +446,63 @@ def _write_silence_wav(path, duration_sec, sample_rate=44100):
         wav.writeframes(b"\x00\x00" * frames)
 
 
-def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=True, force_offline=False):
-    cleaned = " ".join(str(text or "").split())
-    if not cleaned:
-        cleaned = " "
-    words = []
-    engine = "edge-tts"
-    if not force_offline:
-        try:
-            words = asyncio.run(_edge_tts_scene(cleaned, voice_spec["edgeVoice"], rate, out_mp3))
-        except Exception as err:
-            if not allow_offline_fallback:
-                raise RuntimeError(f"Voiceover synthesis failed: {err}") from err
-            engine = "offline-fallback"
-            words = _offline_say_scene(cleaned, voice_spec.get("sayVoice", ""), out_mp3)
+def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=True, force_offline=False,
+                     voicestudio_online=None):
+    cleaned = " ".join(str(text or "").split()) or " "
+    speed = _rate_to_speed(rate)
+    preferred = voice_spec.get("engine") or "voicestudio"
+
+    if force_offline:
+        words = _offline_say_scene(cleaned, voice_spec.get("sayVoice", ""), out_mp3)
+        duration = ffprobe_duration(out_mp3)
+        return {"path": str(out_mp3), "durationSec": round(duration, 3), "words": words or proportional_word_timings(cleaned, duration), "engine": "offline-fallback"}
+
+    # Build ordered attempt chain based on preference, always preferring VoiceStudio & local Kokoro over Edge/OS!
+    if voicestudio_online is None:
+        voicestudio_online = voicestudio_status()["running"]
+
+    attempts = []
+    if preferred == "voicestudio":
+        if voicestudio_online:
+            attempts.append("voicestudio")
+        attempts.extend(["kokoro", "edge"])
+    elif preferred == "kokoro":
+        attempts.append("kokoro")
+        if voicestudio_online:
+            attempts.append("voicestudio")
+        attempts.append("edge")
     else:
+        attempts.append("edge")
+        if voicestudio_online:
+            attempts.append("voicestudio")
+        attempts.append("kokoro")
+
+    words = []
+    engine = ""
+    last_err = None
+    for backend in attempts:
+        try:
+            if backend == "voicestudio":
+                words = _voicestudio_scene(cleaned, voice_spec, speed, out_mp3)
+                engine = "voicestudio"
+                break
+            if backend == "kokoro":
+                if not kokoro_status()["ready"]:
+                    continue
+                words = _kokoro_scene(cleaned, voice_spec, speed, out_mp3)
+                engine = "kokoro-onnx"
+                break
+            if backend == "edge":
+                words = _edge_tts_with_retries(cleaned, voice_spec, rate, out_mp3)
+                engine = "edge-tts"
+                break
+        except Exception as err:
+            last_err = err
+            continue
+
+    if not engine:
+        if not allow_offline_fallback:
+            raise RuntimeError(f"Voiceover synthesis failed: {last_err}") from last_err
         engine = "offline-fallback"
         words = _offline_say_scene(cleaned, voice_spec.get("sayVoice", ""), out_mp3)
 
@@ -155,14 +514,16 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
     return {"path": str(out_mp3), "durationSec": round(duration, 3), "words": words, "engine": engine}
 
 
-def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", language="en", speech_rate="+2%",
-                                music_path="", force_offline=False, on_progress=None):
-    """Synthesize every scene's narration, align exact timelines, and master a -14 LUFS voiceover track."""
+def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:default", language="en", speech_rate="+5%",
+                                music_path="", sound_design="studio", max_duration_sec=0.0,
+                                force_offline=False, on_progress=None):
+    """Synthesize every scene's narration, align exact timelines, mix studio SFX, and master to -14 LUFS."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     parts_dir = out_dir / "voice_parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
     voice_spec = resolve_voice(voice_id, language)
+    vs_online = False if force_offline else voicestudio_status()["running"]
 
     timed_scenes = []
     global_words = []
@@ -178,11 +539,10 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", lan
         scene_wav = parts_dir / f"scene_{idx + 1:02d}.wav"
         result = synthesize_scene(
             narration, voice_spec, speech_rate, scene_mp3,
-            allow_offline_fallback=True, force_offline=force_offline,
+            allow_offline_fallback=True, force_offline=force_offline, voicestudio_online=vs_online,
         )
         engines_used.add(result["engine"])
 
-        # Decode scene MP3 into uniform 44.1kHz mono PCM WAV for sample-accurate concatenation.
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(scene_mp3), "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(scene_wav)],
             capture_output=True, text=True, check=True,
@@ -225,9 +585,35 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", lan
         capture_output=True, text=True, check=True,
     )
 
+    tempo = 1.0
+    if max_duration_sec and cursor > max_duration_sec:
+        tempo = min(1.22, round((cursor / max_duration_sec) + 0.015, 3))
+        paced_master = parts_dir / "master_paced.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-i", str(raw_master), "-af", f"atempo={tempo:.3f}", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(paced_master)],
+            capture_output=True, text=True, check=True,
+        )
+        raw_master = paced_master
+        scale = 1.0 / tempo
+        for sc in timed_scenes:
+            sc["startSec"] = round(sc["startSec"] * scale, 3)
+            sc["endSec"] = round(sc["endSec"] * scale, 3)
+            sc["durationSec"] = round(max(0.6, sc["endSec"] - sc["startSec"]), 3)
+            sc["speechDurationSec"] = round(sc["speechDurationSec"] * scale, 3)
+            for w in sc["words"]:
+                w["start"] = round(w["start"] * scale, 3)
+                w["end"] = round(max(w["start"] + 0.04, w["end"] * scale), 3)
+        cursor = timed_scenes[-1]["endSec"] if timed_scenes else round(cursor * scale, 3)
+
     master_mp3 = out_dir / "voiceover.mp3"
-    # Broadcast social loudness normalization (-14 LUFS, -1.0 dBTP true peak) + light high-pass cleanup.
-    filter_chain = "highpass=f=70,loudnorm=I=-14:TP=-1.0:LRA=11"
+    voice_chain = "highpass=f=75,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=90,loudnorm=I=-14:TP=-1.0:LRA=11"
+
+    sfx_wav = None
+    if sound_design in ("studio", "sfx-only") and not (music_path and Path(music_path).is_file()):
+        sfx_wav = explainer_sfx.build_sound_design_track(
+            timed_scenes, cursor, parts_dir / "sfx_bed.wav", mode=sound_design
+        )
+
     if music_path and Path(music_path).is_file():
         total_dur = max(1.0, cursor)
         fade_out_start = max(0.0, total_dur - 1.8)
@@ -237,9 +623,23 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", lan
                 "-i", str(raw_master),
                 "-stream_loop", "-1", "-i", str(music_path),
                 "-filter_complex",
-                f"[0:a]{filter_chain}[v];"
+                f"[0:a]{voice_chain}[v];"
                 f"[1:a]atrim=0:{total_dur:.3f},volume=0.14,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_start:.3f}:d=1.8[m];"
                 f"[v][m]amix=inputs=2:duration=first:normalize=0[a]",
+                "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
+            ],
+            capture_output=True, text=True, check=True,
+        )
+    elif sfx_wav and sfx_wav.is_file():
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(raw_master),
+                "-i", str(sfx_wav),
+                "-filter_complex",
+                f"[0:a]{voice_chain}[v];"
+                f"[1:a]volume=0.88[s];"
+                f"[v][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]",
                 "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
             ],
             capture_output=True, text=True, check=True,
@@ -248,13 +648,12 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", lan
         subprocess.run(
             [
                 "ffmpeg", "-y", "-v", "error", "-i", str(raw_master),
-                "-af", filter_chain, "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
+                "-af", voice_chain, "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
             ],
             capture_output=True, text=True, check=True,
         )
 
     master_dur = ffprobe_duration(master_mp3) or cursor
-    # Keep total duration aligned cleanly to actual encoded MP3 length.
     total_duration = round(max(cursor, master_dur), 3)
     if timed_scenes and total_duration > timed_scenes[-1]["endSec"]:
         delta = round(total_duration - timed_scenes[-1]["endSec"], 3)
@@ -263,8 +662,10 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="en-us-andrew", lan
 
     timing_payload = {
         "voiceId": voice_spec["id"],
-        "edgeVoice": voice_spec["edgeVoice"],
+        "edgeVoice": voice_spec.get("edgeVoice", ""),
         "engines": sorted(engines_used),
+        "soundDesign": sound_design,
+        "tempoApplied": tempo,
         "audioFile": str(master_mp3),
         "totalDurationSec": total_duration,
         "scenes": timed_scenes,

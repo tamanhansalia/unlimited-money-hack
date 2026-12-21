@@ -783,12 +783,21 @@ function createEditor(path) {
 
   // Explainer settings
   const expCategory = select('ap-exp-cat', [['ai', 'AI & Agents'], ['tech', 'Tech & Software'], ['finance', 'Finance & Markets'], ['explainer', 'General Explainer']]);
-  const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (45–60s)'], ['quick', 'Quick · 9:16 (25s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
-  const expTheme = select('ap-exp-theme', [['editorial-dark', 'Editorial Dark'], ['terminal-tech', 'Terminal Tech'], ['finance-ledger', 'Finance Ledger'], ['paper-editorial', 'Paper Editorial']]);
+  const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (35–55s)'], ['quick', 'Quick · 9:16 (20–32s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
+  const expPresenter = select('ap-exp-host', [['explainer-guy', 'Explainer Guy (Animated Host)'], ['orb-bot', 'Studio Bot (Mascot)'], ['none', 'Pure Motion']]);
+  const expTheme = select('ap-exp-theme', [['studio-cream', 'Studio Cream'], ['editorial-dark', 'Neo Cobalt Dark'], ['terminal-tech', 'Terminal Tech'], ['finance-ledger', 'Finance Ledger'], ['paper-editorial', 'Paper Editorial']]);
   const expVoice = select('ap-exp-voice', [
-    ['en-us-andrew', 'Andrew (US English)'], ['en-us-brian', 'Brian (US Documentary)'], ['en-us-ava', 'Ava (US Editorial)'],
-    ['en-in-prabhat', 'Prabhat (Indian English)'], ['en-in-neerja', 'Neerja (Indian English)'],
-    ['hi-in-madhur', 'Madhur (Hindi / Hinglish)'], ['hi-in-swara', 'Swara (Hindi / Hinglish)']
+    ['voicestudio:default', 'VoiceStudio · Active / Cloned (Auto)'],
+    ['kokoro:am_michael', 'Michael · Studio Narrator (Local Neural)'],
+    ['kokoro:am_fenrir', 'Fenrir · Deep Documentary (Local Neural)'],
+    ['kokoro:am_adam', 'Adam · Viral Shorts Host (Local Neural)'],
+    ['kokoro:af_heart', 'Heart · Warm Editorial (Local Neural)'],
+    ['kokoro:af_bella', 'Bella · Energetic Explainer (Local Neural)'],
+    ['kokoro:bm_george', 'George · British Editorial (Local Neural)'],
+    ['kokoro:hm_omega', 'Omega · Hindi / Hinglish (Local Neural)'],
+    ['kokoro:hf_alpha', 'Alpha · Hindi / Hinglish Female (Local Neural)'],
+    ['en-in-prabhat', 'Prabhat · Indian English (Edge)'],
+    ['hi-in-madhur', 'Madhur · Hindi / Hinglish (Edge)']
   ]);
   const expCaptions = select('ap-exp-caps', [['kinetic', 'Kinetic Highlight'], ['clean', 'Editorial Clean'], ['off', 'Off']]);
   const expQuality = select('ap-exp-qual', [['draft', 'Draft (Fast)'], ['looks', 'Standard'], ['delivery', 'Delivery (HQ)']]);
@@ -897,12 +906,14 @@ function createEditor(path) {
   const explainerSection = section('ap-explainer-title', 'AI Explainer production', 'film-slate', {},
     h('div', { class: 'ap-grid ap-grid--4' },
       field(expCategory, 'Category'), field(expFormat, 'Format'),
-      field(expTheme, 'Visual theme'), field(expVideos, 'Videos per run')),
+      field(expPresenter, 'Animated host'), field(expTheme, 'Visual theme')),
     h('div', { class: 'ap-grid ap-grid--4' },
-      field(expLanguage, 'Language'), field(expVoice, 'Neural voice'),
-      field(expCaptions, 'Captions'), field(expQuality, 'Render quality')),
+      field(expLanguage, 'Language'), field(expVoice, 'Studio voice'),
+      field(expCaptions, 'Captions'), field(expVideos, 'Videos per run')),
+    h('div', { class: 'ap-grid ap-grid--4' },
+      field(expQuality, 'Render quality')),
     h('p', { class: 'ap-note' }, icon('sparkle'),
-      h('span', { text: '100% original motion-graphics explainers researched via yt-viral, scripted with yt-script hookscore.py, voiced with neural TTS, and rendered in HyperFrames.' })));
+      h('span', { text: '100% original animated Explainer Guy videos researched via Last30Days + YouTube comments, humanized & hook-scored, voiced via VoiceStudio / Local Kokoro Neural, and rendered in HyperFrames.' })));
 
   const form = h('form', { class: 'ap-editor', novalidate: true, 'aria-labelledby': heading.id },
     h('header', { class: 'page-head settings-head ap-editor__head' },
@@ -1063,8 +1074,9 @@ function createEditor(path) {
     const exp = draft.explainer || {};
     expCategory.value = exp.category || 'ai';
     expFormat.value = exp.format || 'short';
-    expTheme.value = exp.theme || 'editorial-dark';
-    expVoice.value = exp.voiceId || 'en-us-andrew';
+    expPresenter.value = exp.presenter || 'explainer-guy';
+    expTheme.value = exp.theme || 'studio-cream';
+    expVoice.value = exp.voiceId || 'voicestudio:default';
     expCaptions.value = exp.captions || 'kinetic';
     expQuality.value = exp.quality || 'looks';
     expLanguage.value = draft.language === 'hi' ? 'hi' : 'en';
@@ -1161,6 +1173,7 @@ function createEditor(path) {
       ...(isExp && {
         explainer: {
           category: expCategory.value, format: expFormat.value, theme: expTheme.value,
+          presenter: expPresenter.value, soundDesign: 'studio',
           voiceId: expVoice.value, captions: expCaptions.value, quality: expQuality.value
         }
       }),

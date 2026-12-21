@@ -74,6 +74,15 @@ const TRANSIENT = new RegExp([
   'Network is unreachable', 'name resolution', 'HTTP Error 5\\d\\d', 'Couldn.t reach YouTube', 'clip engine stopped responding',
   'No module named', 'FFmpeg and add it to PATH', 'Python could not be started', 'No space left', 'read-only file system'
 ].join('|'), 'i');
+// Recoverable browser / transport / upload-timeout errors during scheduling. Keeping the entry unfinished
+// (up to MAX_PUBLISH_RETRIES) lets the next Autopilot run schedule the already-rendered Library clips
+// instead of abandoning them and searching for new videos.
+const MAX_PUBLISH_RETRIES = 3;
+const RECOVERABLE_PUBLISH_ERROR = new RegExp([
+  'not connected to BrowserSkill', 'No Chrome browser is connected', 'BrowserSkill',
+  'Timed out waiting for', 'temporary upload error', 'extension disconnected',
+  'transport closed', 'shared page control', 'did not respond in time', 'Could not reach'
+].join('|'), 'i');
 
 const PROGRESS = [
   [/Downloading the YouTube video/i, () => 'Downloading the video'],
@@ -153,8 +162,10 @@ function checkProfile(input, presets, previous) {
   const explainer = contentMode === 'explainer' ? {
     category: ['tech', 'ai', 'finance', 'explainer'].includes(explainerInput.category) ? explainerInput.category : 'ai',
     format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'short',
-    theme: ['editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'].includes(explainerInput.theme) ? explainerInput.theme : '',
-    voiceId: typeof explainerInput.voiceId === 'string' ? explainerInput.voiceId.slice(0, 48) : '',
+    theme: ['studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'].includes(explainerInput.theme) ? explainerInput.theme : '',
+    presenter: ['explainer-guy', 'orb-bot', 'none'].includes(explainerInput.presenter) ? explainerInput.presenter : 'explainer-guy',
+    soundDesign: ['studio', 'sfx-only', 'voice-only'].includes(explainerInput.soundDesign) ? explainerInput.soundDesign : 'studio',
+    voiceId: typeof explainerInput.voiceId === 'string' ? explainerInput.voiceId.slice(0, 96) : '',
     captions: ['kinetic', 'clean', 'off'].includes(explainerInput.captions) ? explainerInput.captions : 'kinetic',
     quality: ['draft', 'looks', 'delivery'].includes(explainerInput.quality) ? explainerInput.quality : 'looks'
   } : undefined;
@@ -788,6 +799,7 @@ function createAutomation({
       }
       const targetChanged = entry.publishTarget && entry.publishTarget !== publishTarget;
       let keepGoing = true;
+      let retryLater = false;
       if (scheduling && ready.length && !targetChanged) {
         await save();
         const sourceId = entry.sourceId || ready[0]?.source?.key || '';
@@ -795,11 +807,21 @@ function createAutomation({
         keepGoing = result.keepGoing;
         scheduledInRun += result.scheduled;
         if (result.halted) halted = true;
+        if (current.stopping) {
+          retryLater = true;
+        } else if (result.retryable) {
+          const tries = (entry.publishRetries || 0) + 1;
+          entry.publishRetries = tries;
+          if (tries < MAX_PUBLISH_RETRIES) retryLater = true;
+        }
       } else if (scheduling && ready.length && targetChanged) {
         log(id, 'warn', `The publishing destination changed after clipping “${entry.title}”. Its clips stay in the Library.`);
       }
-      entry.done = true;
-      delete entry.publishTarget;
+      if (!retryLater) {
+        entry.done = true;
+        delete entry.publishTarget;
+        delete entry.publishRetries;
+      }
       await save();
       return keepGoing;
     }
@@ -811,13 +833,21 @@ function createAutomation({
         if (current.stopping) return;
         const clips = library.filter(clip => clip.jobId === entry.jobId);
         if (!clips.length) continue;
-        log(id, 'ok', `Recovered ${plural(clips.length, 'clip')} from “${entry.title}” in the Library.`);
+        const readyCount = clips.filter(clip => clip.status === 'ready').length;
+        if (readyCount) log(id, 'ok', `Recovered ${plural(readyCount, 'clip')} from “${entry.title}” in the Library.`);
         if (!await finishClips(entry, clips)) return;
       }
     }
     if (scheduling) await guardProtectedScheduledPosts();
     const initialOpen = scheduling ? freeSlots(profile, target) : [];
     if (scheduling && !initialOpen.length) {
+      if (scheduledInRun > 0) {
+        const noun = clipNoun(profile);
+        const notice = `Schedule filled: ${plural(profile.publish.times.length, noun)}/day booked for the next ${plural(queueDays, 'day')}.`;
+        log(id, 'ok', notice);
+        run.lastNotice = { level: 'ok', kind: 'done', text: notice, at: new Date(now()).toISOString() };
+        return;
+      }
       const count = profile.publish.times.length;
       const notice = queueDays === BACKLOG_DAYS
         ? 'The next seven days of posting times are booked. Skipping this run.'
@@ -898,6 +928,8 @@ function createAutomation({
             niche: profile.niche,
             format: exp.format || 'short',
             theme: exp.theme || '',
+            presenter: exp.presenter || 'explainer-guy',
+            soundDesign: exp.soundDesign || 'studio',
             language: expLang,
             voiceId: exp.voiceId || '',
             captions: exp.captions || 'kinetic',
@@ -1322,7 +1354,12 @@ function createAutomation({
       } catch (error) {
         dates = error.scheduledDates ?? [];
         bookings = error.bookings;
-        return report(`Could not schedule “${clip.title}”. ${engineMessage(error)} Check the clip in the Library.`);
+        const message = engineMessage(error);
+        const retryable = !dates.length && RECOVERABLE_PUBLISH_ERROR.test(message);
+        return {
+          ...report(`Could not schedule “${clip.title}”. ${message}${retryable ? ' Autopilot will retry on the next run.' : ' Check the clip in the Library.'}`),
+          retryable
+        };
       } finally {
         const cutoff = now() - 3 * 24 * HOUR_MS;
         run.slots = run.slots.filter(date => Date.parse(date) > cutoff);

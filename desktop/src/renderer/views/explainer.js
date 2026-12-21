@@ -1,6 +1,6 @@
-// Explainer Studio: create original Tech, AI, Finance, and Educational motion-graphics videos
-// using local AI CLIs + YouTube Agent Skills (yt-viral, yt-script, yt-package, yt-seo, yt-chapters)
-// + neural Edge-TTS voiceovers + HyperFrames HTML/GSAP rendering.
+// Explainer Studio v2: create original Tech, AI, Finance, and Educational animated Shorts & YouTube explainers
+// featuring an animated Explainer Guy host, HyperFrames Living Motion Engine v2, VoiceStudio / Local Kokoro TTS,
+// Last30Days trend research (HN + Reddit + YouTube comments), Humanizer anti-AI writing, and YouTube Agent Skills.
 
 import { h, icon, setText, stagger } from '../core/dom.js';
 import { state, set } from '../core/store.js';
@@ -19,6 +19,12 @@ const CATEGORY_ICONS = {
   explainer: 'lightbulb'
 };
 
+const PRESENTER_ICONS = {
+  'explainer-guy': 'user-circle',
+  'orb-bot': 'robot',
+  none: 'sparkle'
+};
+
 const VISUAL_TYPE_LABELS = {
   hook_hero: 'Hook Hero',
   stat_counter: 'Stat Counter',
@@ -34,33 +40,46 @@ const VISUAL_TYPE_LABELS = {
 
 const FALLBACK_PRESETS = {
   categories: [
-    { id: 'tech', label: 'Tech & Software', hint: 'Systems, code, developer tools', defaultTheme: 'terminal-tech', niche: 'Tech and software engineering explainers' },
-    { id: 'ai', label: 'AI & Agents', hint: 'LLMs, agents, benchmarks', defaultTheme: 'editorial-dark', niche: 'AI and machine learning explainers' },
+    { id: 'tech', label: 'Tech & Software', hint: 'Systems, code, developer tools', defaultTheme: 'studio-cream', niche: 'Tech and software engineering explainers' },
+    { id: 'ai', label: 'AI & Agents', hint: 'LLMs, agents, benchmarks', defaultTheme: 'studio-cream', niche: 'AI and machine learning explainers' },
     { id: 'finance', label: 'Finance & Markets', hint: 'Markets, investing, compounding', defaultTheme: 'finance-ledger', niche: 'Finance, investing and economics explainers' },
-    { id: 'explainer', label: 'General Explainer', hint: 'Science, business, how things work', defaultTheme: 'paper-editorial', niche: 'Visual educational explainers' }
+    { id: 'explainer', label: 'General Explainer', hint: 'Science, business, how things work', defaultTheme: 'studio-cream', niche: 'Visual educational explainers' }
   ],
   formats: {
-    short: { id: 'short', label: 'Short · 9:16', hint: '1080×1920 · 45–60s', width: 1080, height: 1920, targetSeconds: 52 },
-    quick: { id: 'quick', label: 'Quick · 9:16', hint: '1080×1920 · 22–35s', width: 1080, height: 1920, targetSeconds: 28 },
-    long: { id: 'long', label: 'YouTube · 16:9', hint: '1920×1080 · 2–3 min + Chapters', width: 1920, height: 1080, targetSeconds: 140 }
+    short: { id: 'short', label: 'Short · 9:16', hint: '1080×1920 · 35–55s · 5–7 fast scenes', width: 1080, height: 1920, targetSeconds: 42 },
+    quick: { id: 'quick', label: 'Quick · 9:16', hint: '1080×1920 · 18–32s · 4–5 snappy scenes', width: 1080, height: 1920, targetSeconds: 24 },
+    long: { id: 'long', label: 'YouTube · 16:9', hint: '1920×1080 · 2–3 min + Chapters', width: 1920, height: 1080, targetSeconds: 130 }
   },
+  presenters: [
+    { id: 'explainer-guy', label: 'Explainer Guy', hint: 'Animated studio host with word-synced lip-sync, blinks & pointing gestures' },
+    { id: 'orb-bot', label: 'Studio Bot', hint: 'CoolerWave-style expressive floating orb mascot with sparks' },
+    { id: 'none', label: 'Pure Motion', hint: 'Typography & animated data graphics only' }
+  ],
+  soundDesigns: [
+    { id: 'studio', label: 'Studio Mix (SFX + Ambient Bed)' },
+    { id: 'sfx-only', label: 'Transition SFX Only' },
+    { id: 'voice-only', label: 'Voiceover Only' }
+  ],
   themes: {
-    'editorial-dark': { id: 'editorial-dark', label: 'Editorial Dark', hint: 'Obsidian + cyan + amber', bg: '#080B12', surface: '#111827', accent: '#38BDF8', secondary: '#F59E0B', text: '#F8FAFC' },
-    'terminal-tech': { id: 'terminal-tech', label: 'Terminal Tech', hint: 'Slate + emerald + cyan', bg: '#05090E', surface: '#0D1722', accent: '#10B981', secondary: '#22D3EE', text: '#ECFDF5' },
-    'finance-ledger': { id: 'finance-ledger', label: 'Finance Ledger', hint: 'Charcoal + gold + bull green', bg: '#090B0F', surface: '#141923', accent: '#EAB308', secondary: '#22C55E', text: '#F9FAFB' },
-    'paper-editorial': { id: 'paper-editorial', label: 'Paper Editorial', hint: 'Ivory paper + ink + vermilion', bg: '#F6F3EB', surface: '#FFFFFF', accent: '#DC2626', secondary: '#1D4ED8', text: '#111827' }
+    'studio-cream': { id: 'studio-cream', label: 'Studio Cream', hint: 'CoolerWave warm ivory + cobalt + emerald', bg: '#F6F3EA', surface: '#FFFFFF', accent: '#2563EB', secondary: '#10B981', text: '#111318' },
+    'editorial-dark': { id: 'editorial-dark', label: 'Neo Cobalt Dark', hint: 'Obsidian glass + cyan + violet', bg: '#070B14', surface: '#111A2E', accent: '#38BDF8', secondary: '#A78BFA', text: '#F8FAFC' },
+    'terminal-tech': { id: 'terminal-tech', label: 'Terminal Tech', hint: 'Carbon console + emerald + cyan', bg: '#050A0E', surface: '#0E1B26', accent: '#10B981', secondary: '#22D3EE', text: '#ECFDF5' },
+    'finance-ledger': { id: 'finance-ledger', label: 'Finance Ledger', hint: 'Charcoal + gold + bull green', bg: '#090B0F', surface: '#151A25', accent: '#F59E0B', secondary: '#22C55E', text: '#F9FAFB' },
+    'paper-editorial': { id: 'paper-editorial', label: 'Paper Editorial', hint: 'Ivory paper + ink + vermilion', bg: '#FAF7F0', surface: '#FFFFFF', accent: '#DC2626', secondary: '#2563EB', text: '#111827' }
   },
   voices: [
-    { id: 'en-us-andrew', label: 'Andrew (US English · Narrator)', language: 'en' },
-    { id: 'en-us-brian', label: 'Brian (US English · Documentary)', language: 'en' },
-    { id: 'en-us-ava', label: 'Ava (US English · Editorial)', language: 'en' },
-    { id: 'en-in-prabhat', label: 'Prabhat (Indian English · Male)', language: 'en' },
-    { id: 'en-in-neerja', label: 'Neerja (Indian English · Female)', language: 'en' },
-    { id: 'hi-in-madhur', label: 'Madhur (Hindi / Hinglish · Male)', language: 'hi' },
-    { id: 'hi-in-swara', label: 'Swara (Hindi / Hinglish · Female)', language: 'hi' }
+    { id: 'voicestudio:default', label: 'VoiceStudio · Active / Cloned Voice (Auto)', language: 'en' },
+    { id: 'kokoro:am_michael', label: 'Michael · Studio Narrator (Local Neural)', language: 'en' },
+    { id: 'kokoro:am_fenrir', label: 'Fenrir · Deep Documentary (Local Neural)', language: 'en' },
+    { id: 'kokoro:am_adam', label: 'Adam · Viral Shorts Host (Local Neural)', language: 'en' },
+    { id: 'kokoro:af_heart', label: 'Heart · Warm Editorial (Local Neural)', language: 'en' },
+    { id: 'kokoro:af_bella', label: 'Bella · Energetic Explainer (Local Neural)', language: 'en' },
+    { id: 'kokoro:bm_george', label: 'George · British Editorial (Local Neural)', language: 'en' },
+    { id: 'kokoro:hm_omega', label: 'Omega · Hindi / Hinglish Male (Local Neural)', language: 'hi' },
+    { id: 'kokoro:hf_alpha', label: 'Alpha · Hindi / Hinglish Female (Local Neural)', language: 'hi' }
   ],
   captions: [
-    { id: 'kinetic', label: 'Kinetic Highlight' },
+    { id: 'kinetic', label: 'Kinetic Pop Highlight' },
     { id: 'clean', label: 'Editorial Clean' },
     { id: 'off', label: 'Off' }
   ],
@@ -84,6 +103,7 @@ export function createExplainerView() {
   let presetsLoaded = false;
   let doctorState = { status: 'idle', data: null };
   let researchItems = [];
+  let researchSources = [];
   let storyboard = null;
   let drafting = false;
   let researching = false;
@@ -93,50 +113,72 @@ export function createExplainerView() {
   const form = {
     category: 'ai',
     format: 'short',
-    theme: 'editorial-dark',
+    theme: 'studio-cream',
+    presenter: 'explainer-guy',
+    soundDesign: 'studio',
     language: 'en',
-    voiceId: 'en-us-andrew',
+    voiceId: 'voicestudio:default',
     captions: 'kinetic',
     quality: 'looks',
     topic: '',
+    sourceUrl: '',
     notes: ''
   };
 
   /* ───────── Header & Engine Health ───────── */
 
   const healthSlot = h('div', { class: 'exp-health' });
+  const voiceStudioBtn = button({
+    label: 'Open VoiceStudio', icon: 'microphone-stage', variant: 'ghost', size: 'sm',
+    onClick: async () => {
+      try {
+        const res = await api.explainerLaunchVoiceStudio();
+        toast(res?.opened
+          ? 'Opening VoiceStudio — click Check engine once its local server is ready.'
+          : 'Opened VoiceStudio download page.', { kind: 'info' });
+      } catch (err) {
+        toast(errorMessage(err), { kind: 'error' });
+      }
+    }
+  });
   const refreshHealthBtn = button({ label: 'Check engine', icon: 'arrow-clockwise', variant: 'ghost', size: 'sm', onClick: () => void runDoctor() });
   const header = h('header', { class: 'page-head exp-head' },
     h('div', null,
       h('h1', { class: 'page-title', id: 'exp-title', text: 'Explainer Studio' }),
-      h('p', { class: 'page-sub', text: 'Create 100% original Tech, AI & Finance motion-graphics videos with HyperFrames + YouTube Agent Skills.' })),
-    h('div', { class: 'exp-head__right' }, healthSlot, refreshHealthBtn));
+      h('p', { class: 'page-sub', text: 'Animated Explainer Guy Shorts & YouTube videos powered by HyperFrames Motion v2, VoiceStudio / Local Kokoro TTS, Last30Days & Humanizer.' })),
+    h('div', { class: 'exp-head__right' }, healthSlot, voiceStudioBtn, refreshHealthBtn));
 
   /* ───────── Left Column: Director Controls ───────── */
 
   const catGroup = h('div', { class: 'exp-cats', role: 'group', 'aria-label': 'Video category' });
   const topicInput = h('textarea', {
     class: 'input exp-topic', id: 'exp-topic', rows: 2,
-    placeholder: 'e.g. Why AI agents are replacing SaaS dashboards — or click Suggest trending topics'
+    placeholder: 'e.g. Why 6 tiny AI bots beat a full content team — or click Research Last30Days Trends'
+  });
+  const sourceUrlInput = h('input', {
+    class: 'input', id: 'exp-source-url', type: 'url',
+    placeholder: 'Optional: paste an X post, GitHub repo, or article URL to turn into an original Short'
   });
   const notesInput = h('textarea', {
     class: 'input exp-notes', id: 'exp-notes', rows: 2,
-    placeholder: 'Optional facts, numbers, or specific examples to anchor the script'
+    placeholder: 'Optional facts, real numbers, or angle to anchor the explainer'
   });
 
   const researchBtn = button({
-    label: 'Suggest trending topics', icon: 'trend-up', variant: 'ghost', size: 'sm',
+    label: 'Research Last30Days Trends', icon: 'trend-up', variant: 'ghost', size: 'sm',
     onClick: () => void runResearch()
   });
   const researchTray = h('div', { class: 'exp-ideas', hidden: true });
 
   const formatGroup = h('div', { class: 'seg exp-formats', role: 'group', 'aria-label': 'Video format' });
-  const themeGrid = h('div', { class: 'exp-themes', role: 'group', 'aria-label': 'Visual theme' });
+  const presenterGroup = h('div', { class: 'exp-presenters', role: 'group', 'aria-label': 'Animated host character' });
+  const themeGrid = h('div', { class: 'exp-themes', role: 'group', 'aria-label': 'Visual design system' });
 
   const langSelect = h('select', { class: 'input', id: 'exp-lang' },
     h('option', { value: 'en', text: 'English (Global / Indian)' }),
     h('option', { value: 'hi', text: 'Hindi / Hinglish' }));
   const voiceSelect = h('select', { class: 'input', id: 'exp-voice' });
+  const soundSelect = h('select', { class: 'input', id: 'exp-sound' });
   const captionSelect = h('select', { class: 'input', id: 'exp-captions' });
   const qualitySelect = h('select', { class: 'input', id: 'exp-quality' });
 
@@ -170,13 +212,16 @@ export function createExplainerView() {
 
   const leftCard = h('section', { class: 'gen-card glass exp-controls', 'aria-label': 'Explainer settings' },
     h('div', { class: 'exp-section-head' },
-      h('h2', { class: 'gen-card__title', text: 'Topic & Direction' }),
+      h('h2', { class: 'gen-card__title', text: 'Topic & Trend Scout' }),
       researchBtn),
     catGroup,
     h('div', { class: 'field' },
       h('label', { class: 'field__label', htmlFor: 'exp-topic', text: 'Video topic' }),
       topicInput),
     researchTray,
+    h('div', { class: 'field' },
+      h('label', { class: 'field__label', htmlFor: 'exp-source-url', text: 'Reference URL (optional · X post / article / repo)' }),
+      sourceUrlInput),
     h('div', { class: 'field' },
       h('label', { class: 'field__label', htmlFor: 'exp-notes', text: 'Key facts or angle (optional)' }),
       notesInput),
@@ -185,11 +230,15 @@ export function createExplainerView() {
         h('span', { class: 'field__label', text: 'Format & Aspect Ratio' }),
         formatGroup),
       h('div', { class: 'field' },
+        h('span', { class: 'field__label', text: 'Animated Host Character' }),
+        presenterGroup),
+      h('div', { class: 'field' },
         h('span', { class: 'field__label', text: 'Visual Design System' }),
         themeGrid)),
     h('div', { class: 'gen-section exp-audio-grid' },
       h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-lang', text: 'Language' }), langSelect),
-      h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-voice', text: 'Neural Voice' }), voiceSelect),
+      h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-voice', text: 'Studio Voice (VoiceStudio / Kokoro)' }), voiceSelect),
+      h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-sound', text: 'Sound Design & SFX' }), soundSelect),
       h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-captions', text: 'Synced Captions' }), captionSelect),
       h('div', { class: 'field' }, h('label', { class: 'field__label', htmlFor: 'exp-quality', text: 'Render Quality' }), qualitySelect)),
     aiDetails,
@@ -212,27 +261,41 @@ export function createExplainerView() {
     setText(formAlert, msg);
   }
 
+  function combinedVoices() {
+    const base = [...(presets.voices || FALLBACK_PRESETS.voices)];
+    const liveVs = doctorState.data?.voicestudio?.voices || [];
+    const seen = new Set(base.map(v => v.id));
+    const discovered = liveVs.filter(v => v?.id && !seen.has(v.id));
+    return [...discovered, ...base];
+  }
+
   function paintHealth() {
     if (doctorState.status === 'loading') {
-      healthSlot.replaceChildren(h('span', { class: 'exp-health__note' }, spinner(), 'Checking HyperFrames…'));
+      healthSlot.replaceChildren(h('span', { class: 'exp-health__note' }, spinner(), 'Checking studio engines…'));
       return;
     }
     const d = doctorState.data;
     if (!d) {
-      healthSlot.replaceChildren(chip('HyperFrames unchecked', { dot: true }));
+      healthSlot.replaceChildren(chip('Studio unchecked', { dot: true }));
       return;
     }
-    if (d.renderReady && d.edgeTts) {
-      healthSlot.replaceChildren(
-        chip(`HyperFrames ${d.version || ''} Ready`.trim(), { kind: 'ok', dot: true }),
-        chip('Edge Neural TTS', { kind: 'ok' }));
-    } else if (d.renderReady) {
-      healthSlot.replaceChildren(
-        chip('HyperFrames Ready', { kind: 'ok', dot: true }),
-        chip('Offline Voice Fallback', { kind: 'warn' }));
-    } else {
-      healthSlot.replaceChildren(chip('HyperFrames setup needed', { kind: 'bad', dot: true }));
+    const chips = [];
+    if (d.renderReady) chips.push(chip(`HyperFrames ${d.version || ''}`.trim(), { kind: 'ok', dot: true }));
+    else chips.push(chip('HyperFrames setup needed', { kind: 'bad', dot: true }));
+
+    if (d.voicestudio?.running) {
+      const count = d.voicestudio.voices?.length || 0;
+      chips.push(chip(count ? `VoiceStudio Live (${count} voices)` : 'VoiceStudio Live', { kind: 'ok', dot: true }));
+    } else if (d.kokoro?.ready) {
+      chips.push(chip('Kokoro Local Neural', { kind: 'ok' }));
+      if (d.voicestudio?.installed) chips.push(chip('VoiceStudio Ready (Stopped)', { kind: 'warn' }));
+    } else if (d.edgeTts) {
+      chips.push(chip('Edge TTS Fallback', { kind: 'warn' }));
     }
+
+    if (d.skills?.last30days) chips.push(chip('Last30Days'));
+    if (d.skills?.humanizer) chips.push(chip('Humanizer'));
+    healthSlot.replaceChildren(...chips);
   }
 
   function paintCategories() {
@@ -258,10 +321,27 @@ export function createExplainerView() {
         class: 'seg__item', type: 'button', 'aria-pressed': String(active), title: fmt.hint, text: fmt.label,
         onclick: () => {
           form.format = fmt.id;
+          if (storyboard) storyboard.format = fmt.id;
           paintFormats();
           paintRightPanel();
         }
       });
+    }));
+  }
+
+  function paintPresenters() {
+    const list = presets.presenters || FALLBACK_PRESETS.presenters;
+    presenterGroup.replaceChildren(...list.map(item => {
+      const active = form.presenter === item.id;
+      return h('button', {
+        class: 'exp-cat exp-presenter', type: 'button', 'aria-pressed': String(active), title: item.hint,
+        onclick: () => {
+          form.presenter = item.id;
+          if (storyboard) storyboard.presenter = item.id;
+          paintPresenters();
+          paintRightPanel();
+        }
+      }, icon(PRESENTER_ICONS[item.id] || 'user-circle', { fill: active }), h('span', { text: item.label }));
     }));
   }
 
@@ -287,12 +367,16 @@ export function createExplainerView() {
 
   function paintSelects() {
     langSelect.value = form.language;
-    const voices = presets.voices;
+    const voices = combinedVoices();
     voiceSelect.replaceChildren(...voices.map(v => h('option', { value: v.id, text: v.label })));
     if (!voices.some(v => v.id === form.voiceId)) {
-      form.voiceId = voices.find(v => v.language === form.language)?.id || voices[0]?.id || 'en-us-andrew';
+      form.voiceId = voices.find(v => v.language === form.language)?.id || voices[0]?.id || 'voicestudio:default';
     }
     voiceSelect.value = form.voiceId;
+
+    const sounds = presets.soundDesigns || FALLBACK_PRESETS.soundDesigns;
+    soundSelect.replaceChildren(...sounds.map(s => h('option', { value: s.id, text: s.label })));
+    soundSelect.value = form.soundDesign;
 
     captionSelect.replaceChildren(...presets.captions.map(c => h('option', { value: c.id, text: c.label })));
     captionSelect.value = form.captions;
@@ -308,10 +392,11 @@ export function createExplainerView() {
       return;
     }
     researchTray.hidden = false;
+    const srcNote = researchSources.length ? ` · ${researchSources.join(' + ')}` : '';
     researchTray.replaceChildren(
       h('div', { class: 'exp-ideas__head' },
-        h('span', { text: 'Trending topic ideas (yt-viral · click to load)' }),
-        button({ label: 'Clear', variant: 'ghost', size: 'sm', onClick: () => { researchItems = []; paintResearch(); } })),
+        h('span', { text: `Last30Days + Audience Ideas${srcNote}` }),
+        button({ label: 'Clear', variant: 'ghost', size: 'sm', onClick: () => { researchItems = []; researchSources = []; paintResearch(); } })),
       h('div', { class: 'exp-ideas__list' }, ...researchItems.map(item => h('button', {
         class: 'exp-idea', type: 'button',
         onclick: () => {
@@ -319,13 +404,10 @@ export function createExplainerView() {
           topicInput.value = item.topic;
           form.notes = [item.angle, item.visualHook ? `Visual device: ${item.visualHook}` : ''].filter(Boolean).join('\n');
           notesInput.value = form.notes;
-          if (item.recommendedFormat && presets.formats[item.recommendedFormat]) {
-            form.format = item.recommendedFormat;
-            paintFormats();
-          }
+          // NEVER silently override the user's chosen format (keeps Shorts locked to Short 9:16!)
           storyboard = null;
           paintRightPanel();
-          toast('Topic loaded into Explainer Studio.', { kind: 'info', ttl: 2000 });
+          toast(`Topic loaded for ${presets.formats[form.format]?.label || form.format}.`, { kind: 'info', ttl: 2200 });
         }
       },
       h('div', { class: 'exp-idea__top' },
@@ -333,8 +415,8 @@ export function createExplainerView() {
         item.hookScore ? chip(`Hook ${item.hookScore}`, { kind: hookBandTone(item.hookBand) }) : null),
       h('p', { class: 'exp-idea__angle', text: item.angle }),
       h('div', { class: 'exp-idea__meta' },
+        item.sourceSignal ? chip(item.sourceSignal, { kind: 'ok' }) : null,
         item.formula ? chip(item.formula) : null,
-        item.recommendedFormat ? chip(presets.formats[item.recommendedFormat]?.label || item.recommendedFormat) : null,
         item.visualHook ? h('span', { class: 'exp-idea__visual truncate', text: item.visualHook }) : null)))));
   }
 
@@ -344,45 +426,78 @@ export function createExplainerView() {
     const cat = presets.categories.find(c => c.id === form.category) || presets.categories[0];
     const portrait = fmt.height > fmt.width;
     const sampleTitle = form.topic.trim() || `How ${cat.label} Explainers Work`;
+    const isLight = theme.mode === 'light' || theme.bg.startsWith('#F');
+
+    const hostPreview = form.presenter === 'none'
+      ? null
+      : h('div', { class: 'exp-mockup__host-row' },
+        h('div', {
+          class: 'exp-mockup__avatar',
+          style: {
+            background: form.presenter === 'orb-bot' ? '#111318' : theme.surface,
+            borderColor: theme.accent
+          }
+        },
+        form.presenter === 'orb-bot'
+          ? h('span', { class: 'exp-mockup__bot-eyes' }, h('i'), h('i'))
+          : icon('user-circle', { fill: true })),
+        form.captions !== 'off' && h('div', {
+          class: 'exp-mockup__bubble',
+          style: {
+            background: isLight ? '#FFFFFF' : '#0B1120',
+            color: isLight ? '#111318' : '#F8FAFC',
+            borderColor: theme.accent
+          }
+        },
+        h('span', { text: 'Lip-synced ' }),
+        h('span', { style: { background: theme.accent, color: theme.accentText || '#FFFFFF', padding: '1px 6px', borderRadius: '5px' }, text: 'captions' })));
 
     return h('div', { class: 'exp-blueprint' },
       h('div', { class: 'exp-section-head' },
         h('div', null,
-          h('h2', { class: 'gen-card__title', text: 'Visual Canvas Preview' }),
-          h('p', { class: 'gen-card__sub', text: `${fmt.width}×${fmt.height} · ${theme.label} · Click "Draft Script & Hooks" to edit scenes before rendering` }))),
+          h('h2', { class: 'gen-card__title', text: 'Live Studio Canvas Preview' }),
+          h('p', { class: 'gen-card__sub', text: `${fmt.width}×${fmt.height} (${fmt.label}) · ${theme.label} · ${form.presenter === 'explainer-guy' ? 'Animated Explainer Guy' : form.presenter === 'orb-bot' ? 'Studio Bot Mascot' : 'Pure Motion'}` }))),
       h('div', {
         class: 'exp-mockup ' + (portrait ? 'exp-mockup--portrait' : 'exp-mockup--landscape'),
         style: { background: theme.bg, color: theme.text, borderColor: theme.accent }
       },
-      h('div', { class: 'exp-mockup__bar' },
-        h('span', { class: 'exp-mockup__pill', style: { background: theme.surface, borderColor: theme.accent } },
-          h('span', { class: 'exp-mockup__dot', style: { background: theme.accent } }),
-          `01/07 · ${cat.label}`)),
-      h('div', { class: 'exp-mockup__body' },
-        h('span', { class: 'exp-mockup__badge', style: { background: theme.accent, color: theme.bg } }, cat.id.toUpperCase()),
+      h('div', { class: 'exp-mockup__chrome', style: { background: theme.surface, borderColor: theme.accent } },
+        h('span', { class: 'exp-mockup__macdots' },
+          h('i', { style: { background: '#FF5F56' } }),
+          h('i', { style: { background: '#FFBD2E' } }),
+          h('i', { style: { background: '#27C93F' } })),
+        h('span', { class: 'exp-mockup__step', text: `01/06 · ${fmt.id.toUpperCase()}` })),
+      h('div', { class: 'exp-mockup__card', style: { background: theme.surface, borderColor: theme.accent } },
+        h('span', { class: 'exp-mockup__badge', style: { background: theme.accent, color: theme.accentText || '#FFFFFF' } }, `⚡ ${cat.id.toUpperCase()}`),
         h('h3', { class: 'exp-mockup__title', text: sampleTitle }),
         h('div', { class: 'exp-mockup__bars' },
-          h('span', { style: { width: '42%', background: theme.secondary } }),
-          h('span', { style: { width: '88%', background: theme.accent } }),
-          h('span', { style: { width: '64%', background: theme.text, opacity: '0.4' } }))),
-      form.captions !== 'off' && h('div', { class: 'exp-mockup__cap' },
-        h('span', { text: 'Word-synced ' }),
-        h('span', { style: { background: theme.accent, color: theme.bg, padding: '1px 6px', borderRadius: '4px' }, text: 'captions' }),
-        h('span', { text: ' inside safe area' }))),
+          h('span', { style: { width: '48%', background: theme.secondary } }),
+          h('span', { style: { width: '90%', background: theme.accent } }),
+          h('span', { style: { width: '68%', background: theme.text, opacity: '0.28' } }))),
+      hostPreview,
+      h('div', { class: 'exp-mockup__dock' },
+        ...[1, 2, 3, 4, 5, 6].map(n => h('span', {
+          class: 'exp-mockup__dock-pill',
+          style: {
+            background: n === 1 ? theme.accent : theme.surface,
+            color: n === 1 ? (theme.accentText || '#FFFFFF') : theme.text
+          },
+          text: `0${n}`
+        })))),
       h('ul', { class: 'exp-pipeline-list' },
-        h('li', null, icon('magic-wand'), h('span', null, h('strong', { text: 'yt-script + hookscore.py' }), ' — writes 5 formula hooks and locks the highest-scoring opener')),
-        h('li', null, icon('microphone-stage'), h('span', null, h('strong', { text: 'Per-Scene Neural Voice' }), ' — Edge-TTS word timings mastered to -14 LUFS')),
-        h('li', null, icon('chart-line-up'), h('span', null, h('strong', { text: 'HyperFrames Motion Engine' }), ' — 10 crisp HTML/SVG/GSAP visual templates + 1280×720 thumbnail')),
-        h('li', null, icon('paper-plane-tilt'), h('span', null, h('strong', { text: 'Ready to Publish' }), ' — lands in Library with SEO title, tags, chapters & Direct Browser / Zernio scheduling'))));
+        h('li', null, icon('trend-up'), h('span', null, h('strong', { text: 'Last30Days + Audience Comments' }), ' — pulls real Reddit, Hacker News & YouTube viewer questions')),
+        h('li', null, icon('magic-wand'), h('span', null, h('strong', { text: 'yt-script + Humanizer' }), ' — scores 5 hooks & strips robotic AI clichés')),
+        h('li', null, icon('microphone-stage'), h('span', null, h('strong', { text: 'VoiceStudio + Local Kokoro Neural' }), ' — studio voices, transition SFX & -14 LUFS mastering')),
+        h('li', null, icon('user-circle'), h('span', null, h('strong', { text: 'Animated Explainer Guy + Motion v2' }), ' — word-synced lip-sync, eye blinks, pointing gestures & smooth GSAP physics'))));
   }
 
   function paintStoryboardEditor() {
     const hs = storyboard.hookScore;
     const totalWords = storyboard.scenes.reduce((acc, s) => acc + String(s.narration || '').trim().split(/\s+/).filter(Boolean).length, 0);
-    const estSec = Math.round(totalWords / 2.55);
+    const estSec = Math.round(totalWords / (form.format === 'long' ? 2.55 : 2.85));
 
     const renderDraftBtn = button({
-      label: 'Render This Storyboard', icon: 'play', fill: true, variant: 'primary', size: 'sm',
+      label: `Render ${presets.formats[form.format]?.label || 'Video'}`, icon: 'play', fill: true, variant: 'primary', size: 'sm',
       onClick: () => submitRender(true)
     });
     renderDraftBtn.disabled = submitting || !cli.selection();
@@ -395,7 +510,7 @@ export function createExplainerView() {
     const hookPanel = hs ? h('div', { class: 'exp-hook-card' },
       h('div', { class: 'exp-hook-card__head' },
         h('div', null,
-          h('span', { class: 'exp-hook-card__eyebrow', text: 'yt-script · Hook Score' }),
+          h('span', { class: 'exp-hook-card__eyebrow', text: 'yt-script + Humanizer · Hook Score' }),
           h('strong', { class: 'exp-hook-card__verdict num', text: `${hs.verdict}/100` })),
         h('div', { class: 'exp-hook-card__chips' },
           chip(hs.band, { kind: hookBandTone(hs.band) }),
@@ -427,7 +542,7 @@ export function createExplainerView() {
 
       const headlineInput = h('input', {
         class: 'input exp-scene__headline', type: 'text', value: scene.headline || '',
-        placeholder: 'On-screen headline (<= 7 words)', 'aria-label': `Headline for scene ${idx + 1}`
+        placeholder: 'On-screen headline (<= 6 words)', 'aria-label': `Headline for scene ${idx + 1}`
       });
       headlineInput.oninput = () => { scene.headline = headlineInput.value; };
 
@@ -440,7 +555,7 @@ export function createExplainerView() {
       return h('article', { class: 'exp-scene' },
         h('header', { class: 'exp-scene__head' },
           h('span', { class: 'exp-scene__num num', text: `${String(idx + 1).padStart(2, '0')}` }),
-          h('span', { class: 'exp-scene__chapter truncate', text: scene.chapter || scene.kicker || 'Scene' }),
+          h('span', { class: 'exp-scene__chapter truncate', text: `${scene.chapter || scene.kicker || 'Scene'}${scene.mood ? ` · ${scene.mood}` : ''}` }),
           typeSelect),
         headlineInput,
         narrArea);
@@ -450,7 +565,7 @@ export function createExplainerView() {
       h('div', { class: 'exp-section-head' },
         h('div', null,
           h('h2', { class: 'gen-card__title', text: 'Editable Storyboard' }),
-          h('p', { class: 'gen-card__sub num', text: `${storyboard.scenes.length} scenes · ${totalWords} words · ~${estSec}s runtime` })),
+          h('p', { class: 'gen-card__sub num', text: `${storyboard.scenes.length} scenes · ${totalWords} words · ~${estSec}s (${presets.formats[form.format]?.label || form.format})` })),
         h('div', { class: 'exp-storyboard__actions' }, clearDraftBtn, renderDraftBtn)),
       hookPanel,
       h('div', { class: 'exp-scenes' }, ...sceneCards));
@@ -460,8 +575,8 @@ export function createExplainerView() {
     if (drafting) {
       rightPanel.replaceChildren(h('div', { class: 'exp-loading' },
         spinner('lg'),
-        h('h3', { text: 'Drafting retention script & scoring 5 hooks…' }),
-        h('p', { class: 'muted', text: 'Applying yt-script formulas, hookscore.py, and motion-graphics scene direction.' })));
+        h('h3', { text: 'Drafting humanized script & scoring 5 hooks…' }),
+        h('p', { class: 'muted', text: 'Applying yt-script formulas, Humanizer anti-AI rules & Explainer Guy scene choreography.' })));
       return;
     }
     rightPanel.replaceChildren(storyboard ? paintStoryboardEditor() : paintBlueprintPreview());
@@ -476,6 +591,7 @@ export function createExplainerView() {
     try {
       const data = await api.explainerDoctor();
       doctorState = { status: 'ready', data };
+      paintSelects();
     } catch (error) {
       doctorState = { status: 'error', data: { ok: false, renderReady: false, error: errorMessage(error) } };
     } finally {
@@ -489,7 +605,7 @@ export function createExplainerView() {
     if (!selected || researching) return;
     researching = true;
     setAlert('');
-    setBusy(researchBtn, true, 'Researching…');
+    setBusy(researchBtn, true, 'Scouting 30d trends…');
     try {
       const result = await api.explainerResearchTopics({
         provider: selected.provider,
@@ -498,9 +614,12 @@ export function createExplainerView() {
         language: form.language,
         format: form.format,
         theme: form.theme,
+        presenter: form.presenter,
+        soundDesign: form.soundDesign,
         voiceId: form.voiceId
       });
       researchItems = Array.isArray(result?.topics) ? result.topics : [];
+      researchSources = Array.isArray(result?.sourcesUsed) ? result.sourcesUsed : [];
       paintResearch();
       if (!researchItems.length) toast('No topic suggestions returned. Try again.', { kind: 'info' });
     } catch (error) {
@@ -514,9 +633,11 @@ export function createExplainerView() {
   async function runDraft() {
     const selected = cli.selection();
     const topic = topicInput.value.trim();
-    if (!topic) { setAlert('Enter a video topic first (or click Suggest trending topics).'); topicInput.focus(); return; }
+    const sourceUrl = sourceUrlInput.value.trim();
+    if (!topic && !sourceUrl) { setAlert('Enter a video topic or paste a reference URL first.'); topicInput.focus(); return; }
     if (!selected || drafting) return;
     form.topic = topic;
+    form.sourceUrl = sourceUrl;
     form.notes = notesInput.value.trim();
     drafting = true;
     setAlert('');
@@ -524,18 +645,26 @@ export function createExplainerView() {
     paintRightPanel();
     try {
       storyboard = await api.explainerDraftScript({
-        topic, notes: form.notes,
+        topic: topic || 'Article Breakdown',
+        sourceUrl,
+        notes: form.notes,
         provider: selected.provider,
         seoProvider: selected.seoProvider || selected.provider,
         category: form.category,
         format: form.format,
         theme: form.theme,
+        presenter: form.presenter,
+        soundDesign: form.soundDesign,
         language: form.language,
         voiceId: form.voiceId,
         captions: form.captions,
         quality: form.quality
       });
-      toast(`Storyboard drafted · Hook score ${storyboard.hookScore?.verdict ?? '—'}/100`, { kind: 'success' });
+      if (!topic && storyboard?.topic) {
+        form.topic = storyboard.topic;
+        topicInput.value = storyboard.topic;
+      }
+      toast(`Storyboard drafted for ${presets.formats[form.format]?.label || form.format} · Hook ${storyboard.hookScore?.verdict ?? '—'}/100`, { kind: 'success' });
     } catch (error) {
       setAlert(errorMessage(error));
     } finally {
@@ -549,16 +678,20 @@ export function createExplainerView() {
     const selected = cli.selection();
     if (!selected || submitting) return;
     const topic = topicInput.value.trim() || storyboard?.topic || '';
-    if (!topic) { setAlert('Enter a video topic first.'); topicInput.focus(); return; }
+    const sourceUrl = sourceUrlInput.value.trim();
+    if (!topic && !sourceUrl) { setAlert('Enter a video topic or paste a reference URL first.'); topicInput.focus(); return; }
     setAlert('');
     submitting = true;
     try {
       const id = startExplainerJob({
-        topic,
+        topic: topic || 'Article Breakdown',
+        sourceUrl,
         notes: notesInput.value.trim(),
         category: form.category,
         format: form.format,
         theme: form.theme,
+        presenter: form.presenter,
+        soundDesign: form.soundDesign,
         language: form.language,
         voiceId: form.voiceId,
         captions: form.captions,
@@ -567,10 +700,10 @@ export function createExplainerView() {
         providerLabel: selected.providerLabel,
         seoProvider: selected.seoProvider || selected.provider,
         seoProviderLabel: selected.seoProviderLabel,
-        ...(useStoryboard && storyboard && { storyboard })
+        ...(useStoryboard && storyboard && { storyboard: { ...storyboard, format: form.format, theme: form.theme, presenter: form.presenter, soundDesign: form.soundDesign } })
       });
       if (id) {
-        toast('Explainer job queued — rendering motion graphics & voiceover.', { kind: 'info' });
+        toast(`Explainer ${presets.formats[form.format]?.label || 'video'} queued — rendering Explainer Guy & audio.`, { kind: 'info' });
         navigate(hrefFor.jobs(id));
       }
     } finally {
@@ -585,14 +718,17 @@ export function createExplainerView() {
     setAlert('');
     if (!storyboard) paintRightPanel();
   });
+  sourceUrlInput.addEventListener('input', () => { form.sourceUrl = sourceUrlInput.value; setAlert(''); });
   notesInput.addEventListener('input', () => { form.notes = notesInput.value; });
   langSelect.addEventListener('change', () => {
     form.language = langSelect.value;
-    const match = presets.voices.find(v => v.language === form.language);
+    const voices = combinedVoices();
+    const match = voices.find(v => v.language === form.language);
     if (match) form.voiceId = match.id;
     paintSelects();
   });
   voiceSelect.addEventListener('change', () => { form.voiceId = voiceSelect.value; });
+  soundSelect.addEventListener('change', () => { form.soundDesign = soundSelect.value; });
   captionSelect.addEventListener('change', () => { form.captions = captionSelect.value; if (!storyboard) paintRightPanel(); });
   qualitySelect.addEventListener('change', () => { form.quality = qualitySelect.value; });
 
@@ -605,6 +741,7 @@ export function createExplainerView() {
     } catch { /* Fall back to bundled defaults. */ }
     paintCategories();
     paintFormats();
+    paintPresenters();
     paintThemes();
     paintSelects();
     paintRightPanel();
@@ -613,16 +750,20 @@ export function createExplainerView() {
   function applyPrefill(prefill) {
     if (!prefill || typeof prefill !== 'object') return;
     if (prefill.topic) { form.topic = prefill.topic; topicInput.value = prefill.topic; }
+    if (prefill.sourceUrl) { form.sourceUrl = prefill.sourceUrl; sourceUrlInput.value = prefill.sourceUrl; }
     if (prefill.notes) { form.notes = prefill.notes; notesInput.value = prefill.notes; }
     if (prefill.category && presets.categories.some(c => c.id === prefill.category)) form.category = prefill.category;
     if (prefill.format && presets.formats[prefill.format]) form.format = prefill.format;
     if (prefill.theme && presets.themes[prefill.theme]) form.theme = prefill.theme;
+    if (prefill.presenter) form.presenter = prefill.presenter;
+    if (prefill.soundDesign) form.soundDesign = prefill.soundDesign;
     if (prefill.language && ['en', 'hi'].includes(prefill.language)) form.language = prefill.language;
     if (prefill.voiceId) form.voiceId = prefill.voiceId;
     if (prefill.captions) form.captions = prefill.captions;
     if (prefill.quality) form.quality = prefill.quality;
     paintCategories();
     paintFormats();
+    paintPresenters();
     paintThemes();
     paintSelects();
     paintRightPanel();
@@ -631,6 +772,7 @@ export function createExplainerView() {
   cli.setValues({ provider: saved.provider, seoProvider: saved.seoProvider });
   paintCategories();
   paintFormats();
+  paintPresenters();
   paintThemes();
   paintSelects();
   paintHealth();

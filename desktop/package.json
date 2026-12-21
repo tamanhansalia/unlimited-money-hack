@@ -81,6 +81,14 @@
         "to": "engine/explainer_render.py"
       },
       {
+        "from": "../engine/explainer_research.py",
+        "to": "engine/explainer_research.py"
+      },
+      {
+        "from": "../engine/explainer_sfx.py",
+        "to": "engine/explainer_sfx.py"
+      },
+      {
         "from": "../engine/explainer-presets.json",
         "to": "engine/explainer-presets.json"
       },

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """2PixelHack AI Explainer Studio CLI.
 
-End-to-end pipeline: Topic → Research (yt-viral) → 5-Hook Script & Storyboard (yt-script + hookscore.py)
-→ Neural Voiceover & Word Timing (edge-tts + -14 LUFS mastering) → HyperFrames HTML/GSAP Compilation & Check
-→ MP4 Video + 1280×720 Thumbnail → Atomic install into 2PixelHack Clip Library.
+End-to-end pipeline:
+Topic / Reference URL → Last-30-Days Research (HN + Reddit + YouTube outliers + comments)
+→ 5-Hook Humanized Script & Storyboard (yt-script + hookscore.py + Humanizer)
+→ Neural Voiceover & Studio SFX Mix (edge-tts with retries + procedural SFX + -14 LUFS mastering + Shorts duration guard)
+→ HyperFrames Living Motion Engine v2 with Animated Explainer Guy → MP4 + 1280×720 Thumbnail → Atomic Library install.
 """
 
 import argparse
 import datetime
 import json
-import os
 import re
 import shutil
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import explainer_ai
 import explainer_render
+import explainer_research
 import explainer_tts
 
 PRESETS = json.loads(Path(__file__).with_name("explainer-presets.json").read_text(encoding="utf-8"))
@@ -44,10 +46,13 @@ def produce_explainer(
     theme="",
     language="en",
     voice_id="",
+    presenter="explainer-guy",
+    sound_design="studio",
     captions="kinetic",
     quality="looks",
     notes="",
     niche="",
+    source_url="",
     music_path="",
     storyboard_override=None,
     job_id="",
@@ -68,29 +73,31 @@ def produce_explainer(
     clip_id = f"exp_{job_id[:16]}_01"
     fmt_spec = PRESETS["formats"].get(fmt, PRESETS["formats"]["short"])
 
-    # 1. Storyboard & Script (yt-script + hookscore.py)
+    # 1. Storyboard & Script (yt-script + hookscore.py + Humanizer)
     if storyboard_override:
         print("Explainer stage: script", flush=True)
         print("Using approved storyboard draft...", flush=True)
         storyboard = explainer_ai.normalize_storyboard(
             {**storyboard_override, "userEdited": True},
             topic=topic or storyboard_override.get("topic", "Explainer"),
-            category=category, fmt=fmt, theme=theme, language=language, voice_id=voice_id,
+            category=category, fmt=fmt, theme=theme, language=language,
+            voice_id=voice_id, presenter=presenter, sound_design=sound_design,
         )
     else:
         print("Explainer stage: script", flush=True)
-        print(f"Writing script and scoring 5 hooks with {provider}...", flush=True)
+        print(f"Writing humanized script and scoring 5 hooks with {provider} ({fmt_spec['label']})...", flush=True)
         storyboard = explainer_ai.generate_storyboard(
             provider, topic, category=category, fmt=fmt, theme=theme,
             language=language, notes=notes, voice_id=voice_id, niche=niche,
+            presenter=presenter, sound_design=sound_design, source_url=source_url,
         )
         hs = storyboard.get("hookScore") or {}
         if hs:
             print(f"Hook score: {hs.get('verdict', 0)}/100 ({hs.get('band', '')}) · {hs.get('formula', '')}", flush=True)
 
-    print(f"Storyboard ready: {len(storyboard['scenes'])} scenes (~{storyboard['estimatedDurationSec']}s)", flush=True)
+    print(f"Storyboard ready: {len(storyboard['scenes'])} scenes (~{storyboard['estimatedDurationSec']}s, {fmt_spec['width']}×{fmt_spec['height']})", flush=True)
 
-    # 2. Voiceover Synthesis & Exact Word-Level Timing
+    # 2. Voiceover Synthesis, Studio SFX Mix & Exact Word-Level Timing
     print("Explainer stage: voice", flush=True)
     work_dir = ready_dir / f".render-{job_id}-{clip_id}"
     project_dir = projects_root / clip_id
@@ -100,35 +107,54 @@ def produce_explainer(
     project_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        max_dur = float(fmt_spec.get("maxSeconds") or 0) if fmt_spec["id"] in ("short", "quick") else 0.0
         timing = explainer_tts.synthesize_storyboard_audio(
             storyboard["scenes"],
             project_dir / "assets",
             voice_id=storyboard["voiceId"],
             language=storyboard["language"],
-            speech_rate=fmt_spec.get("speechRate", "+2%"),
+            speech_rate=fmt_spec.get("speechRate", "+6%"),
             music_path=music_path,
+            sound_design=storyboard.get("soundDesign", sound_design),
+            max_duration_sec=max_dur,
             force_offline=force_offline_tts,
             on_progress=lambda cur, total, sid: print(f"Synthesizing voiceover scene {cur} of {total} ({sid})...", flush=True),
         )
-        print(f"Voiceover ready: {timing['totalDurationSec']:.1f}s ({', '.join(timing['engines'])})", flush=True)
+        print(f"Voiceover ready: {timing['totalDurationSec']:.1f}s ({', '.join(timing['engines'])}, {storyboard.get('soundDesign', sound_design)})", flush=True)
 
-        # 3. YouTube Packaging, SEO & Chapters
+        # 3. Resilient YouTube Packaging, SEO & Chapters (falls back to primary provider, then local fallback)
         print("Explainer stage: package", flush=True)
         print(f"Packaging title, SEO, and chapters with {seo_provider}...", flush=True)
         if storyboard_override and isinstance(storyboard_override.get("packageOverride"), dict):
             packaged = storyboard_override["packageOverride"]
         else:
-            packaged = explainer_ai.package_explainer(
-                seo_provider, storyboard,
-                timed_scenes=timing["scenes"],
-                total_duration=timing["totalDurationSec"],
-                recent_titles=recent_titles,
-                recent_comments=recent_comments,
-            )
+            packaged = None
+            package_providers = [seo_provider]
+            if provider and provider != seo_provider:
+                package_providers.append(provider)
+            for idx_p, pkg_provider in enumerate(package_providers):
+                try:
+                    if idx_p > 0:
+                        print(f"SEO CLI fallback: retrying packaging with {pkg_provider}...", flush=True)
+                    packaged = explainer_ai.package_explainer(
+                        pkg_provider, storyboard,
+                        timed_scenes=timing["scenes"],
+                        total_duration=timing["totalDurationSec"],
+                        recent_titles=recent_titles,
+                        recent_comments=recent_comments,
+                    )
+                    break
+                except Exception as pkg_err:
+                    print(f"Packaging with {pkg_provider} failed ({pkg_err}); trying fallback...", flush=True)
+            if packaged is None:
+                print("Using deterministic local packaging fallback.", flush=True)
+                packaged = explainer_ai.fallback_package(
+                    storyboard, timed_scenes=timing["scenes"], total_duration=timing["totalDurationSec"]
+                )
 
-        # 4. Compile HyperFrames HTML/GSAP Project + Automated Lint/Layout Check
+        # 4. Compile HyperFrames Living Motion Engine v2 + Animated Explainer Guy + Check
         print("Explainer stage: compile", flush=True)
-        print("Compiling HyperFrames motion-graphics scenes...", flush=True)
+        print(f"Compiling HyperFrames motion scenes (presenter: {storyboard.get('presenter', presenter)})...", flush=True)
         explainer_render.compile_hyperframes_project(project_dir, storyboard, timing, caption_style=captions)
         check_res = explainer_render.check_project(project_dir)
         check_summary = check_res.get("report") or {}
@@ -137,7 +163,7 @@ def produce_explainer(
         else:
             print("HyperFrames check passed cleanly.", flush=True)
 
-        # 5. Render MP4 & 1280×720 Thumbnail
+        # 5. Render MP4 & 1280×720 Creator Thumbnail
         print("Explainer stage: render", flush=True)
         print(f"Rendering explainer video ({fmt_spec['width']}×{fmt_spec['height']}, {quality})...", flush=True)
         temp_mp4 = work_dir / f"{clip_id}.mp4"
@@ -146,7 +172,10 @@ def produce_explainer(
         thumb_png_path = None
         try:
             thumb_proj = explainer_render.compile_thumbnail_project(
-                project_dir / "thumbnail", packaged.get("thumbnail") or {}, storyboard["theme"]
+                project_dir / "thumbnail",
+                packaged.get("thumbnail") or {},
+                storyboard["theme"],
+                presenter=storyboard.get("presenter", presenter),
             )
             rendered_thumb = explainer_render.render_thumbnail(thumb_proj, work_dir / f"{clip_id}_thumb.png")
             if rendered_thumb and rendered_thumb.is_file():
@@ -194,7 +223,7 @@ def produce_explainer(
             "subtitleStyle": captions,
             "layout": fmt_spec["id"],
             "sourceTitle": storyboard["topic"],
-            "sourceUrl": "",
+            "sourceUrl": str(source_url or "").strip(),
             "sourceLicense": "Original AI Explainer",
             "sourceStartSec": 0,
             "sourceEndSec": round(actual_dur, 2),
@@ -210,6 +239,8 @@ def produce_explainer(
                 "niche": storyboard["niche"],
                 "format": storyboard["format"],
                 "theme": storyboard["theme"],
+                "presenter": storyboard.get("presenter", presenter),
+                "soundDesign": storyboard.get("soundDesign", sound_design),
                 "voiceId": storyboard["voiceId"],
                 "quality": quality,
                 "sceneCount": len(timing["scenes"]),
@@ -229,7 +260,7 @@ def produce_explainer(
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="2PixelHack AI Explainer Studio Engine")
-    parser.add_argument("--doctor", action="store_true", help="Check HyperFrames, Chrome, FFmpeg, and Edge TTS readiness")
+    parser.add_argument("--doctor", action="store_true", help="Check HyperFrames, Chrome, FFmpeg, Edge TTS & installed skills")
     parser.add_argument("--presets", action="store_true", help="Print explainer presets JSON")
     parser.add_argument("--research-topics", action="store_true", help="Discover trending explainer topics for a category/niche")
     parser.add_argument("--script-only", action="store_true", help="Generate and score script + storyboard JSON without rendering")
@@ -240,11 +271,14 @@ def main(argv=None):
     parser.add_argument("--niche", default="", help="Custom niche label")
     parser.add_argument("--format", dest="fmt", default="short", help="Format ID (short|quick|long)")
     parser.add_argument("--theme", default="", help="Theme ID")
+    parser.add_argument("--presenter", default="explainer-guy", help="Animated host style (explainer-guy|orb-bot|none)")
+    parser.add_argument("--sound-design", default="studio", help="Sound design mode (studio|sfx-only|voice-only)")
     parser.add_argument("--language", default="en", choices=["en", "hi"], help="Spoken language")
     parser.add_argument("--voice", default="", help="Voice preset ID")
     parser.add_argument("--captions", default="kinetic", choices=["kinetic", "clean", "off"], help="Caption style")
     parser.add_argument("--quality", default="looks", choices=["draft", "looks", "delivery"], help="HyperFrames render quality")
     parser.add_argument("--notes", default="", help="Optional creator notes / facts to include")
+    parser.add_argument("--source-url", default="", help="Optional public article or X post URL to explain")
     parser.add_argument("--music", default="", help="Optional path to background music MP3/WAV")
     parser.add_argument("--storyboard-file", default="", help="Path to a pre-generated/edited storyboard JSON file")
     parser.add_argument("--options", default="", help="Optional JSON payload overriding arguments")
@@ -266,6 +300,9 @@ def main(argv=None):
             info["edgeTts"] = True
         except Exception:
             info["edgeTts"] = False
+        info["voicestudio"] = explainer_tts.voicestudio_status()
+        info["kokoro"] = explainer_tts.kokoro_status()
+        info["skills"] = explainer_research.installed_skills_status()
         print(json.dumps(info, ensure_ascii=False))
         return 0
 
@@ -280,11 +317,14 @@ def main(argv=None):
     niche = opts.get("niche", args.niche)
     fmt = opts.get("format", args.fmt)
     theme = opts.get("theme", args.theme)
+    presenter = opts.get("presenter", args.presenter)
+    sound_design = opts.get("soundDesign", args.sound_design)
     language = opts.get("language", args.language)
     voice = opts.get("voiceId", opts.get("voice", args.voice))
     captions = opts.get("captions", args.captions)
     quality = opts.get("quality", args.quality)
     notes = opts.get("notes", args.notes)
+    source_url = opts.get("sourceUrl", args.source_url)
     music = opts.get("music", args.music)
     provider = opts.get("provider", args.provider)
     seo_provider = opts.get("seoProvider", args.seo_provider) or provider
@@ -293,18 +333,19 @@ def main(argv=None):
 
     if args.research_topics:
         result = explainer_ai.research_topics(
-            provider, category=category, niche=niche, language=language,
+            provider, category=category, niche=niche, language=language, fmt=fmt,
             count=opts.get("count", args.count), use_youtube=not args.no_youtube_research,
         )
         print(json.dumps(result, ensure_ascii=False))
         return 0
 
     if args.script_only:
-        if not str(topic or "").strip():
-            raise ValueError("Enter a topic to draft an explainer script.")
+        if not str(topic or "").strip() and not str(source_url or "").strip():
+            raise ValueError("Enter a topic or paste a source URL to draft an explainer script.")
         storyboard = explainer_ai.generate_storyboard(
-            provider, topic, category=category, fmt=fmt, theme=theme,
+            provider, topic or "Article Breakdown", category=category, fmt=fmt, theme=theme,
             language=language, notes=notes, voice_id=voice, niche=niche,
+            presenter=presenter, sound_design=sound_design, source_url=source_url,
         )
         print(json.dumps(storyboard, ensure_ascii=False))
         return 0
@@ -312,22 +353,25 @@ def main(argv=None):
     storyboard_override = opts.get("storyboard")
     if args.storyboard_file:
         storyboard_override = json.loads(Path(args.storyboard_file).read_text(encoding="utf-8"))
-    if not storyboard_override and not str(topic or "").strip():
-        raise ValueError("Enter a topic or provide a storyboard to render.")
+    if not storyboard_override and not str(topic or "").strip() and not str(source_url or "").strip():
+        raise ValueError("Enter a topic, source URL, or storyboard to render.")
 
     result = produce_explainer(
-        topic=topic,
+        topic=topic or "Article Breakdown",
         provider=provider,
         seo_provider=seo_provider,
         category=category,
         fmt=fmt,
         theme=theme,
+        presenter=presenter,
+        sound_design=sound_design,
         language=language,
         voice_id=voice,
         captions=captions,
         quality=quality,
         notes=notes,
         niche=niche,
+        source_url=source_url,
         music_path=music,
         storyboard_override=storyboard_override,
         job_id=args.job_id,

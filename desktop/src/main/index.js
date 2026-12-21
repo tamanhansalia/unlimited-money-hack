@@ -181,21 +181,30 @@ function checkedExplainerOptions(engineDir, raw) {
   if (!Object.hasOwn(presets.formats, format)) throw new Error('Choose a valid explainer format.');
   const theme = String(raw.theme || '').trim();
   if (theme && !Object.hasOwn(presets.themes, theme)) throw new Error('Choose a valid visual theme.');
+  const presenter = ['explainer-guy', 'orb-bot', 'none'].includes(raw.presenter) ? raw.presenter : 'explainer-guy';
+  const soundDesign = ['studio', 'sfx-only', 'voice-only'].includes(raw.soundDesign) ? raw.soundDesign : 'studio';
   const language = ['en', 'hi'].includes(raw.language) ? raw.language : 'en';
-  const voiceId = String(raw.voiceId || '').trim();
-  if (voiceId && !presets.voices.some(v => v.id === voiceId)) throw new Error('Choose a valid voice.');
+  const voiceId = String(raw.voiceId || '').trim().slice(0, 96);
+  const legacyVoices = new Set(['en-us-andrew', 'en-us-brian', 'en-us-ava', 'en-in-neerja', 'hi-in-swara']);
+  const validVoice = !voiceId || voiceId.startsWith('voicestudio:') || legacyVoices.has(voiceId) || presets.voices.some(v => v.id === voiceId);
+  if (!validVoice) throw new Error('Choose a valid voice.');
   const captions = ['kinetic', 'clean', 'off'].includes(raw.captions) ? raw.captions : 'kinetic';
   const quality = ['draft', 'looks', 'delivery'].includes(raw.quality) ? raw.quality : 'looks';
   const topic = String(raw.topic || '').trim().slice(0, 200);
   const niche = String(raw.niche || '').trim().slice(0, 100);
   const notes = String(raw.notes || '').trim().slice(0, 600);
+  const sourceUrl = String(raw.sourceUrl || '').trim().slice(0, 500);
+  if (sourceUrl && !/^https?:\/\/\S+$/i.test(sourceUrl)) throw new Error('Source URL must start with https://.');
   const storyboard = raw.storyboard && typeof raw.storyboard === 'object' && !Array.isArray(raw.storyboard) ? raw.storyboard : undefined;
-  return { provider, seoProvider, category, format, theme, language, voiceId, captions, quality, topic, niche, notes, ...(storyboard && { storyboard }) };
+  return {
+    provider, seoProvider, category, format, theme, presenter, soundDesign, language, voiceId,
+    captions, quality, topic, niche, notes, ...(sourceUrl && { sourceUrl }), ...(storyboard && { storyboard })
+  };
 }
 
 function generateExplainer(engineDir, readyDir, jobId, rawOptions) {
   const options = checkedExplainerOptions(engineDir, rawOptions);
-  if (!options.topic && !options.storyboard) throw new Error('Enter a topic or draft a storyboard first.');
+  if (!options.topic && !options.sourceUrl && !options.storyboard) throw new Error('Enter a topic, source URL, or draft a storyboard first.');
   const { python, script, env } = explainerRuntime(engineDir);
   const serialized = JSON.stringify(options);
   if (serialized.length > 65536) throw new Error('Storyboard payload is too large.');
@@ -527,7 +536,7 @@ function registerHandlers(engineDir, library) {
     },
     async explainerDraftScript(rawOptions) {
       const options = checkedExplainerOptions(engineDir, rawOptions);
-      if (!options.topic) throw new Error('Enter a topic to draft an explainer script.');
+      if (!options.topic && !options.sourceUrl) throw new Error('Enter a topic or source URL to draft an explainer script.');
       const { python, script, env } = explainerRuntime(engineDir);
       try {
         const { stdout } = await runFile(python, [script, '--script-only', '--options', JSON.stringify(options)], {
@@ -541,6 +550,19 @@ function registerHandlers(engineDir, library) {
     },
     explainerGenerate(jobId, rawOptions) {
       return generateExplainer(engineDir, library.folder('ready'), jobId, rawOptions);
+    },
+    async explainerLaunchVoiceStudio() {
+      if (process.platform === 'darwin') {
+        const appPaths = ['/Applications/VoiceStudio.app', path.join(app.getPath('home'), 'Applications', 'VoiceStudio.app')];
+        const found = appPaths.find(p => fs.existsSync(p));
+        if (found) {
+          const err = await shell.openPath(found);
+          if (err) throw new Error(err);
+          return { opened: true, path: found };
+        }
+      }
+      await shell.openExternal('https://github.com/debpalash/voicestudio');
+      return { opened: false, url: 'https://github.com/debpalash/voicestudio' };
     },
     async explainerOpenProject(projectDir) {
       if (typeof projectDir !== 'string' || !projectDir.trim()) throw new Error('Project folder is unavailable.');

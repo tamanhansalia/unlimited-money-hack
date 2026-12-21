@@ -138,16 +138,6 @@ function floorOf(job) {
 
 /** The next progress milestone after the job's current position. */
 function nextFloor(job) {
-  if (job.kind === 'explainer') {
-    if (job.clipTask) return job.clipTask;
-    return {
-      source: 'Drafting script & scoring hooks…',
-      transcribe: 'Synthesizing neural voiceover…',
-      select: 'Packaging SEO & compiling motion scenes…',
-      render: 'Rendering HyperFrames video…',
-      finishing: 'Saving video & thumbnail…'
-    }[job.stage] || 'Starting explainer…';
-  }
   switch (job.stage) {
     case 'starting': return FLOOR.source;
     case 'source': return FLOOR.transcribe;
@@ -368,21 +358,24 @@ function registerJob(request) {
   return job;
 }
 
-export function startExplainerJob({ topic, category, format, theme, language, voiceId, captions, quality, notes, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
+export function startExplainerJob({ topic, category, format, theme, presenter, soundDesign, language, voiceId, captions, quality, notes, sourceUrl, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
   const cleanTopic = String(topic || storyboard?.topic || '').trim();
-  if (!cleanTopic) {
-    toast('Enter a topic for your explainer video.', { kind: 'error' });
+  const cleanUrl = String(sourceUrl || '').trim();
+  if (!cleanTopic && !cleanUrl) {
+    toast('Enter a topic or paste a source URL for your explainer video.', { kind: 'error' });
     return null;
   }
   const id = crypto.randomUUID().replaceAll('-', '');
   const payload = {
-    topic: cleanTopic, category: category || 'ai', format: format || 'short', theme: theme || '',
+    topic: cleanTopic || 'Article Breakdown', category: category || 'ai', format: format || 'short', theme: theme || '',
+    presenter: presenter || 'explainer-guy', soundDesign: soundDesign || 'studio',
     language: language || 'en', voiceId: voiceId || '', captions: captions || 'kinetic', quality: quality || 'looks',
-    notes: notes || '', niche: niche || '', provider, seoProvider: seoProvider || provider,
+    notes: notes || '', sourceUrl: cleanUrl, niche: niche || '', provider, seoProvider: seoProvider || provider,
     ...(storyboard && { storyboard })
   };
+  const label = cleanTopic || cleanUrl;
   const job = registerJob({
-    id, kind: 'explainer', source: 'explainer:' + cleanTopic, label: cleanTopic,
+    id, kind: 'explainer', source: 'explainer:' + label, label,
     provider, providerLabel, seoProvider: seoProvider || provider, seoProviderLabel: seoProviderLabel || providerLabel,
     language: payload.language, count: 1, length: payload.format,
     options: structuredClone(payload), queuedAt: Date.now()
@@ -601,6 +594,22 @@ function stepLabel(id, job) {
 function stepDetail(id, stepState, job) {
   const active = stepState === 'active';
   const done = stepState === 'done';
+  if (job.kind === 'explainer') {
+    switch (id) {
+      case 'source':
+        if (done) return job.label || 'Script & hooks ready';
+        return active ? 'Writing humanized script & scoring 5 hooks' : 'yt-script + Humanizer';
+      case 'transcribe':
+        if (done) return 'Voiceover & studio SFX mixed';
+        return active ? 'VoiceStudio / local neural narration + SFX' : 'Studio voiceover + SFX';
+      case 'select':
+        if (done) return 'Motion scenes & SEO compiled';
+        return active ? 'Packaging SEO & compiling Explainer Guy scenes' : 'HyperFrames motion compiler';
+      default:
+        if (done) return 'Explainer MP4 + thumbnail saved';
+        return active ? (job.clipTask || 'Rendering animated motion video') : `Render ${job.options?.format === 'long' ? '16:9 YouTube' : '9:16 Short'} MP4`;
+    }
+  }
   switch (id) {
     case 'source':
       if (done) return job.label || 'Video loaded';

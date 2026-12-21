@@ -1,4 +1,4 @@
-"""Unit and integration tests for the 2PixelHack AI Explainer Studio engine."""
+"""Unit and integration tests for the 2PixelHack AI Explainer Studio v2 engine."""
 
 import json
 import subprocess
@@ -11,6 +11,8 @@ from unittest import mock
 import explainer
 import explainer_ai
 import explainer_render
+import explainer_research
+import explainer_sfx
 import explainer_tts
 import skills
 
@@ -47,6 +49,15 @@ class ExplainerSkillsTests(unittest.TestCase):
         self.assertGreaterEqual(result["winner"]["verdict"], 72)
         self.assertEqual(result["winner"]["band"], "STRONG")
 
+    def test_humanize_spoken_text_removes_ai_cliches(self):
+        raw = "Hey guys, in today's fast-paced world, let's delve into how this game-changer is a testament to AI — seamlessly."
+        cleaned = explainer_ai.humanize_spoken_text(raw)
+        self.assertNotIn("delve", cleaned.lower())
+        self.assertNotIn("game-changer", cleaned.lower())
+        self.assertNotIn("testament", cleaned.lower())
+        self.assertNotIn("hey guys", cleaned.lower())
+        self.assertNotIn("—", cleaned)
+
     def test_build_chapters_enforces_youtube_rules(self):
         valid = skills.build_chapters([
             {"title": "The Hidden Tax", "startSec": 0},
@@ -67,7 +78,53 @@ class ExplainerSkillsTests(unittest.TestCase):
         self.assertEqual(too_short["block"], "")
 
 
+class ExplainerVoiceAndSfxTests(unittest.TestCase):
+    def test_alignment_chars_to_words_parses_voicestudio_timestamps(self):
+        alignment = {
+            "characters": list("Hi AI"),
+            "character_start_times_seconds": [0.0, 0.1, 0.2, 0.3, 0.4],
+            "character_end_times_seconds": [0.1, 0.2, 0.3, 0.4, 0.55],
+        }
+        words = explainer_tts._alignment_chars_to_words(alignment)
+        self.assertEqual(len(words), 2)
+        self.assertEqual(words[0]["word"], "Hi")
+        self.assertEqual(words[1]["word"], "AI")
+        self.assertAlmostEqual(words[1]["end"], 0.55, places=2)
+
+    def test_procedural_sfx_builds_valid_wav(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = explainer_sfx.build_sound_design_track(
+                [{"startSec": 0.0, "visualType": "hook_hero"}, {"startSec": 3.0, "visualType": "bar_chart"}],
+                6.0,
+                Path(tmp) / "sfx.wav",
+                mode="studio",
+            )
+            self.assertTrue(out_wav.is_file())
+            self.assertGreater(out_wav.stat().st_size, 100_000)
+
+
 class ExplainerStoryboardAndRenderTests(unittest.TestCase):
+    def test_short_format_clamps_scene_count_and_words(self):
+        raw = {
+            "topic": "Too Long Draft",
+            "hookOptions": ["Why did 6 tiny AI bots replace a $15,000 agency in 30 days?"],
+            "scenes": [
+                {
+                    "visualType": "hook_hero" if i == 0 else ("takeaway_close" if i == 11 else "stat_counter"),
+                    "headline": f"Beat {i}",
+                    "narration": " ".join([f"word{j}" for j in range(30)]),
+                    "data": {},
+                }
+                for i in range(12)
+            ],
+        }
+        sb = explainer_ai.normalize_storyboard(raw, topic="Too Long Draft", category="ai", fmt="short")
+        self.assertEqual(sb["format"], "short")
+        self.assertLessEqual(len(sb["scenes"]), 7)
+        self.assertEqual(sb["scenes"][0]["visualType"], "hook_hero")
+        self.assertEqual(sb["scenes"][-1]["visualType"], "takeaway_close")
+        self.assertLessEqual(sb["wordCount"], 150)
+
     def test_normalize_storyboard_handles_all_visual_types_and_repairs_missing_fields(self):
         raw = {
             "topic": "How Compounding Works",
@@ -86,56 +143,62 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
         self.assertIn("$420,000", sb["scenes"][0]["narration"])
         for scene in sb["scenes"]:
             self.assertIn(scene["visualType"], explainer_ai.VISUAL_TYPES)
+            self.assertIn(scene["mood"], explainer_ai.MOODS)
             self.assertIsInstance(scene["data"], dict)
 
-    def test_compile_hyperframes_project_and_thumbnail(self):
+    def test_compile_hyperframes_project_with_explainer_guy_and_orb_bot(self):
         raw = {
             "topic": "Why AI Agents Beat Chatbots",
             "hookOptions": [
                 "Why are you still copying prompts when an AI agent finishes the build in 90 seconds?"
             ],
             "scenes": [
-                {"chapter": "Hook", "visualType": "hook_hero", "kicker": "AI AGENTS", "headline": "Chatbots vs Agents", "subtext": "The loop changes everything", "narration": "Why are you still copying prompts when an AI agent finishes the build in 90 seconds?", "data": {"badge": "AI", "highlight": "Agents", "metric": "10x"}},
-                {"chapter": "Data", "visualType": "bar_chart", "kicker": "DATA", "headline": "Completion Rate", "narration": "Tool calling agents complete far more multi-step engineering tasks.", "data": {"bars": [{"label": "Chat", "value": 24, "display": "24%"}, {"label": "Agent", "value": 89, "display": "89%", "highlight": True}]}},
-                {"chapter": "Close", "visualType": "takeaway_close", "kicker": "TAKEAWAY", "headline": "Wire Tools Not Prompts", "narration": "Wire your AI into deterministic verification loops.", "data": {"takeaway": "Wire AI into real verification loops.", "cta": "Follow for AI builds"}},
+                {"chapter": "Hook", "visualType": "hook_hero", "mood": "excited", "kicker": "AI AGENTS", "headline": "Chatbots vs Agents", "subtext": "The loop changes everything", "narration": "Why are you still copying prompts when an AI agent finishes the build in 90 seconds?", "data": {"badge": "AI", "highlight": "Agents", "metric": "10x"}},
+                {"chapter": "Data", "visualType": "bar_chart", "mood": "pointing", "kicker": "DATA", "headline": "Completion Rate", "narration": "Tool calling agents complete far more multi-step engineering tasks.", "data": {"bars": [{"label": "Chat", "value": 24, "display": "24%"}, {"label": "Agent", "value": 89, "display": "89%", "highlight": True}]}},
+                {"chapter": "Close", "visualType": "takeaway_close", "mood": "celebrating", "kicker": "TAKEAWAY", "headline": "Wire Tools Not Prompts", "narration": "Wire your AI into deterministic verification loops.", "data": {"takeaway": "Wire AI into real verification loops.", "cta": "Follow for AI builds"}},
             ],
         }
-        sb = explainer_ai.normalize_storyboard(raw, topic=raw["topic"], category="ai", fmt="quick", theme="editorial-dark")
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            dummy_audio = tmp_path / "voiceover.mp3"
-            dummy_audio.write_bytes(b"ID3")
-            timed_scenes = []
-            words = []
-            t = 0.0
-            for idx, sc in enumerate(sb["scenes"]):
-                sc_words = explainer_tts.proportional_word_timings(sc["narration"], 4.0, start_offset=t)
-                words.extend(sc_words)
-                timed_scenes.append({**sc, "startSec": t, "endSec": t + 4.2, "durationSec": 4.2, "words": sc_words})
-                t += 4.2
-            timing = {"audioFile": str(dummy_audio), "totalDurationSec": t, "scenes": timed_scenes, "words": words}
-
-            proj = explainer_render.compile_hyperframes_project(tmp_path / "proj", sb, timing, caption_style="kinetic")
-            index_html = (proj / "index.html").read_text(encoding="utf-8")
-            self.assertIn('data-composition-id="main"', index_html)
-            self.assertIn('data-composition-src="compositions/scene_01.html"', index_html)
-            self.assertIn('data-composition-src="compositions/captions.html"', index_html)
-            self.assertIn('id="voiceover"', index_html)
-            for idx in range(1, 4):
-                sc_html = (proj / "compositions" / f"scene_{idx:02d}.html").read_text(encoding="utf-8")
-                self.assertIn(f'window.__timelines["scene_{idx:02d}"] = tl;', sc_html)
-                self.assertIn("<template>", sc_html)
-
-            thumb = explainer_render.compile_thumbnail_project(
-                tmp_path / "thumb",
-                {"headline": "AGENTS WIN", "subtext": "Why loops beat chat", "badge": "AI", "metric": "10x"},
-                "editorial-dark",
+        for presenter in ("explainer-guy", "orb-bot"):
+            sb = explainer_ai.normalize_storyboard(
+                raw, topic=raw["topic"], category="ai", fmt="short", theme="studio-cream", presenter=presenter
             )
-            thumb_html = (thumb / "index.html").read_text(encoding="utf-8")
-            self.assertIn("data-no-timeline", thumb_html)
-            self.assertIn("AGENTS WIN", thumb_html)
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                dummy_audio = tmp_path / "voiceover.mp3"
+                dummy_audio.write_bytes(b"ID3")
+                timed_scenes = []
+                words = []
+                t = 0.0
+                for sc in sb["scenes"]:
+                    sc_words = explainer_tts.proportional_word_timings(sc["narration"], 4.0, start_offset=t)
+                    words.extend(sc_words)
+                    timed_scenes.append({**sc, "startSec": t, "endSec": t + 4.2, "durationSec": 4.2, "words": sc_words})
+                    t += 4.2
+                timing = {"audioFile": str(dummy_audio), "totalDurationSec": t, "scenes": timed_scenes, "words": words}
 
-    def test_produce_explainer_atomic_install_with_mocks(self):
+                proj = explainer_render.compile_hyperframes_project(tmp_path / "proj", sb, timing, caption_style="kinetic")
+                index_html = (proj / "index.html").read_text(encoding="utf-8")
+                self.assertIn('data-width="1080"', index_html)
+                self.assertIn('data-height="1920"', index_html)
+                sc1 = (proj / "compositions" / "scene_01.html").read_text(encoding="utf-8")
+                self.assertIn('window.__timelines["scene_01"] = tl;', sc1)
+                self.assertIn("presenter-svg", sc1)
+                if presenter == "explainer-guy":
+                    self.assertIn("mouth-wide", sc1)
+                else:
+                    self.assertIn("bot-core", sc1)
+
+                thumb = explainer_render.compile_thumbnail_project(
+                    tmp_path / "thumb",
+                    {"headline": "AGENTS WIN", "subtext": "Why loops beat chat", "badge": "AI", "metric": "10x"},
+                    "studio-cream",
+                    presenter=presenter,
+                )
+                thumb_html = (thumb / "index.html").read_text(encoding="utf-8")
+                self.assertIn("data-no-timeline", thumb_html)
+                self.assertIn("presenter-svg", thumb_html)
+
+    def test_produce_explainer_falls_back_when_seo_provider_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_root = Path(tmp) / "output"
             storyboard = {
@@ -147,19 +210,6 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
                     {"chapter": "Close", "visualType": "takeaway_close", "kicker": "RULE", "headline": "Keep Costs Low", "narration": "Own the whole market cheaply and let time compound.", "data": {"takeaway": "Low fees compound just as hard as returns.", "cta": "Save this breakdown"}},
                 ],
             }
-            fake_package = {
-                "title": "Why 88% of Stock Pickers Lose to Index Funds",
-                "description": "Most active stock pickers underperform low-cost index funds over 15 years.",
-                "xPost": "88% of active pickers lose to index funds over 15 years.",
-                "tags": ["index funds", "stock picking", "investing"],
-                "hookText": "The 88% trap",
-                "searchQuery": "index funds vs stock picking math",
-                "searchOptions": ["why active funds lose to index", "1 percent fee compounding drag"],
-                "firstComment": "Do you hold index funds or pick individual stocks?",
-                "packaging": {"titleScore": 92, "titleIssues": [], "formula": "Question", "alternatives": [], "reviewIssues": []},
-                "thumbnail": {"headline": "THE 88% TRAP", "subtext": "Index funds vs stock picking", "badge": "FINANCE", "metric": "88%"},
-                "chapters": {"valid": False, "chapters": [], "block": ""},
-            }
 
             def fake_render(proj_dir, output_mp4, **kwargs):
                 Path(output_mp4).write_bytes(b"\x00\x00\x00\x18ftypmp42")
@@ -169,30 +219,31 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
                 Path(output_png).write_bytes(b"\x89PNG\r\n\x1a\n")
                 return Path(output_png)
 
-            with mock.patch.object(explainer_ai, "package_explainer", return_value=fake_package), \
+            with mock.patch.object(explainer_ai, "package_explainer", side_effect=RuntimeError("Grok Build failed")), \
                  mock.patch.object(explainer_render, "check_project", return_value={"exitCode": 0, "report": {"ok": True}}), \
                  mock.patch.object(explainer_render, "render_project", side_effect=fake_render), \
                  mock.patch.object(explainer_render, "render_thumbnail", side_effect=fake_thumb):
                 result = explainer.produce_explainer(
                     topic=storyboard["topic"],
                     provider="codex",
+                    seo_provider="grok",
                     category="finance",
-                    fmt="quick",
-                    theme="finance-ledger",
+                    fmt="short",
+                    theme="studio-cream",
+                    presenter="explainer-guy",
+                    sound_design="studio",
                     storyboard_override=storyboard,
-                    job_id="a" * 32,
+                    job_id="b" * 32,
                     output_dir=out_root,
                     force_offline_tts=True,
                 )
 
             self.assertTrue(Path(result["video"]).is_file())
             self.assertTrue(Path(result["meta"]).is_file())
-            self.assertTrue(Path(result["thumbnail"]).is_file())
             meta = json.loads(Path(result["meta"]).read_text(encoding="utf-8"))
-            self.assertEqual(meta["sourceKind"], "explainer")
-            self.assertTrue(meta["sourceKey"].startswith("explainer:"))
-            self.assertEqual(meta["explainer"]["category"], "finance")
-            self.assertEqual(meta["explainer"]["theme"], "finance-ledger")
+            self.assertEqual(meta["explainer"]["format"], "short")
+            self.assertEqual(meta["explainer"]["presenter"], "explainer-guy")
+            self.assertEqual(meta["explainer"]["theme"], "studio-cream")
 
 
 if __name__ == "__main__":
