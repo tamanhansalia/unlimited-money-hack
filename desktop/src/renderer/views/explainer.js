@@ -277,10 +277,10 @@ export function createExplainerView() {
           paintRightPanel();
         }
       },
-      h('span', { class: 'exp-theme__swatch', style: `background:${theme.bg};border-color:${theme.accent}` },
-        h('span', { class: 'exp-theme__dot', style: `background:${theme.accent}` }),
-        h('span', { class: 'exp-theme__dot', style: `background:${theme.secondary}` }),
-        h('span', { class: 'exp-theme__dot', style: `background:${theme.text}` })),
+      h('span', { class: 'exp-theme__swatch', style: { background: theme.bg, borderColor: theme.accent } },
+        h('span', { class: 'exp-theme__dot', style: { background: theme.accent } }),
+        h('span', { class: 'exp-theme__dot', style: { background: theme.secondary } }),
+        h('span', { class: 'exp-theme__dot', style: { background: theme.text } })),
       h('span', { class: 'exp-theme__name', text: theme.label }));
     }));
   }
@@ -352,22 +352,22 @@ export function createExplainerView() {
           h('p', { class: 'gen-card__sub', text: `${fmt.width}×${fmt.height} · ${theme.label} · Click "Draft Script & Hooks" to edit scenes before rendering` }))),
       h('div', {
         class: 'exp-mockup ' + (portrait ? 'exp-mockup--portrait' : 'exp-mockup--landscape'),
-        style: `background:${theme.bg};color:${theme.text};border-color:${theme.accent}`
+        style: { background: theme.bg, color: theme.text, borderColor: theme.accent }
       },
       h('div', { class: 'exp-mockup__bar' },
-        h('span', { class: 'exp-mockup__pill', style: `background:${theme.surface};border-color:${theme.accent}` },
-          h('span', { class: 'exp-mockup__dot', style: `background:${theme.accent}` }),
+        h('span', { class: 'exp-mockup__pill', style: { background: theme.surface, borderColor: theme.accent } },
+          h('span', { class: 'exp-mockup__dot', style: { background: theme.accent } }),
           `01/07 · ${cat.label}`)),
       h('div', { class: 'exp-mockup__body' },
-        h('span', { class: 'exp-mockup__badge', style: `background:${theme.accent};color:${theme.bg}` }, cat.id.toUpperCase()),
+        h('span', { class: 'exp-mockup__badge', style: { background: theme.accent, color: theme.bg } }, cat.id.toUpperCase()),
         h('h3', { class: 'exp-mockup__title', text: sampleTitle }),
         h('div', { class: 'exp-mockup__bars' },
-          h('span', { style: `width:42%;background:${theme.secondary}` }),
-          h('span', { style: `width:88%;background:${theme.accent}` }),
-          h('span', { style: `width:64%;background:${theme.text};opacity:0.4` }))),
+          h('span', { style: { width: '42%', background: theme.secondary } }),
+          h('span', { style: { width: '88%', background: theme.accent } }),
+          h('span', { style: { width: '64%', background: theme.text, opacity: '0.4' } }))),
       form.captions !== 'off' && h('div', { class: 'exp-mockup__cap' },
         h('span', { text: 'Word-synced ' }),
-        h('span', { style: `background:${theme.accent};color:${theme.bg};padding:1px 6px;border-radius:4px`, text: 'captions' }),
+        h('span', { style: { background: theme.accent, color: theme.bg, padding: '1px 6px', borderRadius: '4px' }, text: 'captions' }),
         h('span', { text: ' inside safe area' }))),
       h('ul', { class: 'exp-pipeline-list' },
         h('li', null, icon('magic-wand'), h('span', null, h('strong', { text: 'yt-script + hookscore.py' }), ' — writes 5 formula hooks and locks the highest-scoring opener')),
@@ -402,7 +402,7 @@ export function createExplainerView() {
           hs.formula && hs.formula !== 'Unclassified' ? chip(hs.formula) : null)),
       h('div', { class: 'exp-hook-bars' }, ...Object.entries(hs.properties || {}).map(([name, val]) => h('div', { class: 'exp-hook-bar' },
         h('span', { class: 'exp-hook-bar__label', text: name }),
-        h('div', { class: 'exp-hook-bar__track' }, h('div', { class: 'exp-hook-bar__fill', style: `width:${Math.max(4, Math.min(100, val))}%` })),
+        h('div', { class: 'exp-hook-bar__track' }, h('div', { class: 'exp-hook-bar__fill', style: { width: `${Math.max(4, Math.min(100, val))}%` } })),
         h('span', { class: 'exp-hook-bar__val num', text: String(val) })))),
       (storyboard.hookCandidates?.length > 1) && h('details', { class: 'exp-hook-alts' },
         h('summary', { text: `Switch between ${storyboard.hookCandidates.length} scored hook options` }),
