@@ -53,9 +53,10 @@ function youtubeIdFromUrl(value) {
 function sourceIdentity(id, meta) {
   const youtube = videoId => ({ key: 'yt:' + videoId, kind: 'youtube', id: videoId });
   const declared = text(meta, 'sourceKey').trim();
-  const [, prefix, rest] = /^(yt|file|legacy):(\S.*)$/.exec(declared) || [];
+  const [, prefix, rest] = /^(yt|file|legacy|explainer):(\S.*)$/.exec(declared) || [];
   if (declared.length <= 200) {
     if (prefix === 'yt' && VIDEO_ID.test(rest)) return youtube(rest);
+    if (prefix === 'explainer') return { key: declared, kind: 'explainer', id: rest.slice(0, 80) };
     if (prefix === 'file' || prefix === 'legacy') return { key: declared, kind: prefix === 'file' ? 'file' : 'legacy', id: '' };
   }
   const videoId = youtubeIdFromUrl(meta.sourceUrl) || DESCRIPTION_LINK.exec(text(meta, 'description'))?.[1];
@@ -83,7 +84,32 @@ function packaging(value) {
   };
 }
 
-function toClip(status, id, stat, meta) {
+function explainerInfo(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return {
+    topic: text(value, 'topic').slice(0, 140),
+    category: text(value, 'category').slice(0, 32),
+    niche: text(value, 'niche').slice(0, 100),
+    format: text(value, 'format').slice(0, 24),
+    theme: text(value, 'theme').slice(0, 32),
+    voiceId: text(value, 'voiceId').slice(0, 48),
+    quality: text(value, 'quality').slice(0, 24),
+    sceneCount: Number.isInteger(value.sceneCount) ? value.sceneCount : null,
+    wordCount: Number.isInteger(value.wordCount) ? value.wordCount : null,
+    projectDir: text(value, 'projectDir').slice(0, 400),
+    hookScore: value.hookScore && typeof value.hookScore === 'object' ? {
+      verdict: Number.isFinite(value.hookScore.verdict) ? value.hookScore.verdict : 0,
+      band: text(value.hookScore, 'band').slice(0, 20),
+      formula: text(value.hookScore, 'formula').slice(0, 48)
+    } : null,
+    chapters: value.chapters && typeof value.chapters === 'object' ? {
+      valid: Boolean(value.chapters.valid),
+      block: text(value.chapters, 'block').slice(0, 1200)
+    } : null
+  };
+}
+
+function toClip(status, id, stat, meta, hasThumb = false) {
   const identity = sourceIdentity(id, meta);
   const creator = text(meta, 'creator') || text(meta, 'uploader');
   const duration = number(meta.durationSec);
@@ -99,13 +125,15 @@ function toClip(status, id, stat, meta) {
     durationSec: duration > 0 ? duration : null,
     fileSizeBytes: stat.size,
     videoUrl: 'clip-media://library/' + status + '/' + encodeURIComponent(id),
+    thumbnailUrl: hasThumb ? 'clip-media://library/thumb/' + status + '/' + encodeURIComponent(id) : '',
     updatedAt: stat.mtimeMs,
     createdAt: Number.isFinite(created) ? created : stat.birthtimeMs || stat.mtimeMs,
     startSec: number(meta.sourceStartSec), endSec: number(meta.sourceEndSec),
     packaging: packaging(meta.packaging),
+    explainer: explainerInfo(meta.explainer),
     source: {
       ...identity,
-      url: identity.id ? 'https://www.youtube.com/watch?v=' + identity.id : '',
+      url: identity.id && identity.kind === 'youtube' ? 'https://www.youtube.com/watch?v=' + identity.id : '',
       title: text(meta, 'sourceTitle').trim(), creator: creator.trim(), file: text(meta, 'sourceFile').trim(),
       license: text(meta, 'sourceLicense')
     }
@@ -174,16 +202,33 @@ function createLibrary(engineDir) {
     return path.join(dir, file);
   }
 
+  function resolveThumbnail(id, status) {
+    if (!statuses.includes(status) || !validId(id)) throw new Error('Invalid clip.');
+    const thumb = path.join(folder(status), id + '_thumb.png');
+    if (!optionalStat(thumb)?.isFile()) throw new Error('Thumbnail does not exist.');
+    return thumb;
+  }
+
   async function loadClip({ dir, status, name }, previous, next) {
     const id = name.slice(0, -4);
     const video = path.join(dir, name);
     const sidecar = path.join(dir, id + '_meta.json');
+    const thumb = path.join(dir, id + '_thumb.png');
     try {
-      const [stat, sidecarStat] = await Promise.all([fsp.lstat(video), fsp.lstat(sidecar).catch(() => null)]);
+      const [stat, sidecarStat, thumbStat] = await Promise.all([
+        fsp.lstat(video),
+        fsp.lstat(sidecar).catch(() => null),
+        fsp.lstat(thumb).catch(() => null)
+      ]);
       if (!stat.isFile()) return null;
       const hasMeta = Boolean(sidecarStat?.isFile());
-      const key = [video, stat.mtimeMs, stat.size, hasMeta ? sidecarStat.mtimeMs + ':' + sidecarStat.size : '-'].join('|');
-      const clip = previous.get(key) || toClip(status, id, stat, hasMeta ? await readMetadata(sidecar) : {});
+      const hasThumb = Boolean(thumbStat?.isFile());
+      const key = [
+        video, stat.mtimeMs, stat.size,
+        hasMeta ? sidecarStat.mtimeMs + ':' + sidecarStat.size : '-',
+        hasThumb ? thumbStat.mtimeMs + ':' + thumbStat.size : '-'
+      ].join('|');
+      const clip = previous.get(key) || toClip(status, id, stat, hasMeta ? await readMetadata(sidecar) : {}, hasThumb);
       next.set(key, clip);
       return clip;
     } catch {
@@ -227,10 +272,13 @@ function createLibrary(engineDir) {
     const video = resolveVideo(id, from);
     const dest = folder(to);
     const meta = path.join(path.dirname(video), id + '_meta.json');
+    const thumb = path.join(path.dirname(video), id + '_thumb.png');
     const destMeta = path.join(dest, path.basename(meta));
+    const destThumb = path.join(dest, path.basename(thumb));
     const destVideo = path.join(dest, path.basename(video));
     if (optionalStat(destVideo) || optionalStat(destMeta)) throw new Error('A clip with this name already exists in that folder.');
     const metaStat = optionalStat(meta);
+    const thumbStat = optionalStat(thumb);
     if (metaStat && !metaStat.isFile()) throw new Error('Invalid clip metadata file.');
     if (metaStat) fs.renameSync(meta, destMeta);
     try {
@@ -238,6 +286,9 @@ function createLibrary(engineDir) {
     } catch (error) {
       if (metaStat) fs.renameSync(destMeta, meta);
       throw error;
+    }
+    if (thumbStat?.isFile() && !optionalStat(destThumb)) {
+      try { fs.renameSync(thumb, destThumb); } catch { /* Thumbnail move is best-effort. */ }
     }
     if (metaStat) {
       try {
@@ -271,9 +322,14 @@ function createLibrary(engineDir) {
         throw new Error('A clip changed on disk. Review the library and select it again.');
       }
       const metadata = path.join(path.dirname(video), clip.id + '_meta.json');
+      const thumb = path.join(path.dirname(video), clip.id + '_thumb.png');
       const sidecar = optionalStat(metadata);
+      const thumbStat = optionalStat(thumb);
       if (sidecar && !sidecar.isFile()) throw new Error('Invalid clip metadata file.');
-      return { status: clip.status, paths: sidecar ? [video, metadata] : [video] };
+      const paths = [video];
+      if (sidecar) paths.push(metadata);
+      if (thumbStat?.isFile()) paths.push(thumb);
+      return { status: clip.status, paths };
     });
 
     // One Trash item keeps the videos and sidecars together and preserves their library statuses.
@@ -361,28 +417,37 @@ function createLibrary(engineDir) {
     };
   }
 
-  return { folder, listClips, moveClip, trashClips, resolveVideo, watch };
+  return { folder, listClips, moveClip, trashClips, resolveVideo, resolveThumbnail, watch };
 }
 
-function mediaResponse(request, resolveVideo) {
+function mediaResponse(request, resolveVideo, resolveThumbnail) {
   // The renderer draws poster frames from these videos to a canvas, which needs CORS.
   const cors = { 'Access-Control-Allow-Origin': '*' };
   if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: cors });
   let file;
   let size;
+  let contentType = 'video/mp4';
   try {
     const url = new URL(request.url);
     const parts = url.pathname.split('/');
-    if (url.host !== 'library' || parts.length !== 3) return new Response(null, { status: 404, headers: cors });
-    file = resolveVideo(decodeURIComponent(parts[2]), parts[1]);
-    size = fs.statSync(file).size;
+    if (url.host !== 'library') return new Response(null, { status: 404, headers: cors });
+    if (parts.length === 4 && parts[1] === 'thumb' && typeof resolveThumbnail === 'function') {
+      file = resolveThumbnail(decodeURIComponent(parts[3]), parts[2]);
+      size = fs.statSync(file).size;
+      contentType = 'image/png';
+    } else if (parts.length === 3) {
+      file = resolveVideo(decodeURIComponent(parts[2]), parts[1]);
+      size = fs.statSync(file).size;
+    } else {
+      return new Response(null, { status: 404, headers: cors });
+    }
   } catch {
     return new Response(null, { status: 404, headers: cors });
   }
   let start = 0;
   let end = size - 1;
   const range = request.headers.get('range');
-  const headers = { ...cors, 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4' };
+  const headers = { ...cors, 'Accept-Ranges': 'bytes', 'Content-Type': contentType };
   if (range !== null) {
     const match = /^bytes=(\d*)-(\d*)$/i.exec(range);
     const invalid = () => new Response(null, { status: 416, headers: { ...cors, 'Content-Range': 'bytes */' + size } });

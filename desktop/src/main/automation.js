@@ -86,7 +86,14 @@ const PROGRESS = [
   [/Found (\d+) highlight/i, match => `${match[1]} moment${match[1] === '1' ? '' : 's'} found`],
   [/^Checking related YouTube search results for SEO/i, () => 'Checking YouTube search results for SEO'],
   [/^Writing (subtitles and SEO|subtitles|SEO) for clip (\d+)/i, match => `Writing ${match[1]} for clip ${match[2]}`],
-  [/Rendering clip (\d+) of (\d+)/i, match => `Rendering clip ${match[1]} of ${match[2]}`]
+  [/Rendering clip (\d+) of (\d+)/i, match => `Rendering clip ${match[1]} of ${match[2]}`],
+  [/^Explainer stage:\s*script$/i, () => 'Writing explainer script & scoring 5 hooks'],
+  [/^Explainer stage:\s*voice$/i, () => 'Synthesizing neural voiceover'],
+  [/^Synthesizing voiceover scene (\d+) of (\d+)/i, match => `Synthesizing voiceover scene ${match[1]} of ${match[2]}`],
+  [/^Explainer stage:\s*package$/i, () => 'Packaging title, SEO & chapters'],
+  [/^Explainer stage:\s*compile$/i, () => 'Compiling HyperFrames motion scenes'],
+  [/^Explainer stage:\s*render$/i, () => 'Rendering HyperFrames video'],
+  [/^Render progress:\s*(\d+)%$/i, match => `Rendering explainer video · ${match[1]}%`]
 ];
 
 /* ───────── Profile validation ───────── */
@@ -141,13 +148,24 @@ function postTimes(value) {
 /** Returns a clean profile or throws a message the editor can show next to the form. */
 function checkProfile(input, presets, previous) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid autopilot profile.');
+  const contentMode = input.contentMode === 'explainer' ? 'explainer' : 'clipper';
+  const explainerInput = input.explainer && typeof input.explainer === 'object' ? input.explainer : {};
+  const explainer = contentMode === 'explainer' ? {
+    category: ['tech', 'ai', 'finance', 'explainer'].includes(explainerInput.category) ? explainerInput.category : 'ai',
+    format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'short',
+    theme: ['editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'].includes(explainerInput.theme) ? explainerInput.theme : '',
+    voiceId: typeof explainerInput.voiceId === 'string' ? explainerInput.voiceId.slice(0, 48) : '',
+    captions: ['kinetic', 'clean', 'off'].includes(explainerInput.captions) ? explainerInput.captions : 'kinetic',
+    quality: ['draft', 'looks', 'delivery'].includes(explainerInput.quality) ? explainerInput.quality : 'looks'
+  } : undefined;
   const lengths = Object.entries(presets.lengths).filter(([, item]) => !item.hidden).map(([id]) => id);
   const subtitles = presets.subtitles.map(style => style.id);
-  const channels = [...new Set(list(input.channels, 20, 'List up to 20 channels.').map(channelUrl))];
-  const keywords = list(input.keywords, 10, 'List up to 10 searches.')
+  const channels = contentMode === 'explainer' ? [] : [...new Set(list(input.channels, 20, 'List up to 20 channels.').map(channelUrl))];
+  const keywords = contentMode === 'explainer' ? [] : list(input.keywords, 10, 'List up to 10 searches.')
     .map(keyword => text(keyword, 1, 80, 'Keep each search between 1 and 80 characters.'));
   const niche = text(input.niche ?? '', 0, 80, 'Describe the niche in 80 characters or fewer.');
-  if (!channels.length && !keywords.length && !niche) fail('Enter a niche, channel, or YouTube search.');
+  if (contentMode === 'explainer' && !niche) fail('Enter a niche for your AI Explainer campaign.');
+  if (contentMode === 'clipper' && !channels.length && !keywords.length && !niche) fail('Enter a niche, channel, or YouTube search.');
   const listedChannelsOnly = input.listedChannelsOnly === true;
   if (listedChannelsOnly && !channels.length) fail('Add a channel to limit where Autopilot searches.');
   const minMinutes = integer(input.minMinutes, 1, 239, 5, 'Choose a minimum video length from 1 to 239 minutes.');
@@ -215,6 +233,7 @@ function checkProfile(input, presets, previous) {
     id: previous?.id || randomUUID(),
     name: text(input.name, 1, 60, 'Enter a name of 1 to 60 characters.'),
     niche,
+    ...(contentMode === 'explainer' && { contentMode, explainer }),
     channels, keywords, listedChannelsOnly,
     videosPerRun: integer(input.videosPerRun, 1, MAX_VIDEOS_PER_RUN, 2, `Choose 1 to ${MAX_VIDEOS_PER_RUN} videos per run.`),
     minMinutes, maxMinutes, ranking, creativeCommons: input.creativeCommons === true,
@@ -385,8 +404,8 @@ function chooseSpreadSlots(open, booked, count, sourceId, { preferSpread = true 
 /** The engine's last meaningful line, without the Python traceback around it. */
 function engineMessage(error) {
   const lines = String(error?.message || error || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const failed = [...lines].reverse().find(line => /Clip generation failed:/i.test(line));
-  let message = failed ? failed.replace(/^.*?Clip generation failed:\s*/i, '')
+  const failed = [...lines].reverse().find(line => /(?:Clip|Explainer) generation failed:/i.test(line));
+  let message = failed ? failed.replace(/^.*?(?:Clip|Explainer) generation failed:\s*/i, '')
     : [...lines].reverse().find(line => /^(?:[\w.]*(?:Error|Exception)|ERROR):/.test(line)) || lines.at(-1) || 'The run stopped.';
   message = message.replace(/^(?:(?:[\w.]*(?:Error|Exception)|ERROR):\s*)+/, '').trim();
   return message.length > 220 ? message.slice(0, 217) + '…' : message;
@@ -417,7 +436,7 @@ const plural = (count, word, many = word + 's') => `${count} ${count === 1 ? wor
 /* ───────── Runner ───────── */
 
 function createAutomation({
-  storage, presets, findVideos, generate, cancel, listClips, accounts, publish, youtubeLearning, youtubeHistory,
+  storage, presets, findVideos, generate, researchExplainerTopics, generateExplainer, cancel, listClips, accounts, publish, youtubeLearning, youtubeHistory,
   publishingJobs = null, cancelPublishingJob = null,
   notify = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout
 }) {
@@ -807,6 +826,116 @@ function createAutomation({
           : `All ${plural(count, 'daily posting time')} for the next ${plural(queueDays, 'day')} are booked. Skipping this run.`;
       log(id, 'warn', notice);
       run.lastNotice = { level: 'warn', kind: 'full', text: notice, at: new Date(now()).toISOString() };
+      return;
+    }
+
+    if (profile.contentMode === 'explainer') {
+      if (typeof researchExplainerTopics !== 'function' || typeof generateExplainer !== 'function') {
+        throw new Error('AI Explainer automation is not configured in this build.');
+      }
+      const exp = profile.explainer || {};
+      const expLang = profile.language === 'hi' ? 'hi' : 'en';
+      const targetCount = fillDaily
+        ? Math.min(Math.max(profile.videosPerRun, initialOpen.length), 6)
+        : Math.min(profile.videosPerRun, 5);
+      progress(id, { status: 'finding', step: 'Researching trending explainer topics', detail: profile.niche });
+      const research = await researchExplainerTopics({
+        provider: profile.provider,
+        seoProvider: profile.seoProvider || profile.provider,
+        category: exp.category || 'ai',
+        niche: profile.niche,
+        language: expLang,
+        format: exp.format || 'short',
+        theme: exp.theme || '',
+        voiceId: exp.voiceId || '',
+        count: Math.min(8, Math.max(4, targetCount + 2))
+      });
+      if (current.stopping) return;
+      const slugOf = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 56) || 'topic';
+      const freshTopics = (research?.topics || []).filter(item => {
+        const key = 'exp:' + slugOf(item.topic);
+        return item.topic && (!run.processed[key] || run.processed[key].done === false);
+      }).slice(0, targetCount);
+      if (!freshTopics.length) {
+        const notice = 'No fresh explainer topics were found this run.';
+        log(id, 'info', notice);
+        run.lastNotice = { level: 'info', kind: 'empty', text: notice, at: new Date(now()).toISOString() };
+        return;
+      }
+      log(id, 'info', `Plan: create ${plural(freshTopics.length, 'AI explainer video')}: ` +
+        freshTopics.map(t => `“${t.topic}”`).join(', ') + '.');
+
+      const libraryClips = await listClips().catch(() => []);
+      const previousJobs = new Set(Object.values(run.processed).map(entry => entry && typeof entry === 'object' ? entry.jobId : '').filter(Boolean));
+      const previousClips = previousJobs.size ? libraryClips.filter(clip => previousJobs.has(clip.jobId))
+        .sort((a, b) => b.createdAt - a.createdAt) : [];
+      let recentTitles = previousClips.map(clip => String(clip.title || '').trim().slice(0, 80)).filter(Boolean).slice(0, 10);
+      let recentComments = [...new Set(previousClips.map(clip => String(clip.firstComment || '').trim().slice(0, 120)).filter(Boolean))].slice(0, 10);
+
+      for (const [index, pick] of freshTopics.entries()) {
+        if (current.stopping) break;
+        const remainingSlots = fillDaily ? freeSlots(profile, target).length : 1;
+        if (fillDaily && !remainingSlots) break;
+        const topicKey = 'exp:' + slugOf(pick.topic);
+        const jobId = randomBytes(16).toString('hex');
+        const entry = {
+          at: now(), title: pick.topic, channel: '2PixelHack Explainer Studio', sourceId: topicKey,
+          length: exp.format || 'short', clips: 0, done: false, jobId, publishTarget, reviewPackaging: false
+        };
+        run.processed[topicKey] = entry;
+        await save();
+        jobs.set(jobId, id);
+        progress(id, {
+          status: 'clipping', jobId,
+          step: `Explainer ${index + 1} of ${freshTopics.length}: ${pick.topic}`,
+          detail: 'Drafting script & scoring hooks'
+        });
+        try {
+          await generateExplainer(jobId, {
+            topic: pick.topic,
+            notes: [pick.angle, pick.visualHook ? `Visual: ${pick.visualHook}` : ''].filter(Boolean).join('\n'),
+            category: exp.category || 'ai',
+            niche: profile.niche,
+            format: exp.format || 'short',
+            theme: exp.theme || '',
+            language: expLang,
+            voiceId: exp.voiceId || '',
+            captions: exp.captions || 'kinetic',
+            quality: exp.quality || 'looks',
+            provider: profile.provider,
+            seoProvider: profile.seoProvider || profile.provider,
+            recentTitles, recentComments
+          }, { label: pick.topic, autopilot: profile.name });
+        } catch (error) {
+          const message = engineMessage(error);
+          if (current.stopping || TRANSIENT.test(message)) {
+            await save();
+            if (!current.stopping) {
+              halted = true;
+              run.lastError = message;
+              log(id, 'error', `Paused this run: ${message}`);
+            }
+            break;
+          }
+          run.processed[topicKey].done = true;
+          run.lastError = message;
+          log(id, 'error', `Could not generate explainer “${pick.topic}”: ${message}`);
+          continue;
+        } finally {
+          jobs.delete(jobId);
+          progress(id, { jobId: '' });
+        }
+        const clips = (await listClips()).filter(clip => clip.jobId === jobId && clip.status === 'ready');
+        if (clips.length) {
+          recentTitles = [...clips.map(c => String(c.title || '').slice(0, 80)), ...recentTitles].slice(0, 10);
+          recentComments = [...new Set([...clips.map(c => String(c.firstComment || '').slice(0, 120)).filter(Boolean), ...recentComments])].slice(0, 10);
+          log(id, 'ok', `Created AI explainer “${clips[0].title}” (${clips[0].explainer?.hookScore?.verdict ?? '—'}/100 hook).`);
+          if (!await finishClips(entry, clips)) break;
+        } else {
+          entry.done = true;
+          await save();
+        }
+      }
       return;
     }
 

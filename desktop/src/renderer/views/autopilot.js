@@ -17,7 +17,7 @@ import { navigate, hrefFor } from '../core/router.js';
 import {
   FRAMING_CHOICES, QUEUE_DAY_CHOICES, REPEAT_CHOICES, blankProfile, defaultPostingTimes,
   nextSuggestedTime, refreshAutopilot, removeAutopilot, revertAutopilotOptimization, saveAutopilot,
-  startAutopilot, stopAutopilot, syncAutopilotLearning, hindiStandUpPreset
+  startAutopilot, stopAutopilot, syncAutopilotLearning, hindiStandUpPreset, aiTechExplainerPreset, financeExplainerPreset
 } from '../core/autopilot.js';
 import { createCliFields, sourceLanguageSelect } from './cli-fields.js';
 import { openClipSheet } from './sheet.js';
@@ -46,8 +46,10 @@ const timeLabel = value => {
 
 /** The line under the name: where videos come from, how much a run makes, where clips go, how often it runs. */
 function summary(profile) {
-  const sources = [profile.channels.length && plural(profile.channels.length, 'channel'),
-    profile.keywords.length && plural(profile.keywords.length, 'search', 'searches')].filter(Boolean).join(' + ');
+  const sources = profile.contentMode === 'explainer'
+    ? `AI Explainer (${profile.explainer?.category || 'ai'} · ${profile.explainer?.format || 'short'})`
+    : [profile.channels.length && plural(profile.channels.length, 'channel'),
+      profile.keywords.length && plural(profile.keywords.length, 'search', 'searches')].filter(Boolean).join(' + ');
   const learned = profile.state?.timing?.learned;
   const exploring = profile.state?.timing?.exploring;
   const times = learned ? profile.state.timing.times : profile.publish.times;
@@ -771,9 +773,27 @@ function createEditor(path) {
   const saveStart = button({ label: 'Save and start', icon: 'play', fill: true, variant: 'primary' });
 
   // Basics
-  const nameInput = h('input', { class: 'input', id: 'ap-name', maxLength: 60, placeholder: 'Stand-up comedy', autocomplete: 'off' });
-  const nicheInput = h('input', { class: 'input', id: 'ap-niche', maxLength: 80, placeholder: 'Hindi stand-up comedy', autocomplete: 'off' });
-  const template = button({ label: 'Use Hindi stand-up preset', icon: 'magic-wand', size: 'sm' });
+  const nameInput = h('input', { class: 'input', id: 'ap-name', maxLength: 60, placeholder: 'AI & Tech Explainers', autocomplete: 'off' });
+  const nicheInput = h('input', { class: 'input', id: 'ap-niche', maxLength: 80, placeholder: 'AI agents, software tools, or finance', autocomplete: 'off' });
+  const contentMode = segmented('Content type', [['explainer', 'Create AI Explainers'], ['clipper', 'Clip YouTube Videos']]);
+  const presetAi = button({ label: 'AI & Tech preset', icon: 'cpu', size: 'sm' });
+  const presetFin = button({ label: 'Finance preset', icon: 'chart-line-up', size: 'sm' });
+  const template = button({ label: 'Hindi stand-up', icon: 'magic-wand', size: 'sm' });
+  const presetBar = h('div', { class: 'settings-actions' }, presetAi, presetFin, template);
+
+  // Explainer settings
+  const expCategory = select('ap-exp-cat', [['ai', 'AI & Agents'], ['tech', 'Tech & Software'], ['finance', 'Finance & Markets'], ['explainer', 'General Explainer']]);
+  const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (45–60s)'], ['quick', 'Quick · 9:16 (25s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
+  const expTheme = select('ap-exp-theme', [['editorial-dark', 'Editorial Dark'], ['terminal-tech', 'Terminal Tech'], ['finance-ledger', 'Finance Ledger'], ['paper-editorial', 'Paper Editorial']]);
+  const expVoice = select('ap-exp-voice', [
+    ['en-us-andrew', 'Andrew (US English)'], ['en-us-brian', 'Brian (US Documentary)'], ['en-us-ava', 'Ava (US Editorial)'],
+    ['en-in-prabhat', 'Prabhat (Indian English)'], ['en-in-neerja', 'Neerja (Indian English)'],
+    ['hi-in-madhur', 'Madhur (Hindi / Hinglish)'], ['hi-in-swara', 'Swara (Hindi / Hinglish)']
+  ]);
+  const expCaptions = select('ap-exp-caps', [['kinetic', 'Kinetic Highlight'], ['clean', 'Editorial Clean'], ['off', 'Off']]);
+  const expQuality = select('ap-exp-qual', [['draft', 'Draft (Fast)'], ['looks', 'Standard'], ['delivery', 'Delivery (HQ)']]);
+  const expLanguage = select('ap-exp-lang', [['en', 'English'], ['hi', 'Hindi / Hinglish']]);
+  const expVideos = select('ap-exp-videos', Array.from({ length: 5 }, (_, index) => [index + 1, plural(index + 1, 'video')]));
 
   // Find videos
   const channels = h('textarea', { class: 'input', id: 'ap-channels', rows: 4, placeholder: '@yourchannel\nhttps://www.youtube.com/@approvedcreator' });
@@ -860,27 +880,41 @@ function createEditor(path) {
     timesGroup,
     fillDailySwitch.root, smartSwitch.root, learnSwitch.root, optimizeSwitch.root);
 
+  const findSection = section('ap-find-title', 'Find videos', 'magnifying-glass', {},
+    h('div', { class: 'ap-grid' },
+      field(channels, 'Channels', 'One @handle or channel link per line.'),
+      field(keywords, 'YouTube searches', 'One search per line. Autopilot searches the niche when both source fields are blank.')),
+    h('div', { class: 'ap-grid ap-grid--4' },
+      videosField, field(minMinutes, 'Shortest video'),
+      field(maxMinutes, 'Longest video'), field(maxAge, 'Uploaded within')),
+    h('div', { class: 'ap-grid ap-grid--3 ap-grid--end' }, field(ranking, 'Video selection'), reuse.root, channelScope.root),
+    h('p', { class: 'ap-note' }, icon('warning'),
+      h('span', { text: 'Use videos you own, have permission to clip, or can reuse under their license.' })));
+  const clipsSection = section('ap-clips-title', 'Clips', 'film-strip', {},
+    h('div', { class: 'ap-grid ap-grid--3 ap-grid--end' },
+      field(clips, 'Clips per video'), field(length, 'Clip length'), field(subtitles, 'Subtitles'),
+      field(layout, 'Framing'), field(language, 'Spoken language'), hookSwitch.root));
+  const explainerSection = section('ap-explainer-title', 'AI Explainer production', 'film-slate', {},
+    h('div', { class: 'ap-grid ap-grid--4' },
+      field(expCategory, 'Category'), field(expFormat, 'Format'),
+      field(expTheme, 'Visual theme'), field(expVideos, 'Videos per run')),
+    h('div', { class: 'ap-grid ap-grid--4' },
+      field(expLanguage, 'Language'), field(expVoice, 'Neural voice'),
+      field(expCaptions, 'Captions'), field(expQuality, 'Render quality')),
+    h('p', { class: 'ap-note' }, icon('sparkle'),
+      h('span', { text: '100% original motion-graphics explainers researched via yt-viral, scripted with yt-script hookscore.py, voiced with neural TTS, and rendered in HyperFrames.' })));
+
   const form = h('form', { class: 'ap-editor', novalidate: true, 'aria-labelledby': heading.id },
     h('header', { class: 'page-head settings-head ap-editor__head' },
       h('div', { class: 'ap-editor__heading' }, back, heading),
       h('div', { class: 'settings-actions' }, feedback, save, saveStart)),
     h('fieldset', { class: 'ap-editor__fields' },
-      section('ap-basics-title', 'Basics', 'robot', { action: template },
+      section('ap-basics-title', 'Basics', 'robot', { action: presetBar },
+        group('ap-content-mode-label', 'Production mode', contentMode.root),
         h('div', { class: 'ap-grid' }, field(nameInput, 'Name'), field(nicheInput, 'Niche'))),
-      section('ap-find-title', 'Find videos', 'magnifying-glass', {},
-        h('div', { class: 'ap-grid' },
-          field(channels, 'Channels', 'One @handle or channel link per line.'),
-          field(keywords, 'YouTube searches', 'One search per line. Autopilot searches the niche when both source fields are blank.')),
-        h('div', { class: 'ap-grid ap-grid--4' },
-          videosField, field(minMinutes, 'Shortest video'),
-          field(maxMinutes, 'Longest video'), field(maxAge, 'Uploaded within')),
-        h('div', { class: 'ap-grid ap-grid--3 ap-grid--end' }, field(ranking, 'Video selection'), reuse.root, channelScope.root),
-        h('p', { class: 'ap-note' }, icon('warning'),
-          h('span', { text: 'Use videos you own, have permission to clip, or can reuse under their license.' }))),
-      section('ap-clips-title', 'Clips', 'film-strip', {},
-        h('div', { class: 'ap-grid ap-grid--3 ap-grid--end' },
-          field(clips, 'Clips per video'), field(length, 'Clip length'), field(subtitles, 'Subtitles'),
-          field(layout, 'Framing'), field(language, 'Spoken language'), hookSwitch.root)),
+      explainerSection,
+      findSection,
+      clipsSection,
       section('ap-publish-title', 'Posting and schedule', 'paper-plane-tilt', {},
         h('div', { class: 'ap-grid' },
           group('ap-repeat-label', 'Runs', repeat.root, 'Autopilot runs while 2PixelHack is open.'),
@@ -1015,9 +1049,26 @@ function createEditor(path) {
     control.value = String(value);
   }
 
+  function paintContentMode() {
+    const isExp = contentMode.value === 'explainer';
+    explainerSection.hidden = !isExp;
+    findSection.hidden = isExp;
+    clipsSection.hidden = isExp;
+  }
+
   function fillCampaign(draft) {
+    contentMode.value = draft.contentMode === 'explainer' ? 'explainer' : 'clipper';
     nameInput.value = draft.name;
     nicheInput.value = draft.niche;
+    const exp = draft.explainer || {};
+    expCategory.value = exp.category || 'ai';
+    expFormat.value = exp.format || 'short';
+    expTheme.value = exp.theme || 'editorial-dark';
+    expVoice.value = exp.voiceId || 'en-us-andrew';
+    expCaptions.value = exp.captions || 'kinetic';
+    expQuality.value = exp.quality || 'looks';
+    expLanguage.value = draft.language === 'hi' ? 'hi' : 'en';
+    expVideos.value = String(Math.min(5, Math.max(1, draft.videosPerRun || 2)));
     videos.value = String(draft.videosPerRun);
     setRangeChoice(minMinutes, draft.minMinutes, plural(draft.minMinutes, 'minute'));
     const max = draft.maxMinutes ?? 240;
@@ -1031,6 +1082,7 @@ function createEditor(path) {
     language.value = draft.language;
     hook.checked = draft.hook;
     repeat.value = draft.repeatHours;
+    paintContentMode();
   }
 
   function open(profile) {
@@ -1039,7 +1091,7 @@ function createEditor(path) {
     const draft = profile || { ...blankProfile(), provider: readGenerationSettings().provider };
     setText(heading, profile ? `Edit ${profile.name}` : 'New autopilot');
     feedback.textContent = '';
-    template.hidden = Boolean(profile);
+    presetBar.hidden = Boolean(profile);
     for (const input of fields.querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid');
     fillCampaign(draft);
     channels.value = draft.channels.join('\n');
@@ -1071,15 +1123,17 @@ function createEditor(path) {
       control?.focus();
       throw new Error(message);
     };
+    const isExp = contentMode.value === 'explainer';
     const countLines = input => new Set(input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)).size;
     if (!nameInput.value.trim()) reject(nameInput, 'Enter a name for this autopilot.');
-    const channelCount = countLines(channels);
-    const searchCount = countLines(keywords);
-    if (!channelCount && !searchCount && !nicheInput.value.trim()) reject(nicheInput, 'Enter a niche, channel, or YouTube search.');
-    if (channelScope.input.checked && !channelCount) reject(channels, 'Add a channel to limit where Autopilot searches.');
-    if (channelCount > 20) reject(channels, 'List up to 20 channels.');
-    if (searchCount > 10) reject(keywords, 'List up to 10 searches.');
-    if (Number(maxMinutes.value) <= Number(minMinutes.value)) reject(maxMinutes, 'The longest video must be longer than the shortest video.');
+    const channelCount = isExp ? 0 : countLines(channels);
+    const searchCount = isExp ? 0 : countLines(keywords);
+    if (isExp && !nicheInput.value.trim()) reject(nicheInput, 'Enter a niche for your AI Explainer campaign.');
+    if (!isExp && !channelCount && !searchCount && !nicheInput.value.trim()) reject(nicheInput, 'Enter a niche, channel, or YouTube search.');
+    if (!isExp && channelScope.input.checked && !channelCount) reject(channels, 'Add a channel to limit where Autopilot searches.');
+    if (!isExp && channelCount > 20) reject(channels, 'List up to 20 channels.');
+    if (!isExp && searchCount > 10) reject(keywords, 'List up to 10 searches.');
+    if (!isExp && Number(maxMinutes.value) <= Number(minMinutes.value)) reject(maxMinutes, 'The longest video must be longer than the shortest video.');
     const selection = cli.selection();
     if (!selection) reject(cli.rescan, cli.notice.textContent || 'Choose an installed generation and SEO CLI.');
     const destinations = chosenPlatforms();
@@ -1103,11 +1157,18 @@ function createEditor(path) {
     }
     return {
       id: editing?.id || '', name: nameInput.value, niche: nicheInput.value,
-      channels: channels.value, keywords: keywords.value, listedChannelsOnly: channelScope.input.checked,
-      videosPerRun: Number(videos.value), minMinutes: Number(minMinutes.value), maxMinutes: Number(maxMinutes.value),
-      maxAgeDays: Number(maxAge.value), ranking: ranking.value, creativeCommons: creativeCommons.checked,
+      contentMode: isExp ? 'explainer' : 'clipper',
+      ...(isExp && {
+        explainer: {
+          category: expCategory.value, format: expFormat.value, theme: expTheme.value,
+          voiceId: expVoice.value, captions: expCaptions.value, quality: expQuality.value
+        }
+      }),
+      channels: isExp ? '' : channels.value, keywords: isExp ? '' : keywords.value, listedChannelsOnly: !isExp && channelScope.input.checked,
+      videosPerRun: Number(isExp ? expVideos.value : videos.value), minMinutes: Number(minMinutes.value), maxMinutes: Number(maxMinutes.value),
+      maxAgeDays: Number(maxAge.value), ranking: ranking.value, creativeCommons: !isExp && creativeCommons.checked,
       clips: clips.value === 'auto' ? 'auto' : Number(clips.value), length: length.value,
-      subtitles: subtitles.value, layout: layout.value, language: language.value, hook: hook.checked,
+      subtitles: subtitles.value, layout: layout.value, language: isExp ? expLanguage.value : language.value, hook: hook.checked,
       provider: selection.provider, seoProvider: selection.seoProvider || '',
       publish: {
         mode: mode.value, profileId: publishProfile.value, platforms: destinations,
@@ -1154,8 +1215,8 @@ function createEditor(path) {
     }
   }
 
-  template.addEventListener('click', () => {
-    fillCampaign({ ...blankProfile(), ...hindiStandUpPreset });
+  function applyPreset(preset) {
+    fillCampaign({ ...blankProfile(), ...preset });
     mode.value = 'review';
     timingMode.value = 'auto';
     selectedQueueDays = 2;
@@ -1166,8 +1227,11 @@ function createEditor(path) {
     smartTimes.checked = true;
     fillDailyTouched = false;
     paintPublishing();
-    channels.focus();
-  });
+  }
+  presetAi.addEventListener('click', () => { applyPreset(aiTechExplainerPreset); nicheInput.focus(); });
+  presetFin.addEventListener('click', () => { applyPreset(financeExplainerPreset); nicheInput.focus(); });
+  template.addEventListener('click', () => { applyPreset(hindiStandUpPreset); channels.focus(); });
+  for (const item of contentMode.buttons) item.addEventListener('click', () => { contentMode.value = item.value; paintContentMode(); });
   for (const item of mode.buttons) item.addEventListener('click', () => { mode.value = item.value; paintPublishing(); });
   for (const item of repeat.buttons) item.addEventListener('click', () => { repeat.value = item.value; });
   for (const item of timingMode.buttons) {

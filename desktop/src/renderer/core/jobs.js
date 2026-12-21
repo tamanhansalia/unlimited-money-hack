@@ -105,9 +105,9 @@ const stripEngineNoise = text => text
 export function engineError(text, providerLabel = '', seoProviderLabel = '') {
   const lines = String(text).replace(ANSI, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const last = predicate => [...lines].reverse().find(predicate);
-  const failed = last(line => /Clip generation failed:/i.test(line));
+  const failed = last(line => /(?:Clip|Explainer) generation failed:/i.test(line));
   const raw = failed
-    ? failed.replace(/^.*?Clip generation failed:\s*/i, '')
+    ? failed.replace(/^.*?(?:Clip|Explainer) generation failed:\s*/i, '')
     : last(line => ERROR_LINE.test(line)) || lines.at(-1) || '';
   let message = stripEngineNoise(raw) || 'The generator stopped before completing.';
 
@@ -138,6 +138,16 @@ function floorOf(job) {
 
 /** The next progress milestone after the job's current position. */
 function nextFloor(job) {
+  if (job.kind === 'explainer') {
+    if (job.clipTask) return job.clipTask;
+    return {
+      source: 'Drafting script & scoring hooks…',
+      transcribe: 'Synthesizing neural voiceover…',
+      select: 'Packaging SEO & compiling motion scenes…',
+      render: 'Rendering HyperFrames video…',
+      finishing: 'Saving video & thumbnail…'
+    }[job.stage] || 'Starting explainer…';
+  }
   switch (job.stage) {
     case 'starting': return FLOOR.source;
     case 'source': return FLOOR.transcribe;
@@ -193,6 +203,42 @@ function trackJob(id, rawLabels) {
   }
 
   function applyLine(line) {
+    if (current().kind === 'explainer') {
+      const stageMatch = /^Explainer stage:\s*(script|voice|package|compile|render)$/i.exec(line);
+      if (stageMatch) {
+        const s = stageMatch[1].toLowerCase();
+        if (s === 'script') advance('source', { clipTask: 'Writing script & scoring 5 hooks…' });
+        else if (s === 'voice') advance('transcribe', { clipTask: 'Synthesizing neural voiceover…' });
+        else if (s === 'package') advance('select', { clipTask: 'Packaging title, SEO & chapters…' });
+        else if (s === 'compile') advance('select', { clipTask: 'Compiling HyperFrames motion scenes…', progress: 0.54 });
+        else if (s === 'render') advance('render', { clip: 1, total: 1, clipTask: 'Rendering motion-graphics MP4…' });
+        return;
+      }
+      const voiceScene = /^Synthesizing voiceover scene (\d+) of (\d+)/i.exec(line);
+      if (voiceScene) {
+        const cur = Number(voiceScene[1]);
+        const tot = Math.max(1, Number(voiceScene[2]));
+        advance('transcribe', {
+          clipTask: `Voiceover scene ${cur} of ${tot}…`,
+          transcriptionPercent: Math.round((cur / tot) * 100),
+          progress: FLOOR.transcribe + (FLOOR.select - FLOOR.transcribe) * (cur / tot)
+        });
+        return;
+      }
+      const renderPct = /^Render progress:\s*(\d+)%$/i.exec(line);
+      if (renderPct) {
+        const pct = Math.min(100, Number(renderPct[1]));
+        advance('render', {
+          clip: 1, total: 1,
+          clipTask: `Rendering video · ${pct}%`,
+          progress: FLOOR.render + RENDER_SPAN * (pct / 100)
+        });
+        return;
+      }
+      const expSaved = /^Saved (\d+) explainer clip/i.exec(line);
+      if (expSaved) { advance('finishing', { saved: Number(expSaved[1]) }); return; }
+      return;
+    }
     if (/Downloading the YouTube video/i.test(line)) { advance('source'); return; }
     const download = /^Download progress: (\d+)%$/.exec(line);
     if (download) { advance('source', { downloadPercent: Number(download[1]) }); return; }
@@ -320,6 +366,36 @@ function registerJob(request) {
   trackers.set(id, trackJob(id, new Set([baseName(source), validateYouTube(source).id].filter(Boolean))));
   set({ jobs: [...state.jobs, job] });
   return job;
+}
+
+export function startExplainerJob({ topic, category, format, theme, language, voiceId, captions, quality, notes, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
+  const cleanTopic = String(topic || storyboard?.topic || '').trim();
+  if (!cleanTopic) {
+    toast('Enter a topic for your explainer video.', { kind: 'error' });
+    return null;
+  }
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const payload = {
+    topic: cleanTopic, category: category || 'ai', format: format || 'short', theme: theme || '',
+    language: language || 'en', voiceId: voiceId || '', captions: captions || 'kinetic', quality: quality || 'looks',
+    notes: notes || '', niche: niche || '', provider, seoProvider: seoProvider || provider,
+    ...(storyboard && { storyboard })
+  };
+  const job = registerJob({
+    id, kind: 'explainer', source: 'explainer:' + cleanTopic, label: cleanTopic,
+    provider, providerLabel, seoProvider: seoProvider || provider, seoProviderLabel: seoProviderLabel || providerLabel,
+    language: payload.language, count: 1, length: payload.format,
+    options: structuredClone(payload), queuedAt: Date.now()
+  });
+  void runExplainerJob(job);
+  return id;
+}
+
+async function runExplainerJob({ id, options }) {
+  let failure;
+  try { await api.explainerGenerate(id, options); }
+  catch (error) { failure = error; }
+  await finishJob(id, failure);
 }
 
 async function runJob({ id, source, count, provider, language, seoProvider, length, options }) {
@@ -484,6 +560,16 @@ export function stageLabel(job) {
     case 'running': break;
     default: return '';
   }
+  if (job.kind === 'explainer') {
+    if (job.clipTask) return job.clipTask;
+    return {
+      source: 'Drafting script & scoring hooks…',
+      transcribe: 'Synthesizing neural voiceover…',
+      select: 'Packaging SEO & compiling motion scenes…',
+      render: 'Rendering HyperFrames video…',
+      finishing: 'Saving video & thumbnail…'
+    }[job.stage] || 'Starting explainer…';
+  }
   switch (job.stage) {
     case 'source':
       if (job.kind !== 'url') return 'Reading video…';
@@ -505,6 +591,9 @@ export function stageLabel(job) {
 const STEP_IDS = ['source', 'transcribe', 'select', 'render'];
 
 function stepLabel(id, job) {
+  if (job.kind === 'explainer') {
+    return { source: 'Script & Hooks', transcribe: 'Neural Voiceover', select: 'SEO & Motion Graph', render: 'Render MP4' }[id];
+  }
   if (id === 'source') return job.kind === 'url' ? 'Download video' : 'Read video';
   return { transcribe: 'Transcribe speech', select: 'Find highlights', render: 'Render clips' }[id];
 }

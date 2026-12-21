@@ -1,4 +1,4 @@
-# Python dependencies for the clip engine (autoclipper.py, clip_ai.py).
+# Python dependencies for the clip & explainer engines (autoclipper.py, explainer.py, clip_ai.py).
 # FFmpeg (ffmpeg and ffprobe) must also be on PATH; it is not a pip package.
 # The default extra installs the YouTube challenge solver matched to yt-dlp.
 yt-dlp[default]>=2026.11.23
@@ -7,3 +7,4 @@ faster-whisper>=1.0.0
 # Revisit this bound after https://github.com/SYSTRAN/faster-whisper/pull/1495 ships.
 av<19
 opencv-python-headless>=4.10,<5
+edge-tts>=7.0.0

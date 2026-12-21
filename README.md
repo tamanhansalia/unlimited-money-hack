@@ -2,9 +2,23 @@
 
 # 2PixelHack
 
-2PixelHack is a desktop app for turning long videos into captioned vertical clips. You can then review them and publish them to social platforms.
+2PixelHack is a desktop studio for both **creating 100% original AI Explainer videos** (Tech, AI, Finance & Educational motion graphics) and **turning long videos into captioned vertical clips**, then reviewing and scheduling them to YouTube, Facebook, Instagram, and X.
 
-You give it a YouTube link or a local video. A Python engine transcribes the speech, and an AI CLI you have installed (Claude Code, Codex, Gemini and others) picks the strongest moments. The engine then renders 720 × 1280 clips with Roman Hinglish captions. The Electron app groups clips by source video, lets you edit the publishing copy, and posts through [Zernio](https://zernio.com).
+## Explainer Studio (AI Motion-Graphics Videos)
+
+Open **Explainer Studio** in the sidebar to produce original 9:16 Shorts/Reels or 16:9 YouTube explainers from a topic prompt—no stock-footage slop and no AI text hallucinations:
+
+1. **Topic Research (`yt-viral`):** Click **Suggest trending topics** to scan niche breakout angles and hook formulas.
+2. **Retention Script & 5-Hook Scoring (`yt-script` + `hookscore.py`):** Your installed local AI CLI drafts 5 hooks across the 21 viral formulas, scores each deterministically on 5 properties, and builds an editable scene storyboard across 10 motion-graphics templates (hero callouts, animated count-up stats, bar charts, SVG line charts, A-vs-B comparison splits, process flows, code terminals, timelines, quotes, and takeaways).
+3. **Voiceover & Exact Word Sync:** Per-scene neural voices (`edge-tts` in English, Indian English, and Hindi/Hinglish, with offline fallback) mastered to `-14 LUFS` with millisecond word timestamps driving kinetic captions.
+4. **HyperFrames HTML/GSAP Renderer (`heygen-com/hyperframes`):** Compiles editable HTML/GSAP compositions, runs `hyperframes check --json`, renders crisp MP4 video + a matching `1280×720` thumbnail PNG, and saves straight into the Library for Direct Browser or Zernio publishing.
+5. **Explainer Autopilot:** In **Autopilot → New autopilot**, switch Production mode to **Create AI Explainers** (or pick the **AI & Tech** / **Finance** presets) to research topics, render original motion-graphics explainers, and schedule posts automatically.
+
+See [docs/explainer-studio-plan.md](docs/explainer-studio-plan.md).
+
+## Video Clipper & Repackager
+
+You give it a YouTube link or a local video. A Python engine transcribes the speech, and an AI CLI you have installed (Claude Code, Codex, Gemini and others) picks the strongest moments. The engine then renders 720 × 1280 clips with Roman Hinglish captions. The Electron app groups clips by source video, lets you edit the publishing copy, and posts through Direct Browser, Direct API, or [Zernio](https://zernio.com).
 
 Paste a YouTube link on the Library or choose **New clips** to open Generate. **Auto highlights** lets you choose the count and a duration range. **Manual timestamps** cuts the source at the times you enter. Choose how to frame the video, load a frame to preview your setup, and select a subtitle style before clicking **Generate clips**.
 

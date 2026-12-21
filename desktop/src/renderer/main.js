@@ -9,6 +9,7 @@ import { refreshAccount } from './core/account.js';
 import { isActiveJob, startJobsSync } from './core/jobs.js';
 import { createLibraryView } from './views/library.js';
 import { createGenerateView } from './views/generate.js';
+import { createExplainerView } from './views/explainer.js';
 import { createChatView } from './views/chat.js';
 import { createJobsView } from './views/jobs.js';
 import { createSourceView } from './views/source.js';
@@ -22,7 +23,8 @@ import { isPublishingActive, startPublishingJobsSync } from './core/publishing-j
 
 /* ───────── Views ───────── */
 const views = {
-  dashboard: createDashboardView, library: createLibraryView, generate: createGenerateView, chat: createChatView, jobs: createJobsView,
+  dashboard: createDashboardView, library: createLibraryView, generate: createGenerateView, explainer: createExplainerView,
+  chat: createChatView, jobs: createJobsView,
   source: createSourceView, publishing: createPublishingView, settings: createSettingsView, autopilot: createAutopilotView
 };
 for (const [name, create] of Object.entries(views)) registerView(name, create);

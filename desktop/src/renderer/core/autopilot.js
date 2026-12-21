@@ -60,7 +60,8 @@ export const FRAMING_CHOICES = [
 /** A starting point for the editor. Stand-up and podcast clips work best with motion captions. */
 export function blankProfile() {
   return {
-    id: '', name: '', niche: '', channels: [], keywords: [],
+    id: '', name: '', niche: '', contentMode: 'clipper', channels: [], keywords: [],
+    explainer: { category: 'ai', format: 'short', theme: 'editorial-dark', voiceId: 'en-us-andrew', captions: 'kinetic', quality: 'looks' },
     videosPerRun: 2, minMinutes: 5, maxMinutes: 240, maxAgeDays: 60, ranking: 'outliers', creativeCommons: false,
     clips: 'auto', length: 'auto', subtitles: 'karaoke', layout: 'auto', language: 'hi',
     provider: '', seoProvider: '', hook: true,
@@ -74,8 +75,23 @@ export function blankProfile() {
 
 export const hindiStandUpPreset = {
   name: 'Hindi stand-up comedy', niche: 'Indian Hindi and Hinglish stand-up comedy and crowd work',
+  contentMode: 'clipper',
   videosPerRun: 1, minMinutes: 5, maxMinutes: 25, maxAgeDays: 180, ranking: 'eligible', creativeCommons: true,
   clips: 2, length: '30-60', subtitles: 'karaoke', layout: 'reframe', language: 'hi', repeatHours: 0
+};
+
+export const aiTechExplainerPreset = {
+  name: 'AI & Tech Explainers', niche: 'AI agents, LLMs, developer tools and software systems',
+  contentMode: 'explainer',
+  explainer: { category: 'ai', format: 'short', theme: 'editorial-dark', voiceId: 'en-us-andrew', captions: 'kinetic', quality: 'looks' },
+  videosPerRun: 2, language: 'en', repeatHours: 24
+};
+
+export const financeExplainerPreset = {
+  name: 'Finance & Markets Explainers', niche: 'Personal finance, investing math, macroeconomics and business breakdowns',
+  contentMode: 'explainer',
+  explainer: { category: 'finance', format: 'short', theme: 'finance-ledger', voiceId: 'en-us-brian', captions: 'kinetic', quality: 'looks' },
+  videosPerRun: 2, language: 'en', repeatHours: 24
 };
 
 function apply(snapshot) {

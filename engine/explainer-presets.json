@@ -1,0 +1,244 @@
+{
+  "categories": [
+    {
+      "id": "tech",
+      "label": "Tech & Software",
+      "hint": "Developer tools, systems architecture, code explainers, product breakdowns",
+      "defaultTheme": "terminal-tech",
+      "niche": "Tech and software engineering explainers"
+    },
+    {
+      "id": "ai",
+      "label": "AI & Agents",
+      "hint": "LLMs, AI agents, benchmarks, workflows, model comparisons",
+      "defaultTheme": "editorial-dark",
+      "niche": "AI and machine learning explainers"
+    },
+    {
+      "id": "finance",
+      "label": "Finance & Markets",
+      "hint": "Personal finance, macroeconomics, company teardowns, compounding math",
+      "defaultTheme": "finance-ledger",
+      "niche": "Finance, investing and economics explainers"
+    },
+    {
+      "id": "explainer",
+      "label": "General Explainer",
+      "hint": "Science, business strategy, history, how things work",
+      "defaultTheme": "paper-editorial",
+      "niche": "Visual educational explainers"
+    }
+  ],
+  "formats": {
+    "short": {
+      "id": "short",
+      "label": "Short · 9:16",
+      "hint": "Vertical 1080×1920 · 45–60s · 6–8 punchy scenes for Shorts & Reels",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "targetSeconds": 52,
+      "minScenes": 6,
+      "maxScenes": 8,
+      "wordsPerScene": [14, 24],
+      "speechRate": "+4%"
+    },
+    "quick": {
+      "id": "quick",
+      "label": "Quick · 9:16",
+      "hint": "Vertical 1080×1920 · 22–35s · 4–5 tight scenes for fast concepts",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "targetSeconds": 28,
+      "minScenes": 4,
+      "maxScenes": 5,
+      "wordsPerScene": [12, 20],
+      "speechRate": "+5%"
+    },
+    "long": {
+      "id": "long",
+      "label": "YouTube · 16:9",
+      "hint": "Widescreen 1920×1080 · 2–3 min · 10–14 scenes with YouTube Chapters & Thumbnail",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "targetSeconds": 140,
+      "minScenes": 10,
+      "maxScenes": 14,
+      "wordsPerScene": [22, 34],
+      "speechRate": "+0%"
+    }
+  },
+  "themes": {
+    "editorial-dark": {
+      "id": "editorial-dark",
+      "label": "Editorial Dark",
+      "hint": "Deep obsidian canvas with electric sky-cyan & amber highlights",
+      "mode": "dark",
+      "bg": "#080B12",
+      "bgAlt": "#0F172A",
+      "surface": "#111827",
+      "surfaceAlt": "#1E293B",
+      "border": "rgba(148, 163, 184, 0.22)",
+      "text": "#F8FAFC",
+      "muted": "#94A3B8",
+      "accent": "#38BDF8",
+      "accentText": "#04131E",
+      "accentSoft": "rgba(56, 189, 248, 0.16)",
+      "secondary": "#F59E0B",
+      "good": "#22C55E",
+      "warn": "#F59E0B",
+      "bad": "#F43F5E",
+      "grid": "rgba(148, 163, 184, 0.08)",
+      "displayFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    "terminal-tech": {
+      "id": "terminal-tech",
+      "label": "Terminal Tech",
+      "hint": "Sleek engineering dark slate with emerald & cyan code accents",
+      "mode": "dark",
+      "bg": "#05090E",
+      "bgAlt": "#0A141D",
+      "surface": "#0D1722",
+      "surfaceAlt": "#142434",
+      "border": "rgba(16, 185, 129, 0.24)",
+      "text": "#ECFDF5",
+      "muted": "#8AA4B8",
+      "accent": "#10B981",
+      "accentText": "#021811",
+      "accentSoft": "rgba(16, 185, 129, 0.16)",
+      "secondary": "#22D3EE",
+      "good": "#34D399",
+      "warn": "#FBBF24",
+      "bad": "#FB7185",
+      "grid": "rgba(16, 185, 129, 0.08)",
+      "displayFont": "Outfit",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    "finance-ledger": {
+      "id": "finance-ledger",
+      "label": "Finance Ledger",
+      "hint": "Wall Street charcoal with bullion gold, bull green & crisp serif headers",
+      "mode": "dark",
+      "bg": "#090B0F",
+      "bgAlt": "#131720",
+      "surface": "#141923",
+      "surfaceAlt": "#1E2534",
+      "border": "rgba(234, 179, 8, 0.24)",
+      "text": "#F9FAFB",
+      "muted": "#9CA3AF",
+      "accent": "#EAB308",
+      "accentText": "#171103",
+      "accentSoft": "rgba(234, 179, 8, 0.16)",
+      "secondary": "#38BDF8",
+      "good": "#22C55E",
+      "warn": "#F59E0B",
+      "bad": "#EF4444",
+      "grid": "rgba(234, 179, 8, 0.07)",
+      "displayFont": "Playfair Display",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
+    "paper-editorial": {
+      "id": "paper-editorial",
+      "label": "Paper Editorial",
+      "hint": "Vox / Economist warm ivory paper with crisp ink & vermilion red",
+      "mode": "light",
+      "bg": "#F6F3EB",
+      "bgAlt": "#ECE7DA",
+      "surface": "#FFFFFF",
+      "surfaceAlt": "#F1ECE0",
+      "border": "rgba(17, 24, 39, 0.16)",
+      "text": "#111827",
+      "muted": "#4B5563",
+      "accent": "#DC2626",
+      "accentText": "#FFFFFF",
+      "accentSoft": "rgba(220, 38, 38, 0.12)",
+      "secondary": "#1D4ED8",
+      "good": "#15803D",
+      "warn": "#B45309",
+      "bad": "#B91C1C",
+      "grid": "rgba(17, 24, 39, 0.07)",
+      "displayFont": "Playfair Display",
+      "bodyFont": "Inter",
+      "monoFont": "IBM Plex Mono"
+    }
+  },
+  "voices": [
+    {
+      "id": "en-us-andrew",
+      "label": "Andrew (US English · Narrator)",
+      "edgeVoice": "en-US-AndrewMultilingualNeural",
+      "language": "en",
+      "sayVoice": "Daniel"
+    },
+    {
+      "id": "en-us-brian",
+      "label": "Brian (US English · Documentary)",
+      "edgeVoice": "en-US-BrianMultilingualNeural",
+      "language": "en",
+      "sayVoice": "Alex"
+    },
+    {
+      "id": "en-us-ava",
+      "label": "Ava (US English · Editorial)",
+      "edgeVoice": "en-US-AvaMultilingualNeural",
+      "language": "en",
+      "sayVoice": "Samantha"
+    },
+    {
+      "id": "en-in-prabhat",
+      "label": "Prabhat (Indian English · Male)",
+      "edgeVoice": "en-IN-PrabhatNeural",
+      "language": "en",
+      "sayVoice": "Rishi"
+    },
+    {
+      "id": "en-in-neerja",
+      "label": "Neerja (Indian English · Female)",
+      "edgeVoice": "en-IN-NeerjaNeural",
+      "language": "en",
+      "sayVoice": "Veena"
+    },
+    {
+      "id": "hi-in-madhur",
+      "label": "Madhur (Hindi / Hinglish · Male)",
+      "edgeVoice": "hi-IN-MadhurNeural",
+      "language": "hi",
+      "sayVoice": "Rishi"
+    },
+    {
+      "id": "hi-in-swara",
+      "label": "Swara (Hindi / Hinglish · Female)",
+      "edgeVoice": "hi-IN-SwaraNeural",
+      "language": "hi",
+      "sayVoice": "Lekha"
+    }
+  ],
+  "captions": [
+    {"id": "kinetic", "label": "Kinetic Highlight"},
+    {"id": "clean", "label": "Editorial Clean"},
+    {"id": "off", "label": "Off"}
+  ],
+  "qualities": [
+    {"id": "draft", "label": "Draft (Fast preview)"},
+    {"id": "looks", "label": "Standard (Balanced)"},
+    {"id": "delivery", "label": "Delivery (Publish HQ)"}
+  ],
+  "visualTypes": [
+    "hook_hero",
+    "stat_counter",
+    "bar_chart",
+    "line_chart",
+    "comparison_split",
+    "process_flow",
+    "code_terminal",
+    "timeline_steps",
+    "quote_callout",
+    "takeaway_close"
+  ]
+}

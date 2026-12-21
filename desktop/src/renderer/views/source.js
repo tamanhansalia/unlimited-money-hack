@@ -23,6 +23,7 @@ const ORDERS = [
 ];
 const KINDS = {
   youtube: { label: 'YouTube', icon: 'youtube-logo', fill: true },
+  explainer: { label: 'AI Explainer', icon: 'film-slate', fill: true },
   file: { label: 'Local file', icon: 'file-video' },
   legacy: { label: 'Earlier clips', icon: 'stack' }
 };

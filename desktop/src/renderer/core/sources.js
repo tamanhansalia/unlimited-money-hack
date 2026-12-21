@@ -45,10 +45,11 @@ function makeSource(key, members) {
   const clips = timelineOrder(members);
   const meta = clips.map(clip => clip.source || {});
   const youtube = key.startsWith('yt:');
-  const kind = meta.find(item => item.kind)?.kind || (youtube ? 'youtube' : key.startsWith('file:') ? 'file' : 'legacy');
+  const explainer = key.startsWith('explainer:');
+  const kind = meta.find(item => item.kind)?.kind || (youtube ? 'youtube' : explainer ? 'explainer' : key.startsWith('file:') ? 'file' : 'legacy');
   const videoId = meta.find(item => item.id)?.id || (youtube ? key.slice(3) : '');
   const channel = mostCommon(meta.map(item => item.creator)) || state.sourceInfo[key]?.author || mostCommon(clips.map(clip => clip.creator));
-  const url = meta.find(item => item.url)?.url || (videoId ? 'https://www.youtube.com/watch?v=' + videoId : '');
+  const url = meta.find(item => item.url)?.url || (youtube && videoId ? 'https://www.youtube.com/watch?v=' + videoId : '');
 
   let readyCount = 0;
   let totalDuration = 0;

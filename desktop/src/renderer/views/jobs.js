@@ -2,7 +2,7 @@ import { debounce, h, icon, isTyping, reconcile, setText } from '../core/dom.js'
 import { button, chip, emptyState, progressBar, setBusy, setProgress, spinner } from '../core/components.js';
 import { plural } from '../core/format.js';
 import { cancelJob, dismissJob, getJob, isActiveJob, refreshJobs, stageLabel } from '../core/jobs.js';
-import { hrefFor, openGeneration } from '../core/router.js';
+import { hrefFor, openGeneration, openExplainer } from '../core/router.js';
 import { state, subscribe } from '../core/store.js';
 import { platformInfo } from '../core/account.js';
 import { canRescheduleJob, isPublishingActive, postingTime, publishingStatus, refreshPublishingJobs } from '../core/publishing-jobs.js';
@@ -47,7 +47,7 @@ function summaryText(generation, publishing) {
 }
 
 function createRow(job, sourceKey) {
-  const lead = h('span', { class: 'job__source-icon' }, icon(job.kind === 'url' ? 'youtube-logo' : 'file-video'));
+  const lead = h('span', { class: 'job__source-icon' }, icon(job.kind === 'url' ? 'youtube-logo' : job.kind === 'explainer' ? 'film-slate' : 'file-video'));
   const title = h('span', { class: 'job__title', id: `job-${job.id}`, tabindex: -1 });
   const target = h('td', { class: 'job__cell-source', dataset: { label: 'Target' } });
   const badge = h('td', { class: 'job__cell-status', dataset: { label: 'Status' } });
@@ -66,7 +66,9 @@ function createRow(job, sourceKey) {
   const view = h('a', { class: 'btn btn--sm' }, 'View clips', icon('arrow-right'));
   const retry = button({ label: 'Reuse settings', size: 'sm', onClick: () => {
     const previous = getJob(job.id);
-    if (previous) openGeneration(previous);
+    if (!previous) return;
+    if (previous.kind === 'explainer') openExplainer(previous.options || { topic: previous.label });
+    else openGeneration(previous);
   } });
   const manage = h('a', { class: 'btn btn--sm', href: hrefFor.autopilot() }, 'Manage in Autopilot', icon('arrow-right'));
   const dismiss = button({ label: 'Dismiss', variant: 'ghost', size: 'sm', onClick: () => dismissJob(job.id) });
@@ -96,7 +98,7 @@ function paintRow(row, job, sourceKey) {
     target.replaceChildren(job.autopilot
       ? h('span', { class: 'job__target-auto', title: `Autopilot · ${job.autopilot}` },
           icon('robot'), h('span', { class: 'truncate', text: job.autopilot }))
-      : h('span', { class: 'job__target-text', text: job.kind === 'url' ? 'YouTube' : 'Local file' }));
+      : h('span', { class: 'job__target-text', text: job.kind === 'url' ? 'YouTube' : job.kind === 'explainer' ? 'AI Explainer' : 'Local file' }));
   }
   row.job = job;
   row.sourceKey = sourceKey;
@@ -217,7 +219,7 @@ function paintPublishingRow(row, post, clip) {
 function itemHaystack(item) {
   if (item.job) {
     const { job } = item;
-    return [job.label, job.autopilot, STATUSES[job.status]?.label, jobMessage(job), job.kind === 'url' ? 'youtube' : 'local file']
+    return [job.label, job.autopilot, STATUSES[job.status]?.label, jobMessage(job), job.kind === 'url' ? 'youtube' : job.kind === 'explainer' ? 'ai explainer' : 'local file']
       .filter(Boolean).join('\n').toLowerCase();
   }
   const { post } = item;

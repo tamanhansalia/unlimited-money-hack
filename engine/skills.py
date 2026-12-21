@@ -113,3 +113,175 @@ def shared_formula(titles, minimum=2):
 
 def is_filler(text):
     return bool(FILLER_ONLY.match(text or ""))
+
+
+# ── yt-script/hookscore.py (5-property weakest-link hook scorer) ──
+
+HOOK_FILLER = {
+    "basically", "actually", "literally", "just", "really", "very", "so", "kind", "sort", "like",
+    "guys", "hey", "welcome", "today", "video", "subscribe", "channel",
+}
+HOOK_VAGUE = {
+    "amazing", "incredible", "insane", "crazy", "huge", "massive", "game", "changer", "secret",
+    "powerful", "ultimate", "best", "revolutionary", "mind", "blowing", "unbelievable",
+}
+HOOK_CONCRETE = re.compile(
+    r"\b(\d[\d,.]*\s?(%|k|m|b|t|x|s|h)?|\$\d[\d,.]*|₹\d[\d,.]*|\d+\s?(second|minute|hour|day|week|month|year)s?)\b",
+    re.I,
+)
+HOOK_YOU = re.compile(r"\b(you|your|you're|youre|yourself|aap|aapka|aapke|tum|tumhara)\b", re.I)
+HOOK_STAKE = re.compile(
+    r"\b(lose|lost|wasting|waste|quit|fail|broke|cost|costs|risk|before|stop|never|die|dying|dead|"
+    r"trap|crash|mistake|wrong|burn|burning|miss|missing|nuksaan|galat|barbaad)\b",
+    re.I,
+)
+HOOK_CURIOSITY = re.compile(
+    r"\b(why|how|what|which|until|before|but|nobody|almost|except|reason|actually|kyun|kaise|kya|lekin|asli)\b",
+    re.I,
+)
+HOOK_FIX = {
+    "SPECIFICITY": "swap one adjective for a number, a name or a date",
+    "ADDRESS": "address the viewer ('you') in the first six words",
+    "STAKES": "name what it costs them to keep doing it the current way",
+    "CURIOSITY": "cut the half of the sentence that answers itself",
+    "BREVITY": "aim for 9 to 24 words so the hook lands in under 10 seconds",
+}
+
+
+def _hook_words(text):
+    return re.findall(r"[a-z0-9'%$.₹]+", (text or "").lower())
+
+
+def _hook_specificity(text):
+    tokens = _hook_words(text)
+    if not tokens:
+        return 0
+    nums = len(HOOK_CONCRETE.findall(text))
+    vague = sum(1 for w in tokens if w in HOOK_VAGUE)
+    filler = sum(1 for w in tokens if w in HOOK_FILLER)
+    score = 34 + nums * 22 - vague * 16 - filler * 5
+    score += min(18, 6 * sum(1 for w in text.split()[1:] if w[:1].isupper()))
+    return max(0, min(100, score))
+
+
+def _hook_address(text):
+    hits = len(HOOK_YOU.findall(text))
+    early = 30 if HOOK_YOU.search(" ".join(text.split()[:6])) else 0
+    return max(0, min(100, 26 + hits * 20 + early))
+
+
+def _hook_stakes(text):
+    hits = len(HOOK_STAKE.findall(text))
+    return max(0, min(100, 22 + hits * 26 + (14 if HOOK_CONCRETE.search(text) else 0)))
+
+
+def _hook_curiosity(text):
+    hits = len(HOOK_CURIOSITY.findall(text))
+    question = 18 if text.strip().endswith("?") else 0
+    closed = -18 if re.search(r"\b(because|so that|which means)\b", text, re.I) else 0
+    return max(0, min(100, 24 + hits * 17 + question + closed))
+
+
+def _hook_brevity(text):
+    count = len(_hook_words(text))
+    if count == 0:
+        return 0
+    if 9 <= count <= 24:
+        return 100
+    if count < 9:
+        return max(30, 100 - (9 - count) * 11)
+    return max(10, 100 - (count - 24) * 7)
+
+
+def hook_score(text):
+    """yt-script/hookscore.py: score a spoken opening hook across 5 properties with 60/40 weakest-link weighting."""
+    cleaned = " ".join(str(text or "").split())
+    props = {
+        "SPECIFICITY": _hook_specificity(cleaned),
+        "ADDRESS": _hook_address(cleaned),
+        "STAKES": _hook_stakes(cleaned),
+        "CURIOSITY": _hook_curiosity(cleaned),
+        "BREVITY": _hook_brevity(cleaned),
+    }
+    vals = list(props.values())
+    verdict = round(0.6 * (sum(vals) / len(vals)) + 0.4 * min(vals))
+    band = "STRONG" if verdict >= 72 else "WORKABLE" if verdict >= 55 else "WEAK"
+    name = classify(cleaned)
+    weakest = min(props, key=props.get)
+    return {
+        "hook": cleaned,
+        "properties": props,
+        "verdict": verdict,
+        "band": band,
+        "formula": name,
+        "weakest": weakest,
+        "fix": HOOK_FIX[weakest],
+    }
+
+
+def pick_best_hook(hooks):
+    """Score candidate spoken hooks via hook_score() and return the winner plus ranked alternatives."""
+    cleaned = list(dict.fromkeys(" ".join(str(item or "").split()) for item in (hooks or []) if str(item or "").strip()))
+    if not cleaned:
+        return {"winner": None, "ranked": []}
+    ranked = sorted((hook_score(item) for item in cleaned), key=lambda row: (-row["verdict"], -row["properties"]["BREVITY"]))
+    return {"winner": ranked[0], "ranked": ranked}
+
+
+# ── yt-chapters/chapters.py (YouTube chapter validation & description formatter) ──
+
+def format_timestamp(seconds):
+    total = max(0, int(round(float(seconds or 0))))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def build_chapters(sections, total_duration):
+    """Validate and format YouTube chapters (must start at 0:00, >=3 entries, each >=10s)."""
+    min_len = 10.0
+    total = max(0.0, float(total_duration or 0.0))
+    raw = []
+    for item in sections or []:
+        if not isinstance(item, dict):
+            continue
+        title = " ".join(str(item.get("title") or item.get("chapter") or "").split())[:64]
+        start = float(item.get("startSec", item.get("start", 0.0)) or 0.0)
+        if not title:
+            continue
+        raw.append({"start": max(0.0, round(start, 2)), "title": title})
+    if not raw:
+        return {"valid": False, "chapters": [], "block": "", "reason": "No chapters provided."}
+
+    raw.sort(key=lambda row: row["start"])
+    # Ensure first entry starts at 0.0 and collapse consecutive entries with the same title or <10s spacing.
+    raw[0]["start"] = 0.0
+    merged = [raw[0]]
+    for entry in raw[1:]:
+        prev = merged[-1]
+        if entry["title"].lower() == prev["title"].lower():
+            continue
+        if entry["start"] - prev["start"] < min_len:
+            continue
+        if total and total - entry["start"] < min_len:
+            continue
+        merged.append(entry)
+
+    chapters = []
+    for idx, entry in enumerate(merged):
+        end = merged[idx + 1]["start"] if idx + 1 < len(merged) else max(total, entry["start"])
+        chapters.append({
+            "start": round(entry["start"], 2),
+            "label": format_timestamp(entry["start"]),
+            "title": entry["title"],
+            "seconds": round(max(0.0, end - entry["start"]), 2),
+        })
+
+    valid = (
+        len(chapters) >= 3
+        and chapters[0]["start"] == 0.0
+        and all(ch["seconds"] >= min_len for ch in chapters)
+    )
+    block = "\n".join(f"{ch['label']} {ch['title']}" for ch in chapters) if valid else ""
+    reason = "" if valid else "YouTube requires 3+ chapters starting at 0:00, each at least 10 seconds long."
+    return {"valid": valid, "chapters": chapters, "block": block, "reason": reason}

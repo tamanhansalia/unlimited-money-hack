@@ -59,11 +59,13 @@ function paintField(field, input, level, text) {
 
 function kindIcon(kind) {
   if (kind === 'youtube') return icon('youtube-logo', { fill: true });
+  if (kind === 'explainer') return icon('film-slate', { fill: true });
   if (kind === 'file') return icon('file-video');
   return icon('film-strip');
 }
 function kindLabel(kind) {
   if (kind === 'youtube') return 'YouTube';
+  if (kind === 'explainer') return 'AI Explainer';
   if (kind === 'file') return 'Local file';
   return 'Earlier clips';
 }

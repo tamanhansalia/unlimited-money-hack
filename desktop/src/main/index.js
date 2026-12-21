@@ -160,6 +160,49 @@ function generatorRuntime(engineDir) {
   return { python, script, env };
 }
 
+function explainerRuntime(engineDir) {
+  const { python, script: clipScript, env } = generatorRuntime(engineDir);
+  const script = path.join(path.dirname(clipScript), 'explainer.py');
+  if (!fs.existsSync(script)) throw new Error('The AI Explainer engine could not be found.');
+  return { python, script, env, presetsPath: path.join(path.dirname(clipScript), 'explainer-presets.json') };
+}
+
+function checkedExplainerOptions(engineDir, raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid explainer settings.');
+  const { presetsPath } = explainerRuntime(engineDir);
+  const presets = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+  const provider = String(raw.provider || '').trim();
+  const seoProvider = String(raw.seoProvider || provider).trim();
+  if (!validProviderId(provider)) throw new Error('Choose a generation AI CLI.');
+  if (!validProviderId(seoProvider)) throw new Error('Choose an SEO AI CLI.');
+  const category = String(raw.category || 'ai').trim();
+  if (!presets.categories.some(c => c.id === category)) throw new Error('Choose a valid explainer category.');
+  const format = String(raw.format || 'short').trim();
+  if (!Object.hasOwn(presets.formats, format)) throw new Error('Choose a valid explainer format.');
+  const theme = String(raw.theme || '').trim();
+  if (theme && !Object.hasOwn(presets.themes, theme)) throw new Error('Choose a valid visual theme.');
+  const language = ['en', 'hi'].includes(raw.language) ? raw.language : 'en';
+  const voiceId = String(raw.voiceId || '').trim();
+  if (voiceId && !presets.voices.some(v => v.id === voiceId)) throw new Error('Choose a valid voice.');
+  const captions = ['kinetic', 'clean', 'off'].includes(raw.captions) ? raw.captions : 'kinetic';
+  const quality = ['draft', 'looks', 'delivery'].includes(raw.quality) ? raw.quality : 'looks';
+  const topic = String(raw.topic || '').trim().slice(0, 200);
+  const niche = String(raw.niche || '').trim().slice(0, 100);
+  const notes = String(raw.notes || '').trim().slice(0, 600);
+  const storyboard = raw.storyboard && typeof raw.storyboard === 'object' && !Array.isArray(raw.storyboard) ? raw.storyboard : undefined;
+  return { provider, seoProvider, category, format, theme, language, voiceId, captions, quality, topic, niche, notes, ...(storyboard && { storyboard }) };
+}
+
+function generateExplainer(engineDir, readyDir, jobId, rawOptions) {
+  const options = checkedExplainerOptions(engineDir, rawOptions);
+  if (!options.topic && !options.storyboard) throw new Error('Enter a topic or draft a storyboard first.');
+  const { python, script, env } = explainerRuntime(engineDir);
+  const serialized = JSON.stringify(options);
+  if (serialized.length > 65536) throw new Error('Storyboard payload is too large.');
+  const args = ['-u', script, '--job-id', jobId, '--output-dir', path.join(engineDir, 'output'), '--options', serialized];
+  return generation.submit(jobId, { python, args, cwd: engineDir, env, readyDir });
+}
+
 function checkedSource(source) {
   if (typeof source !== 'string') throw new Error('Choose a video or enter a YouTube video URL.');
   source = source.trim();
@@ -321,7 +364,7 @@ function registerHandlers(engineDir, library) {
     openExternal: url => shell.openExternal(externalUrl(url)),
     notifyJobs: () => sendToWindow('studio:publishing-jobs-changed')
   });
-  protocol.handle('clip-media', request => mediaResponse(request, library.resolveVideo));
+  protocol.handle('clip-media', request => mediaResponse(request, library.resolveVideo, library.resolveThumbnail));
   let presets = { lengths: {}, subtitles: [] };
   try {
     presets = require(path.join(path.dirname(generatorRuntime(engineDir).script), 'generation-presets.json'));
@@ -331,6 +374,33 @@ function registerHandlers(engineDir, library) {
   automation = createAutomation({
     storage: app.getPath('userData'), presets,
     findVideos: (options, controls) => findVideos(engineDir, options, controls),
+    async researchExplainerTopics(options) {
+      const checked = checkedExplainerOptions(engineDir, { ...options, topic: options?.topic || 'research' });
+      const { python, script, env } = explainerRuntime(engineDir);
+      const { stdout } = await runFile(python, [script, '--research-topics', '--options', JSON.stringify({ ...checked, count: options?.count || 5 })], {
+        cwd: engineDir, env, windowsHide: true, timeout: 190_000, maxBuffer: 4 * 1024 * 1024
+      });
+      return JSON.parse(stdout);
+    },
+    async generateExplainer(id, options, { label, autopilot }) {
+      const job = {
+        id, kind: 'explainer', source: 'explainer:' + label, label, autopilot, count: 1,
+        provider: options.provider, language: options.language, seoProvider: options.seoProvider || options.provider,
+        length: options.format || 'short', options,
+        queuedAt: Date.now(), startedAt: 0, endedAt: 0, log: '', error: ''
+      };
+      automatedJobs.set(id, job);
+      sendToWindow('studio:automated-job', job);
+      try {
+        return await generateExplainer(engineDir, library.folder('ready'), id, options);
+      } catch (error) {
+        job.error = error.message || String(error);
+        throw error;
+      } finally {
+        job.endedAt = Date.now();
+        sendToWindow('studio:automated-job', job);
+      }
+    },
     async generate(id, source, count, provider, language, seoProvider, length, options, { label, autopilot }) {
       const job = {
         id, kind: 'url', source, label, autopilot, count, provider, language, seoProvider, length, options,
@@ -430,6 +500,57 @@ function registerHandlers(engineDir, library) {
     inspectSource: (source, previewAt) => inspectSource(engineDir, source, previewAt),
     generate(jobId, source, count, provider, language, seoProvider, length, options) {
       return generate(engineDir, library.folder('ready'), jobId, source, count, provider, language, seoProvider, length, options);
+    },
+    explainerPresets() {
+      const { presetsPath } = explainerRuntime(engineDir);
+      return JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+    },
+    async explainerDoctor() {
+      const { python, script, env } = explainerRuntime(engineDir);
+      const { stdout } = await runFile(python, [script, '--doctor'], {
+        cwd: engineDir, env, windowsHide: true, timeout: 45_000
+      });
+      return JSON.parse(stdout);
+    },
+    async explainerResearchTopics(rawOptions) {
+      const options = checkedExplainerOptions(engineDir, { ...rawOptions, topic: rawOptions?.topic || 'research' });
+      const { python, script, env } = explainerRuntime(engineDir);
+      try {
+        const { stdout } = await runFile(python, [script, '--research-topics', '--options', JSON.stringify(options)], {
+          cwd: engineDir, env, windowsHide: true, timeout: 190_000, maxBuffer: 4 * 1024 * 1024
+        });
+        return JSON.parse(stdout);
+      } catch (error) {
+        const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
+        throw new Error(detail || 'Could not research trending topics.');
+      }
+    },
+    async explainerDraftScript(rawOptions) {
+      const options = checkedExplainerOptions(engineDir, rawOptions);
+      if (!options.topic) throw new Error('Enter a topic to draft an explainer script.');
+      const { python, script, env } = explainerRuntime(engineDir);
+      try {
+        const { stdout } = await runFile(python, [script, '--script-only', '--options', JSON.stringify(options)], {
+          cwd: engineDir, env, windowsHide: true, timeout: 250_000, maxBuffer: 4 * 1024 * 1024
+        });
+        return JSON.parse(stdout);
+      } catch (error) {
+        const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
+        throw new Error(detail || 'Could not draft the explainer storyboard.');
+      }
+    },
+    explainerGenerate(jobId, rawOptions) {
+      return generateExplainer(engineDir, library.folder('ready'), jobId, rawOptions);
+    },
+    async explainerOpenProject(projectDir) {
+      if (typeof projectDir !== 'string' || !projectDir.trim()) throw new Error('Project folder is unavailable.');
+      const root = fs.realpathSync(path.join(engineDir, 'output', 'explainers'));
+      const resolved = fs.realpathSync(projectDir);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        throw new Error('Only explainer projects inside the 2PixelHack workspace can be opened.');
+      }
+      const err = await shell.openPath(resolved);
+      if (err) throw new Error(err);
     },
     cancelGeneration: jobId => !automatedJobs.has(jobId) && generation.cancel(jobId),
     automatedJobs: () => Array.from(automatedJobs.values()),

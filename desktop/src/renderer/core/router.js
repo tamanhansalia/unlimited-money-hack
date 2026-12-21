@@ -22,6 +22,7 @@ const ROUTES = [
   { name: 'source', pattern: /^\/source\/(.+)$/, params: match => ({ key: sourceKey(match[1]) }) },
   { name: 'publishing', pattern: /^\/publishing\/?$/, params: () => ({}) },
   { name: 'generate', pattern: /^\/generate\/?$/, params: () => ({}) },
+  { name: 'explainer', pattern: /^\/explainer\/?$/, params: () => ({}) },
   { name: 'chat', pattern: /^\/chat\/?$/, params: () => ({}) },
   { name: 'jobs', pattern: /^\/jobs\/publishing(?:\/([^/]+))?\/?$/, params: match => ({ publishing: true, clipId: sourceKey(match[1] || '') }) },
   { name: 'jobs', pattern: /^\/jobs(?:\/([a-f0-9]{32}))?\/?$/, params: match => ({ jobId: match[1] }) },
@@ -55,6 +56,7 @@ export const hrefFor = {
   library: () => '#/',
   source: key => '#/source/' + encodeURIComponent(key),
   generate: () => '#/generate',
+  explainer: () => '#/explainer',
   jobs: id => id ? '#/jobs/' + id : '#/jobs',
   publishingJobs: clipId => '#/jobs/publishing' + (clipId ? '/' + encodeURIComponent(clipId) : ''),
   publishing: () => '#/publishing',
@@ -72,6 +74,11 @@ export function navigate(hash) {
 export function openGeneration(prefill = {}) {
   set({ generationPrefill: prefill });
   navigate(hrefFor.generate());
+}
+
+export function openExplainer(prefill = {}) {
+  set({ explainerPrefill: prefill });
+  navigate(hrefFor.explainer());
 }
 
 export function registerView(name, create) {

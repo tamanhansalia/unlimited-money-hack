@@ -65,6 +65,26 @@
         "to": "engine/generation-presets.json"
       },
       {
+        "from": "../engine/explainer.py",
+        "to": "engine/explainer.py"
+      },
+      {
+        "from": "../engine/explainer_ai.py",
+        "to": "engine/explainer_ai.py"
+      },
+      {
+        "from": "../engine/explainer_tts.py",
+        "to": "engine/explainer_tts.py"
+      },
+      {
+        "from": "../engine/explainer_render.py",
+        "to": "engine/explainer_render.py"
+      },
+      {
+        "from": "../engine/explainer-presets.json",
+        "to": "engine/explainer-presets.json"
+      },
+      {
         "from": "../engine/fonts",
         "to": "engine/fonts"
       }

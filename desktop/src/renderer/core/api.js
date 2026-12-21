@@ -8,6 +8,11 @@ const TIMEOUTS = {
   testCli: 60_000,
   chat: 105_000,
   inspectSource: 35_000,
+  explainerPresets: 15_000,
+  explainerDoctor: 50_000,
+  explainerResearchTopics: 200_000,
+  explainerDraftScript: 260_000,
+  explainerOpenProject: 15_000,
   deleteClips: 120_000,
   accounts: 270_000,
   autopilotSyncLearning: 300_000,
@@ -58,7 +63,7 @@ function call(method, ...args) {
   }
   const request = Promise.resolve().then(() => bridge[method](...args));
   // The native picker waits for the user. The generation queue owns the engine process and its watchdog.
-  if (method === 'chooseVideo' || method === 'generate') return request.catch(normalize);
+  if (method === 'chooseVideo' || method === 'generate' || method === 'explainerGenerate') return request.catch(normalize);
   const message = method === 'publishClip'
     ? 'Publishing took too long to confirm. Check your publishing destination and refresh the library before trying again.'
     : WRITES.has(method)
@@ -86,6 +91,12 @@ export const api = {
   listClis: () => call('listClis'),
   testCli: provider => call('testCli', provider),
   generate: (...args) => call('generate', ...args),
+  explainerPresets: () => call('explainerPresets'),
+  explainerDoctor: () => call('explainerDoctor'),
+  explainerResearchTopics: options => call('explainerResearchTopics', options),
+  explainerDraftScript: options => call('explainerDraftScript', options),
+  explainerGenerate: (jobId, options) => call('explainerGenerate', jobId, options),
+  explainerOpenProject: projectDir => call('explainerOpenProject', projectDir),
   cancelGeneration: id => call('cancelGeneration', id),
   automatedJobs: () => call('automatedJobs'),
   publishingJobs: refresh => call('publishingJobs', refresh),

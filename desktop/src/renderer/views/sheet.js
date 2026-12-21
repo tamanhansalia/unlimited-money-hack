@@ -223,6 +223,8 @@ function buildFooter() {
 
   ui.complete = button({ label: 'Mark completed', icon: 'check-circle', size: 'sm', onClick: () => moveCurrent('completed') });
   ui.restore = button({ label: 'Restore to Ready', icon: 'arrow-counter-clockwise', size: 'sm', onClick: () => moveCurrent('ready') });
+  ui.openProject = iconButton({ icon: 'code', label: 'Open HyperFrames project folder', title: 'Open HyperFrames project folder', size: 'sm', onClick: openProjectCurrent });
+  ui.openProject.hidden = true;
   ui.reveal = iconButton({ icon: 'folder-open', label: 'Show in folder', size: 'sm', onClick: () => revealCurrent(ui.reveal) });
   ui.delete = iconButton({ icon: 'trash', label: 'Delete clip', size: 'sm', onClick: deleteCurrent });
 
@@ -239,7 +241,7 @@ function buildFooter() {
   ui.main = h('div', { class: 'sheet-foot__main fade-in' },
     ui.schedules, ui.profile.el, ui.destsRow,
     h('div', { class: 'sheet-foot__bar' },
-      h('div', { class: 'sheet-foot__left' }, ui.complete, ui.restore, ui.reveal, ui.delete),
+      h('div', { class: 'sheet-foot__left' }, ui.complete, ui.restore, ui.openProject, ui.reveal, ui.delete),
       h('div', { class: 'sheet-foot__right' }, ui.publish, ui.connect, ui.note)));
 
   ui.confirmText = h('p', { class: 'sheet-confirm__text' });
@@ -285,7 +287,10 @@ function paintStatus() {
 
 function paintMeta() {
   const length = duration(S.clip.durationSec ?? video?.duration);
-  setText(ui.meta, [length, bytes(S.clip.fileSizeBytes), S.resolution].filter(Boolean).join(' · '));
+  const hookNote = S.clip.explainer?.hookScore ? `Hook ${S.clip.explainer.hookScore.verdict}/100` : '';
+  const themeNote = S.clip.explainer?.theme ? S.clip.explainer.theme : '';
+  setText(ui.meta, [length, bytes(S.clip.fileSizeBytes), S.resolution, hookNote, themeNote].filter(Boolean).join(' · '));
+  if (ui.openProject) ui.openProject.hidden = !S.clip.explainer?.projectDir;
 }
 
 function paintPager() {
@@ -723,6 +728,16 @@ async function undoMove(id, to) {
     toast(to === 'ready' ? 'Back in Ready.' : 'Back in Completed.', { kind: 'success' });
   } catch (error) {
     toast(`Couldn’t undo the move. ${errorMessage(error)}`, { kind: 'error' });
+  }
+}
+
+async function openProjectCurrent() {
+  const projectDir = S.clip?.explainer?.projectDir;
+  if (!projectDir) return;
+  try {
+    await api.explainerOpenProject(projectDir);
+  } catch (error) {
+    toast(`Couldn’t open the HyperFrames project. ${errorMessage(error)}`, { kind: 'error' });
   }
 }
 
