@@ -179,8 +179,14 @@ function checkedExplainerOptions(engineDir, raw) {
   if (!presets.categories.some(c => c.id === category)) throw new Error('Choose a valid explainer category.');
   const format = String(raw.format || 'short').trim();
   if (!Object.hasOwn(presets.formats, format)) throw new Error('Choose a valid explainer format.');
-  const theme = String(raw.theme || '').trim();
-  if (theme && !Object.hasOwn(presets.themes, theme)) throw new Error('Choose a valid visual theme.');
+  const rawStyle = String(raw.style || raw.theme || '').trim();
+  const legacyThemes = new Set(['studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial']);
+  if (rawStyle && !Object.hasOwn(presets.themes, rawStyle) && !legacyThemes.has(rawStyle)) {
+    throw new Error('Choose a valid visual style.');
+  }
+  const style = rawStyle;
+  const theme = rawStyle;
+  const renderMode = raw.renderMode === 'director' ? 'director' : 'fast';
   const presenter = ['explainer-guy', 'orb-bot', 'none'].includes(raw.presenter) ? raw.presenter : 'explainer-guy';
   const soundDesign = ['studio', 'sfx-only', 'voice-only'].includes(raw.soundDesign) ? raw.soundDesign : 'studio';
   const language = ['en', 'hi'].includes(raw.language) ? raw.language : 'en';
@@ -195,10 +201,16 @@ function checkedExplainerOptions(engineDir, raw) {
   const notes = String(raw.notes || '').trim().slice(0, 600);
   const sourceUrl = String(raw.sourceUrl || '').trim().slice(0, 500);
   if (sourceUrl && !/^https?:\/\/\S+$/i.test(sourceUrl)) throw new Error('Source URL must start with https://.');
+  const researchContext = raw.researchContext && typeof raw.researchContext === 'object' && !Array.isArray(raw.researchContext)
+    ? raw.researchContext
+    : undefined;
   const storyboard = raw.storyboard && typeof raw.storyboard === 'object' && !Array.isArray(raw.storyboard) ? raw.storyboard : undefined;
   return {
-    provider, seoProvider, category, format, theme, presenter, soundDesign, language, voiceId,
-    captions, quality, topic, niche, notes, ...(sourceUrl && { sourceUrl }), ...(storyboard && { storyboard })
+    provider, seoProvider, category, format, style, theme, renderMode, presenter, soundDesign, language, voiceId,
+    captions, quality, topic, niche, notes,
+    ...(sourceUrl && { sourceUrl }),
+    ...(researchContext && { researchContext }),
+    ...(storyboard && { storyboard })
   };
 }
 
@@ -207,7 +219,7 @@ function generateExplainer(engineDir, readyDir, jobId, rawOptions) {
   if (!options.topic && !options.sourceUrl && !options.storyboard) throw new Error('Enter a topic, source URL, or draft a storyboard first.');
   const { python, script, env } = explainerRuntime(engineDir);
   const serialized = JSON.stringify(options);
-  if (serialized.length > 65536) throw new Error('Storyboard payload is too large.');
+  if (serialized.length > 98304) throw new Error('Storyboard payload is too large.');
   const args = ['-u', script, '--job-id', jobId, '--output-dir', path.join(engineDir, 'output'), '--options', serialized];
   return generation.submit(jobId, { python, args, cwd: engineDir, env, readyDir });
 }
@@ -550,6 +562,23 @@ function registerHandlers(engineDir, library) {
     },
     explainerGenerate(jobId, rawOptions) {
       return generateExplainer(engineDir, library.folder('ready'), jobId, rawOptions);
+    },
+    async explainerPreviewVoice(rawOptions = {}) {
+      const { python, script, env } = explainerRuntime(engineDir);
+      const voiceId = String(rawOptions?.voiceId || 'voicestudio:default').trim().slice(0, 96);
+      const language = ['en', 'hi'].includes(rawOptions?.language) ? rawOptions.language : 'en';
+      const format = ['short', 'quick', 'long'].includes(rawOptions?.format) ? rawOptions.format : 'short';
+      const text = String(rawOptions?.text || '').trim().slice(0, 260);
+      const topic = String(rawOptions?.topic || '').trim().slice(0, 140);
+      try {
+        const { stdout } = await runFile(python, [
+          script, '--preview-voice', '--options', JSON.stringify({ voiceId, language, format, text, topic })
+        ], { cwd: engineDir, env, windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
+        return JSON.parse(stdout);
+      } catch (error) {
+        const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
+        throw new Error(detail || 'Could not generate a voice preview.');
+      }
     },
     async explainerLaunchVoiceStudio() {
       if (process.platform === 'darwin') {

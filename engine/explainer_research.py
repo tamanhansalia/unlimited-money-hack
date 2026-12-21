@@ -1,23 +1,26 @@
-"""Multi-source Last-30-Days Trend Scout, YouTube Audience Comment Miner & Reference URL Analyst.
+"""Multi-source Last-30-Days Trend Scout, Topic Research Dossier Builder & Reference URL Analyst.
 
-Brings the core workflows from @coolerwave's 6-bot creator stack directly into 2PixelHack:
-- Last-30-Days community trend signals (Hacker News Algolia + Reddit public JSON + YouTube outliers)
-- YouTube Audience Question Mining via `youtube-comment-downloader`
-- Reference URL / X post extraction (clean public article & fxtwitter JSON extraction)
-- Installed Agent Skill diagnostics (`last30days`, `humanizer`, `hyperframes`, `remotion`)
+Integrates:
+- Installed `mvanhorn/last30days-skill` (`last30days.py`) via Python 3.12 venv
+- Live Hacker News Algolia (`search_by_date`), GitHub Trending, Reddit RSS, and YouTube Outliers
+- Real viewer questions mined from YouTube comments (`youtube-comment-downloader`)
+- Public article / X post (`fxtwitter`) extraction
+- Grounded Topic Dossier builder so offline scriptwriting CLIs ALWAYS receive verified facts
+  for the EXACT topic the user clicked or entered (never drifting into unrelated subjects).
 """
 
 import html as html_lib
 import json
 import re
-import time
+import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-USER_AGENT = "2PixelHack-ExplainerResearch/2.0 (+https://github.com/tamanhansalia/unlimited-money-hack)"
+USER_AGENT = "2PixelHack-ExplainerResearch/3.0 (+https://github.com/tamanhansalia/unlimited-money-hack)"
 
 CATEGORY_SUBREDDITS = {
     "ai": ["LocalLLaMA", "MachineLearning", "artificial", "ClaudeAI"],
@@ -52,8 +55,16 @@ def _http_get_text(url, timeout=10, max_bytes=350_000):
         return resp.read(max_bytes).decode("utf-8", errors="replace")
 
 
+def _find_last30days_script():
+    for root in (Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills"):
+        candidate = root / "last30days" / "scripts" / "last30days.py"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def installed_skills_status():
-    """Detect installed agent skills (`last30days`, `humanizer`, `hyperframes`, `remotion`) and Python tools."""
+    """Detect installed agent skills (`last30days`, `humanizer`, `hyperframes`, `remotion`, animation & motion packs)."""
     roots = [Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills"]
 
     def has_skill(name):
@@ -66,13 +77,50 @@ def installed_skills_status():
     except Exception:
         has_yt_comments = False
 
+    motion_packs = [
+        name for name in (
+            "cinematic-film", "vox-explainer", "motion-brief-writer", "apple-launch-film", "milestone-reveal",
+            "anim-stick-figure", "anim-vox", "anim-kurzgesagt", "anim-dan-koe", "anim-breakdown",
+        )
+        if has_skill(name)
+    ]
+
     return {
         "last30days": has_skill("last30days"),
         "humanizer": has_skill("humanizer"),
         "hyperframes": has_skill("hyperframes"),
+        "cinematicFilm": has_skill("cinematic-film"),
         "remotion": has_skill("remotion-best-practices") or has_skill("remotion-create"),
         "youtubeComments": has_yt_comments,
+        "motionSkills": motion_packs,
+        "motionSkillsCount": len(motion_packs),
     }
+
+
+def run_last30days_cli(query, *, timeout=26):
+    """Run the installed `mvanhorn/last30days-skill` CLI in fast non-interactive mode and extract a compact brief."""
+    script = _find_last30days_script()
+    clean_q = " ".join(str(query or "").split())[:100]
+    if not script or not clean_q:
+        return ""
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable, str(script), clean_q,
+                "--search", "hackernews,github",
+                "--quick", "--emit", "compact",
+                "--no-browser-cookies", "--no-verify-freshness",
+                "--max-per-source", "4",
+            ],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+        out = (proc.stdout or "").strip()
+        if proc.returncode == 0 and len(out) > 120:
+            out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+            return out[:2600]
+    except Exception:
+        return ""
+    return ""
 
 
 def fetch_hn_last30days(category="ai", query="", limit=6):
@@ -81,7 +129,7 @@ def fetch_hn_last30days(category="ai", query="", limit=6):
     params = urllib.parse.urlencode({
         "query": q,
         "tags": "story",
-        "numericFilters": "points>40",
+        "numericFilters": "points>35",
         "hitsPerPage": str(max(6, min(14, limit * 2))),
     })
     url = f"https://hn.algolia.com/api/v1/search_by_date?{params}"
@@ -123,7 +171,7 @@ def fetch_github_trending(category="ai", query="", limit=5):
     items = []
     for repo in (data.get("items") or [])[:limit]:
         name = str(repo.get("full_name") or "").strip()
-        desc = " ".join(str(repo.get("description") or "").split())[:130]
+        desc = " ".join(str(repo.get("description") or "").split())[:140]
         if not name:
             continue
         items.append({
@@ -136,7 +184,7 @@ def fetch_github_trending(category="ai", query="", limit=5):
 
 
 def fetch_reddit_last30days(category="ai", query="", limit=6):
-    """Fetch top-upvoted last-30-days discussions from category subreddits (JSON with RSS fallback)."""
+    """Fetch recent Reddit community posts via public Atom RSS."""
     subs = CATEGORY_SUBREDDITS.get(category, CATEGORY_SUBREDDITS["ai"])
     browser_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     items = []
@@ -156,7 +204,7 @@ def fetch_reddit_last30days(category="ai", query="", limit=6):
 
 
 def mine_youtube_audience_questions(video_urls, *, max_videos=2, max_comments_per_video=25, limit=8):
-    """Mine real recurring viewer questions and frustrations from YouTube comments (Bot 03 workflow)."""
+    """Mine real recurring viewer questions and frustrations from YouTube comments."""
     if not video_urls:
         return []
     try:
@@ -218,11 +266,9 @@ def fetch_reference_url(url):
         raise ValueError("Reference URL must not contain credentials.")
 
     host = parsed.hostname.lower() if parsed.hostname else ""
-    # Reject loopback/private IP hostnames.
     if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.startswith(("10.", "192.168.", "169.254.")):
         raise ValueError("Only public https:// URLs can be analyzed.")
 
-    # X / Twitter posts via public fxtwitter API
     x_match = re.match(r"^/([^/]+)/status/(\d+)", parsed.path)
     if host in ("x.com", "www.x.com", "twitter.com", "www.twitter.com") and x_match:
         handle, status_id = x_match.group(1), x_match.group(2)
@@ -236,12 +282,11 @@ def fetch_reference_url(url):
                     "url": raw,
                     "source": f"X (@{author})",
                     "title": text.splitlines()[0][:110],
-                    "excerpt": text[:2400],
+                    "excerpt": text[:2600],
                 }
         except Exception:
             pass
 
-    # Public web pages / blogs / GitHub pages
     try:
         body = _http_get_text(raw, timeout=10)
     except Exception as err:
@@ -256,16 +301,18 @@ def fetch_reference_url(url):
         "url": raw,
         "source": host,
         "title": title or host,
-        "excerpt": cleaned[:2400],
+        "excerpt": cleaned[:2600],
     }
 
 
-def gather_last30days_signals(*, category="ai", niche="", query="", youtube_videos=(), include_comments=True):
-    """Gather fast, multi-source last-30-days community signals in parallel (HN + GitHub + Reddit + YouTube comments)."""
+def gather_last30days_signals(*, category="ai", niche="", query="", youtube_videos=(), include_comments=True,
+                              include_last30days_cli=True):
+    """Gather fast, multi-source last-30-days community signals in parallel (last30days CLI + HN + GitHub + Reddit + YT comments)."""
     hn_items = []
     gh_items = []
     reddit_items = []
     audience_questions = []
+    last30_brief = ""
 
     yt_urls = [
         v.get("url") or (f"https://www.youtube.com/watch?v={v['id']}" if v.get("id") else "")
@@ -273,32 +320,40 @@ def gather_last30days_signals(*, category="ai", niche="", query="", youtube_vide
         if isinstance(v, dict)
     ]
     yt_urls = [u for u in yt_urls if u][:2]
+    cli_query = (query or "").strip() or (niche or "").strip() or CATEGORY_HN_QUERIES.get(category, "AI")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         f_hn = pool.submit(fetch_hn_last30days, category, query, 5)
         f_gh = pool.submit(fetch_github_trending, category, query, 4)
         f_rd = pool.submit(fetch_reddit_last30days, category, query, 4)
         f_yt = pool.submit(mine_youtube_audience_questions, yt_urls) if (include_comments and yt_urls) else None
+        f_l30 = pool.submit(run_last30days_cli, cli_query, timeout=20) if include_last30days_cli else None
 
-        try:
-            hn_items = f_hn.result(timeout=9)
-        except Exception:
-            hn_items = []
-        try:
-            gh_items = f_gh.result(timeout=9)
-        except Exception:
-            gh_items = []
-        try:
-            reddit_items = f_rd.result(timeout=9)
-        except Exception:
-            reddit_items = []
+        for fut, target in ((f_hn, "hn"), (f_gh, "gh"), (f_rd, "rd")):
+            try:
+                val = fut.result(timeout=10)
+            except Exception:
+                val = []
+            if target == "hn":
+                hn_items = val
+            elif target == "gh":
+                gh_items = val
+            else:
+                reddit_items = val
         if f_yt is not None:
             try:
                 audience_questions = f_yt.result(timeout=12)
             except Exception:
                 audience_questions = []
+        if f_l30 is not None:
+            try:
+                last30_brief = f_l30.result(timeout=22)
+            except Exception:
+                last30_brief = ""
 
     sources_used = []
+    if last30_brief:
+        sources_used.append("Last30Days CLI")
     if hn_items:
         sources_used.append("Hacker News")
     if gh_items:
@@ -312,8 +367,62 @@ def gather_last30days_signals(*, category="ai", niche="", query="", youtube_vide
 
     return {
         "sourcesUsed": sources_used,
+        "last30daysBrief": last30_brief,
         "hackerNews": hn_items,
         "github": gh_items,
         "reddit": reddit_items,
         "audienceQuestions": audience_questions,
+    }
+
+
+def gather_topic_dossier(topic, *, category="ai", source_url=""):
+    """Build a compact grounded research dossier for a specific topic so offline script CLIs never hallucinate."""
+    clean_topic = " ".join(str(topic or "").split())[:140]
+    facts = []
+    sources = []
+
+    if source_url and str(source_url).strip():
+        try:
+            ref = fetch_reference_url(source_url)
+            if ref and ref.get("excerpt"):
+                facts.append(f"[{ref['source']}] {ref['title']}: {ref['excerpt'][:1100]}")
+                sources.append(ref["url"])
+        except Exception:
+            pass
+
+    if clean_topic:
+        # Extract 2-4 sharpest keywords for targeted HN + GitHub lookup
+        stop = {"how", "why", "what", "when", "does", "the", "and", "for", "with", "that", "this", "from", "into", "your", "are", "you"}
+        tokens = [w for w in re.findall(r"[A-Za-z0-9.+-]{3,}", clean_topic) if w.lower() not in stop]
+        q = " ".join(tokens[:4]) or clean_topic[:60]
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_hn = pool.submit(fetch_hn_last30days, category, q, 4)
+            f_gh = pool.submit(fetch_github_trending, category, q, 3)
+            f_l30 = pool.submit(run_last30days_cli, q, timeout=16)
+            try:
+                for item in f_hn.result(timeout=8):
+                    facts.append(f"HN ({item['points']} pts, {item['comments']} comments): {item['title']}")
+                    if item.get("url"):
+                        sources.append(item["url"])
+            except Exception:
+                pass
+            try:
+                for item in f_gh.result(timeout=8):
+                    facts.append(f"GitHub ({item['stars']:,}★): {item['title']}")
+                    if item.get("url"):
+                        sources.append(item["url"])
+            except Exception:
+                pass
+            try:
+                brief = f_l30.result(timeout=18)
+                if brief:
+                    facts.append(f"Last30Days brief:\n{brief[:1400]}")
+            except Exception:
+                pass
+
+    return {
+        "topic": clean_topic,
+        "facts": facts[:10],
+        "sources": list(dict.fromkeys(sources))[:8],
     }

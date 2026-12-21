@@ -1,15 +1,16 @@
-"""Studio Voice Engine for 2PixelHack AI Explainer Studio.
+"""Studio Voice Engine for 2PixelHack AI Explainer Studio v3.
 
-Engine priority (high-quality local first, never robotic OS `say` unless air-gapped):
-1. VoiceStudio (https://github.com/debpalash/voicestudio) at http://localhost:3900
-   - Supports cloned voices, designed voices, OmniVoice/Chatterbox/Qwen3-TTS/Kokoro engines
-   - Uses `/v1/text-to-speech/{voice_id}/with-timestamps` (exact character/word alignment) or `/v1/audio/speech`
+Engine priority:
+1. VoiceStudio (https://github.com/debpalash/voicestudio) at http://127.0.0.1:3900
+   - Uses saved, cloned, or designed local voices via `/v1/text-to-speech/{voice_id}/with-timestamps` or `/v1/audio/speech`
 2. Built-in Local Neural Kokoro-ONNX (82M studio neural TTS running 100% locally on Apple Silicon)
 3. Edge Neural TTS (cloud backup with retries & same-language fallback)
-4. Offline OS fallback (for air-gapped unit tests only)
+4. Offline OS fallback (unit tests / air-gapped only)
 
-All audio is aligned per scene, mixed with procedural studio SFX / ambient bed, checked for
-YouTube Shorts duration limits (<= 56s), and mastered to broadcast -14 LUFS / -1.0 dBTP.
+Word-level millisecond sync:
+- Whenever VoiceStudio does not return recognized word alignment (or Kokoro generates raw WAV),
+  runs local `faster-whisper` (`tiny.en` / `small`, cached offline!) to extract true millisecond
+  word boundaries so captions, Stick-Figure acting, and chart reveals lock to every syllable!
 """
 
 import asyncio
@@ -42,10 +43,11 @@ LEGACY_VOICE_MAP = {
 VOICESTUDIO_DEFAULT_URL = os.environ.get("VOICESTUDIO_URL", "http://127.0.0.1:3900").rstrip("/")
 KOKORO_CACHE_DIR = Path(os.environ.get("PIXELHACK_KOKORO_DIR", str(Path.home() / ".cache" / "2pixelhack" / "kokoro")))
 MIN_SCENE_DURATION = 2.4
-INTER_SCENE_PAUSE = 0.20
+INTER_SCENE_PAUSE = 0.18
 FINAL_TAIL_PAUSE = 0.42
 
 _kokoro_singleton = None
+_whisper_models = {}
 
 
 def _http_json(url, *, method="GET", payload=None, timeout=4.0, headers=None):
@@ -86,13 +88,7 @@ def voicestudio_status(base_url=None):
     """Probe local VoiceStudio backend (`http://127.0.0.1:3900`) and discover saved/cloned voices."""
     url = (base_url or os.environ.get("VOICESTUDIO_URL") or VOICESTUDIO_DEFAULT_URL).rstrip("/")
     installed = _voicestudio_app_installed()
-    result = {
-        "installed": installed,
-        "running": False,
-        "url": url,
-        "engine": "",
-        "voices": [],
-    }
+    result = {"installed": installed, "running": False, "url": url, "engine": "", "voices": []}
     try:
         health, _ = _http_json(f"{url}/health", timeout=2.2)
         if isinstance(health, dict):
@@ -101,7 +97,6 @@ def voicestudio_status(base_url=None):
     except Exception:
         return result
 
-    # Discover saved/cloned/designed voices from VoiceStudio's ElevenLabs/OpenAI endpoints.
     raw_voices = []
     for endpoint in ("/v1/voices", "/v1/audio/voices"):
         try:
@@ -176,6 +171,74 @@ def _get_kokoro():
     return _kokoro_singleton
 
 
+def _get_whisper_aligner(language="en"):
+    """Load an already-cached local faster-whisper model without triggering downloads."""
+    model_name = "tiny.en" if language == "en" else "small"
+    if model_name in _whisper_models:
+        return _whisper_models[model_name]
+    try:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(model_name, device="cpu", compute_type="int8", local_files_only=True)
+        _whisper_models[model_name] = model
+        return model
+    except Exception:
+        _whisper_models[model_name] = None
+        return None
+
+
+def align_words_with_whisper(audio_path, expected_text, *, language="en", duration_sec=0.0):
+    """Extract real millisecond word timestamps using cached faster-whisper, mapping back to clean script spelling."""
+    expected_tokens = re.findall(r"\S+", str(expected_text or "").strip())
+    if not expected_tokens:
+        return []
+    model = _get_whisper_aligner(language)
+    if model is None:
+        return []
+    try:
+        segments, _ = model.transcribe(
+            str(audio_path),
+            language="hi" if language == "hi" else "en",
+            word_timestamps=True,
+            vad_filter=False,
+            beam_size=1,
+            best_of=1,
+        )
+        raw_words = []
+        for seg in segments:
+            for w in (seg.words or []):
+                tok = str(w.word or "").strip()
+                if not tok:
+                    continue
+                st = max(0.0, round(float(w.start), 3))
+                en = max(st + 0.05, round(float(w.end), 3))
+                raw_words.append({"word": tok, "start": st, "end": en})
+        if not raw_words:
+            return []
+        # If Whisper token count closely matches expected script tokens, preserve exact script punctuation/casing
+        # while keeping Whisper's exact acoustic start/end times!
+        if len(raw_words) == len(expected_tokens):
+            return [
+                {"word": exp, "start": rw["start"], "end": rw["end"]}
+                for exp, rw in zip(expected_tokens, raw_words)
+            ]
+        # Otherwise map expected tokens smoothly across the actual spoken start..end span measured by Whisper.
+        if abs(len(raw_words) - len(expected_tokens)) <= max(2, len(expected_tokens) // 4):
+            aligned = []
+            for idx, exp in enumerate(expected_tokens):
+                pos = idx * (len(raw_words) - 1) / max(1, len(expected_tokens) - 1)
+                lo = int(math.floor(pos))
+                hi = min(len(raw_words) - 1, int(math.ceil(pos)))
+                st = raw_words[lo]["start"]
+                en = raw_words[hi]["end"]
+                if aligned and st < aligned[-1]["start"]:
+                    st = aligned[-1]["end"]
+                aligned.append({"word": exp, "start": round(st, 3), "end": round(max(st + 0.06, en), 3)})
+            return aligned
+        return raw_words
+    except Exception:
+        return []
+
+
 def resolve_voice(voice_id, language="en"):
     vid = str(voice_id or "").strip()
     if vid.startswith("voicestudio:"):
@@ -224,7 +287,7 @@ def ffprobe_duration(audio_path):
 
 
 def proportional_word_timings(text, duration_sec, start_offset=0.0):
-    """Word timestamps distributed proportionally by syllable/character & punctuation weight."""
+    """Fallback word timestamps distributed proportionally by syllable/character & punctuation weight."""
     tokens = re.findall(r"\S+", str(text or "").strip())
     if not tokens or duration_sec <= 0:
         return []
@@ -284,10 +347,10 @@ def _voicestudio_scene(text, voice_spec, speed, out_mp3, base_url=None):
     encoded_voice = urllib.parse.quote(vs_voice, safe="")
     temp_wav = Path(out_mp3).with_suffix(".vs.wav")
     words = []
+    recognized = False
 
-    # 1. Try ElevenLabs-compatible /with-timestamps endpoint first (returns audio + alignment in one shot!)
     try:
-        body, _ = _http_json(
+        body, resp_headers = _http_json(
             f"{url}/v1/text-to-speech/{encoded_voice}/with-timestamps",
             method="POST",
             payload={
@@ -304,10 +367,11 @@ def _voicestudio_scene(text, voice_spec, speed, out_mp3, base_url=None):
             temp_wav.write_bytes(base64.b64decode(audio_b64))
             align = body.get("normalized_alignment") or body.get("alignment")
             words = _alignment_chars_to_words(align)
+            align_hdr = (resp_headers.get("X-OmniVoice-Alignment") or resp_headers.get("x-omnivoice-alignment") or "").lower()
+            recognized = align_hdr == "recognized"
     except Exception:
         temp_wav.unlink(missing_ok=True)
 
-    # 2. Fallback to OpenAI-compatible /v1/audio/speech endpoint
     if not temp_wav.is_file() or temp_wav.stat().st_size < 1000:
         audio_bytes, headers = _http_bytes(
             f"{url}/v1/audio/speech",
@@ -337,11 +401,15 @@ def _voicestudio_scene(text, voice_spec, speed, out_mp3, base_url=None):
     dur = ffprobe_duration(out_mp3)
     if dur <= 0:
         raise RuntimeError("VoiceStudio produced unreadable audio.")
+    if not recognized:
+        whisper_words = align_words_with_whisper(out_mp3, text, language=lang, duration_sec=dur)
+        if whisper_words:
+            words = whisper_words
     return words or proportional_word_timings(text, dur)
 
 
-def _kokoro_scene(text, voice_spec, speed, out_mp3):
-    """Synthesize one scene 100% locally via Kokoro-ONNX neural TTS."""
+def _kokoro_scene(text, voice_spec, speed, out_mp3, *, use_whisper=True):
+    """Synthesize one scene 100% locally via Kokoro-ONNX neural TTS + Whisper word alignment."""
     import soundfile as sf
 
     kokoro = _get_kokoro()
@@ -360,6 +428,10 @@ def _kokoro_scene(text, voice_spec, speed, out_mp3):
     dur = ffprobe_duration(out_mp3)
     if dur <= 0:
         raise RuntimeError("Kokoro-ONNX produced empty audio.")
+    if use_whisper:
+        whisper_words = align_words_with_whisper(out_mp3, text, language=voice_spec.get("language", "en"), duration_sec=dur)
+        if whisper_words:
+            return whisper_words
     return proportional_word_timings(text, dur)
 
 
@@ -406,7 +478,7 @@ def _edge_tts_with_retries(text, voice_spec, rate, out_mp3):
 
 
 def _offline_say_scene(text, say_voice, out_mp3):
-    """Last-resort offline fallback (only when VoiceStudio, Kokoro-ONNX, and Edge TTS are all unavailable)."""
+    """Last-resort offline fallback (only for air-gapped tests when no neural engine is available)."""
     temp_aiff = Path(out_mp3).with_suffix(".aiff")
     say_bin = shutil.which("say") if sys.platform == "darwin" else None
     if say_bin:
@@ -447,7 +519,7 @@ def _write_silence_wav(path, duration_sec, sample_rate=44100):
 
 
 def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=True, force_offline=False,
-                     voicestudio_online=None):
+                     voicestudio_online=None, use_whisper=True):
     cleaned = " ".join(str(text or "").split()) or " "
     speed = _rate_to_speed(rate)
     preferred = voice_spec.get("engine") or "voicestudio"
@@ -457,7 +529,6 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
         duration = ffprobe_duration(out_mp3)
         return {"path": str(out_mp3), "durationSec": round(duration, 3), "words": words or proportional_word_timings(cleaned, duration), "engine": "offline-fallback"}
 
-    # Build ordered attempt chain based on preference, always preferring VoiceStudio & local Kokoro over Edge/OS!
     if voicestudio_online is None:
         voicestudio_online = voicestudio_status()["running"]
 
@@ -489,7 +560,7 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
             if backend == "kokoro":
                 if not kokoro_status()["ready"]:
                     continue
-                words = _kokoro_scene(cleaned, voice_spec, speed, out_mp3)
+                words = _kokoro_scene(cleaned, voice_spec, speed, out_mp3, use_whisper=use_whisper)
                 engine = "kokoro-onnx"
                 break
             if backend == "edge":
@@ -514,10 +585,29 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
     return {"path": str(out_mp3), "durationSec": round(duration, 3), "words": words, "engine": engine}
 
 
+def synthesize_voice_preview(text, *, voice_id="voicestudio:default", language="en", rate="+5%", out_mp3=None):
+    """Generate a quick playable MP3 audio preview (returns base64 data URL + engine info) for Explainer Studio."""
+    sample = " ".join(str(text or "").split())[:260]
+    if not sample:
+        sample = "Here is how your explainer narration sounds in 2PixelHack Studio."
+    voice_spec = resolve_voice(voice_id, language)
+    out_path = Path(out_mp3) if out_mp3 else (Path("/tmp") / f"2pixelhack-preview-{os.getpid()}.mp3")
+    res = synthesize_scene(sample, voice_spec, rate, out_path, use_whisper=False)
+    audio_b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
+    if out_mp3 is None:
+        out_path.unlink(missing_ok=True)
+    return {
+        "engine": res["engine"],
+        "voiceId": voice_spec["id"],
+        "durationSec": res["durationSec"],
+        "audioDataUrl": f"data:audio/mpeg;base64,{audio_b64}",
+    }
+
+
 def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:default", language="en", speech_rate="+5%",
                                 music_path="", sound_design="studio", max_duration_sec=0.0,
                                 force_offline=False, on_progress=None):
-    """Synthesize every scene's narration, align exact timelines, mix studio SFX, and master to -14 LUFS."""
+    """Synthesize every scene's narration, align exact Whisper word timings, mix studio SFX, and master to -14 LUFS."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     parts_dir = out_dir / "voice_parts"
@@ -540,6 +630,7 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:defaul
         result = synthesize_scene(
             narration, voice_spec, speech_rate, scene_mp3,
             allow_offline_fallback=True, force_offline=force_offline, voicestudio_online=vs_online,
+            use_whisper=not force_offline,
         )
         engines_used.add(result["engine"])
 

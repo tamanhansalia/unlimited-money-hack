@@ -86,13 +86,19 @@ test('Autopilot runs AI Explainer campaigns end-to-end and schedules generated e
         assert.equal(opts.category, 'finance');
         return {
           topics: [
-            { topic: 'Why 1% Fees Cost You 24%', angle: 'Compounding fee drag', visualHook: 'Line chart' }
+            {
+              topic: 'Why 1% Fees Cost You 24%',
+              angle: 'Compounding fee drag',
+              visualHook: 'Line chart',
+              dossier: { topic: 'Why 1% Fees Cost You 24%', facts: ['1% annual fee compounds to 24% lost wealth over 30 years.'] }
+            }
           ]
         };
       },
       async generateExplainer(jobId, opts) {
         assert.equal(opts.category, 'finance');
-        assert.equal(opts.theme, 'finance-ledger');
+        assert.equal(opts.style, 'cinematic-board');
+        assert.equal(opts.researchContext.facts.length, 1);
         producedClips.push({
           id: 'exp_' + jobId.slice(0, 12),
           jobId,
@@ -130,7 +136,7 @@ test('Autopilot runs AI Explainer campaigns end-to-end and schedules generated e
       name: 'Finance AI Explainers',
       niche: 'Personal finance and compounding math',
       contentMode: 'explainer',
-      explainer: { category: 'finance', format: 'short', theme: 'finance-ledger', voiceId: 'en-us-brian', captions: 'kinetic', quality: 'looks' },
+      explainer: { category: 'finance', format: 'short', style: 'cinematic-board', theme: 'cinematic-board', voiceId: 'kokoro:am_fenrir', captions: 'kinetic', quality: 'looks' },
       videosPerRun: 1,
       language: 'en',
       provider: 'codex',

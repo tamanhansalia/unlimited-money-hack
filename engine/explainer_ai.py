@@ -1,11 +1,13 @@
-"""AI Director for original Tech, AI, Finance, and Educational explainer videos.
+"""AI Director for original Tech, AI, Finance, and Educational explainer videos (v3).
 
-Combines:
-- Last-30-Days multi-source trend research (Hacker News + Reddit + YouTube outliers + viewer comment questions)
-- Reference URL / X post analyst (paste any public link to turn it into an original animated explainer)
-- yt-script + hookscore.py: 5-hook formula generation scored deterministically
-- Humanizer (blader/humanizer): anti-AI-slop rules + spoken cadence cleaner
-- yt-package + yt-seo + yt-chapters + yt-comment with resilient fallback packaging
+Solves the topic-to-script disconnect permanently:
+1. `research_topics()` returns rich per-topic `dossier` objects (verified facts, metrics, sources,
+   viewer questions) powered by Last30Days CLI + HN + GitHub + Reddit + YouTube Comments.
+2. `generate_storyboard()` accepts the clicked topic's `research_context` (or runs an on-demand
+   `gather_topic_dossier()` for custom topics) so even offline CLIs (`codex`, `claude`) ALWAYS have
+   current grounded facts about the EXACT topic.
+3. `normalize_storyboard()` hard-locks `storyboard["topic"]` to the user's selected topic and
+   `verify_topic_alignment()` checks entity/keyword overlap—auto-retrying once if the LLM drifts.
 """
 
 import json
@@ -21,12 +23,21 @@ from skills import FORMULAS, build_chapters, classify, hook_score, pick_best_hoo
 PRESETS = json.loads(Path(__file__).with_name("explainer-presets.json").read_text(encoding="utf-8"))
 CATEGORIES = {item["id"]: item for item in PRESETS["categories"]}
 FORMATS = PRESETS["formats"]
+STYLES = {item["id"]: item for item in PRESETS.get("styles", [])}
 THEMES = PRESETS["themes"]
 PRESENTERS = {item["id"]: item for item in PRESETS.get("presenters", [])}
 SOUND_DESIGNS = {item["id"]: item for item in PRESETS.get("soundDesigns", [])}
 VISUAL_TYPES = tuple(PRESETS["visualTypes"])
 ACCENTS = ("primary", "good", "warn", "bad")
 MOODS = ("curious", "excited", "presenting", "thinking", "mindblown", "pointing", "celebrating")
+
+LEGACY_THEME_TO_STYLE = {
+    "studio-cream": "stick-figure",
+    "paper-editorial": "vox-collage",
+    "editorial-dark": "fireship-tech",
+    "terminal-tech": "fireship-tech",
+    "finance-ledger": "vox-collage",
+}
 
 DEFAULT_MOOD_BY_VISUAL = {
     "hook_hero": "excited",
@@ -39,6 +50,12 @@ DEFAULT_MOOD_BY_VISUAL = {
     "timeline_steps": "presenting",
     "quote_callout": "thinking",
     "takeaway_close": "celebrating",
+}
+
+STOPWORDS = {
+    "how", "why", "what", "when", "where", "who", "does", "did", "can", "will", "the", "and",
+    "for", "with", "that", "this", "from", "into", "your", "you", "are", "was", "were", "have",
+    "has", "about", "one", "two", "more", "than", "really", "actually", "explained", "video",
 }
 
 HUMANIZER_RULES = (
@@ -58,11 +75,22 @@ _AI_SLOP_REPLACEMENTS = (
     (re.compile(r"\bgame[- ]changer\b", re.I), "major shift"),
     (re.compile(r"\btestament to\b", re.I), "proof of"),
     (re.compile(r"\btapestry of\b", re.I), "mix of"),
-    (re.compile(r"\brevolutioniz(?:e|es|ed|ing)\b", re.I), "reshap\\g<0>"[0:0] + "changing"),
+    (re.compile(r"\brevolutioniz(?:e|es|ed|ing)\b", re.I), "changing"),
     (re.compile(r"\butiliz(?:e|es|ed|ing)\b", re.I), "using"),
     (re.compile(r"\bseamlessly\b", re.I), "smoothly"),
     (re.compile(r"\s*—\s*", re.I), ", "),
 )
+
+
+def resolve_style_id(style_or_theme, category="ai"):
+    """Resolve any modern style ID or legacy theme ID cleanly into one of the 6 YouTube production styles."""
+    raw = str(style_or_theme or "").strip().lower()
+    if raw in STYLES:
+        return raw
+    if raw in LEGACY_THEME_TO_STYLE:
+        return LEGACY_THEME_TO_STYLE[raw]
+    cat = CATEGORIES.get(category, CATEGORIES["ai"])
+    return cat.get("defaultStyle", "stick-figure")
 
 
 def humanize_spoken_text(text):
@@ -99,7 +127,7 @@ def _language_rule(language):
             "numbers, metrics, and chart legends short, clean English so typography looks sharp."
         )
     return (
-        "Write spoken narration in crisp, high-signal conversational English (Fireship / Vox / Johnny Harris style). "
+        "Write spoken narration in crisp, high-signal conversational English (Vox / Fireship / Casually Explained style). "
         "Zero corporate fluff, zero 'Hey guys welcome back', zero filler."
     )
 
@@ -108,9 +136,45 @@ def _formula_menu():
     return "; ".join(f"{item['name']} ({item['shape']})" for item in FORMULAS[:12])
 
 
+def extract_topic_keywords(topic):
+    """Return meaningful lowercase content keywords from a topic title for alignment verification."""
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]{1,}", str(topic or ""))
+    keys = []
+    seen = set()
+    for tok in tokens:
+        low = tok.lower()
+        if low in STOPWORDS or len(low) < 3:
+            continue
+        if low not in seen:
+            seen.add(low)
+            keys.append(low)
+    return keys
+
+
+def verify_topic_alignment(topic, scenes):
+    """Verify the generated script actually stays on the user's selected topic (prevents off-topic hallucination)."""
+    keywords = extract_topic_keywords(topic)
+    if not keywords:
+        return {"ok": True, "score": 1.0, "matched": [], "missing": []}
+    corpus = " ".join(
+        f"{s.get('headline', '')} {s.get('subtext', '')} {s.get('narration', '')} {s.get('kicker', '')}"
+        for s in (scenes or [])
+    ).lower()
+    matched = [k for k in keywords if k in corpus or (len(k) >= 5 and k[:5] in corpus)]
+    missing = [k for k in keywords if k not in matched]
+    ratio = len(matched) / max(1, len(keywords))
+    # Require at least 1 strong keyword hit (and >= 34% of topic keywords when >= 3 keywords exist)
+    ok = (len(matched) >= 1 and (len(keywords) <= 2 or ratio >= 0.34))
+    return {"ok": ok, "score": round(ratio, 2), "matched": matched, "missing": missing}
+
+
 def research_topics(provider, *, category="ai", niche="", language="en", fmt="short", count=5,
                     use_youtube=True, use_last30days=True):
-    """Discover breakout Tech/AI/Finance explainer topics using Last30Days (HN + Reddit) + YouTube outliers + viewer comments."""
+    """Discover breakout Tech/AI/Finance explainer topics grounded in Last30Days + HN + GitHub + YouTube comments.
+
+    Each returned suggestion includes a rich `dossier` (verified facts, real numbers, sources, viewer questions)
+    so clicking a topic passes full context directly into scriptwriting without losing facts.
+    """
     cat = CATEGORIES.get(category, CATEGORIES["ai"])
     fmt_spec = FORMATS.get(fmt, FORMATS["short"])
     topic_niche = _clean_text(niche, 100) or cat["niche"]
@@ -147,7 +211,10 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
             outliers = []
             raw_yt_videos = []
 
-    social_signals = {"sourcesUsed": [], "hackerNews": [], "reddit": [], "audienceQuestions": []}
+    social_signals = {
+        "sourcesUsed": [], "last30daysBrief": "", "hackerNews": [],
+        "github": [], "reddit": [], "audienceQuestions": [],
+    }
     if use_last30days:
         try:
             social_signals = explainer_research.gather_last30days_signals(
@@ -156,33 +223,35 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
                 query="",
                 youtube_videos=raw_yt_videos,
                 include_comments=use_youtube,
+                include_last30days_cli=True,
             )
         except Exception:
-            social_signals = {"sourcesUsed": [], "hackerNews": [], "reddit": [], "audienceQuestions": []}
+            pass
 
     prompt = (
-        "You are a viral YouTube & social trend scout combining /last30days community research (Reddit, Hacker News, "
-        "YouTube outliers, and real viewer comment questions) with yt-viral strategy for original animated motion-graphics "
-        "explainers hosted by an animated Explainer Guy.\n\n"
+        "You are a viral YouTube & social trend scout combining /last30days community research (Last30Days brief, "
+        "Hacker News, GitHub Trending, Reddit, YouTube outliers, and real viewer comment questions) with yt-viral "
+        "strategy for original animated explainer videos.\n\n"
         f"Category: {cat['label']}\n"
         f"Niche: {topic_niche}\n"
         f"USER SELECTED TARGET FORMAT: {fmt_spec['id']} ({fmt_spec['label']} · {fmt_spec['hint']})\n"
-        "IMPORTANT: Design ALL ideas specifically to shine in the user's selected format above "
-        "(especially fast, scroll-stopping 35–50s visual stories if `short` or `quick`!).\n"
+        "IMPORTANT: Every single idea MUST be grounded in a REAL recent signal from the LAST 30 DAYS SIGNALS below "
+        "(name the exact project, company, study, controversy, or viewer question!) and include 3–5 concrete `keyFacts` "
+        "copied/distilled directly from those signals so the downstream scriptwriter has exact facts to build on!\n"
         f"{_language_rule(language)}\n"
         f"{HUMANIZER_RULES}\n\n"
-        f"Return EXACTLY {count} distinct, high-retention explainer video ideas grounded in the real last-30-days "
-        "signals and audience questions below whenever relevant. Each idea MUST shine with animated charts, "
-        "comparisons, flow diagrams, dot-matrix counters, or code terminals.\n"
-        "Never copy any title verbatim.\n"
+        f"Return EXACTLY {count} distinct, high-retention explainer ideas tailored for `{fmt_spec['id']}`.\n"
         f"Available hook formulas: {_formula_menu()}.\n\n"
         "Respond with valid JSON ONLY matching:\n"
-        '{"topics": [{"topic": "concise topic title (<= 80 chars)", "angle": "the surprising insight or worked example", '
-        '"hook": "a 9-18 word human spoken opening hook with concrete stakes", '
-        '"visualHook": "what living animated chart/diagram/visual makes frame 1 stop the scroll", '
-        '"sourceSignal": "e.g. Reddit + HN trend, YouTube comment question, or Outlier trend", '
+        '{"topics": [{"topic": "specific concrete topic title (<= 80 chars)", '
+        '"angle": "the surprising insight or mechanism", '
+        '"hook": "9-18 word human spoken opening hook with concrete stakes", '
+        '"visualHook": "the signature animated visual metaphor for frame 1", '
+        '"sourceSignal": "e.g. Hacker News + GitHub, Last30Days, YouTube Comments", '
+        '"keyFacts": ["concrete fact/number 1 from signals", "concrete fact 2", "concrete fact 3"], '
+        '"sources": ["source name or URL"], '
         f'"recommendedFormat": "{fmt_spec["id"]}", "formula": "hook formula name"}}]\n\n'
-        f"LAST 30 DAYS SIGNALS:\n{json.dumps({'youtubeOutliers': outliers, 'sharedPattern': shared_pattern, 'hackerNews': social_signals['hackerNews'], 'reddit': social_signals['reddit'], 'viewerQuestions': social_signals['audienceQuestions']}, ensure_ascii=False)}"
+        f"LAST 30 DAYS SIGNALS:\n{json.dumps({'last30daysBrief': social_signals.get('last30daysBrief', '')[:2000], 'youtubeOutliers': outliers, 'sharedPattern': shared_pattern, 'hackerNews': social_signals.get('hackerNews', []), 'github': social_signals.get('github', []), 'reddit': social_signals.get('reddit', []), 'viewerQuestions': social_signals.get('audienceQuestions', [])}, ensure_ascii=False)}"
     )
     raw = clip_ai.ask(provider, prompt, timeout=180)
     items = raw.get("topics") if isinstance(raw, dict) else raw
@@ -198,17 +267,28 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
             continue
         hook_text = humanize_spoken_text(_clean_text(entry.get("hook"), 220))
         scored = hook_score(hook_text) if hook_text else None
+        key_facts = [_clean_text(f, 220) for f in (entry.get("keyFacts") or []) if _clean_text(f, 220)][:6]
+        sources = [_clean_text(s, 180) for s in (entry.get("sources") or []) if _clean_text(s, 180)][:4]
+        angle = _clean_text(entry.get("angle"), 220)
+        visual_hook = _clean_text(entry.get("visualHook"), 180)
         suggestions.append({
             "topic": topic_text,
-            "angle": _clean_text(entry.get("angle"), 220),
+            "angle": angle,
             "hook": hook_text,
             "hookScore": scored["verdict"] if scored else 0,
             "hookBand": scored["band"] if scored else "WEAK",
-            "visualHook": _clean_text(entry.get("visualHook"), 180),
+            "visualHook": visual_hook,
             "sourceSignal": _clean_text(entry.get("sourceSignal") or "", 48),
-            # Always respect the user's selected format instead of silently mutating Shorts into Long.
             "recommendedFormat": fmt_spec["id"],
             "formula": _clean_text(entry.get("formula") or (scored["formula"] if scored else ""), 48),
+            "dossier": {
+                "topic": topic_text,
+                "angle": angle,
+                "visualHook": visual_hook,
+                "facts": key_facts or ([angle] if angle else []),
+                "sources": sources,
+                "viewerQuestions": [q["question"] for q in (social_signals.get("audienceQuestions") or [])[:3]],
+            },
         })
     if not suggestions:
         raise ValueError("No valid topic suggestions were returned.")
@@ -247,17 +327,13 @@ def _normalize_scene_data(visual_type, data, headline, subtext):
             bars.append({"label": label, "value": max(0.1, val), "display": display, "highlight": bool(bar.get("highlight"))})
         if len(bars) < 2:
             bars = [
-                {"label": "Old", "value": 28, "display": "28%", "highlight": False},
+                {"label": "Before", "value": 28, "display": "28%", "highlight": False},
                 {"label": "Average", "value": 54, "display": "54%", "highlight": False},
-                {"label": "New", "value": 92, "display": "92%", "highlight": True},
+                {"label": "After", "value": 92, "display": "92%", "highlight": True},
             ]
         if not any(b["highlight"] for b in bars):
             max(bars, key=lambda b: b["value"])["highlight"] = True
-        return {
-            "bars": bars,
-            "unit": _clean_text(d.get("unit") or "", 20),
-            "source": _clean_text(d.get("source") or "", 64),
-        }
+        return {"bars": bars, "unit": _clean_text(d.get("unit") or "", 20), "source": _clean_text(d.get("source") or "", 64)}
     if visual_type == "line_chart":
         raw_pts = d.get("points") if isinstance(d.get("points"), list) else []
         points = []
@@ -372,7 +448,6 @@ def _trim_narration_words(text, max_words):
     words = re.findall(r"\S+", str(text or "").strip())
     if len(words) <= max_words:
         return " ".join(words)
-    # Try cutting at a clean sentence boundary first
     candidate = " ".join(words[:max_words])
     sent = re.search(r"^(.+[.!?])(?:\s+[^.!?]*)?$", candidate)
     if sent and len(re.findall(r"\S+", sent.group(1))) >= max(6, max_words // 2):
@@ -380,16 +455,20 @@ def _trim_narration_words(text, max_words):
     return candidate.rstrip(",;:-") + "."
 
 
-def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", language="en",
-                         voice_id="", presenter="explainer-guy", sound_design="studio"):
-    """Validate, humanize, and enforce format budgets on an AI-generated or user-edited storyboard."""
+def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", style="", language="en",
+                         voice_id="", presenter="explainer-guy", sound_design="studio", render_mode="fast"):
+    """Validate, humanize, lock topic strictly, and enforce format budgets."""
     cat = CATEGORIES.get(category, CATEGORIES["ai"])
     fmt_spec = FORMATS.get(fmt, FORMATS["short"])
-    theme_id = theme if theme in THEMES else cat["defaultTheme"]
+    style_id = resolve_style_id(style or theme or raw.get("style") or raw.get("theme"), category=cat["id"])
     presenter_id = presenter if presenter in PRESENTERS else "explainer-guy"
     sound_id = sound_design if sound_design in SOUND_DESIGNS else "studio"
+    mode_id = "director" if render_mode == "director" else "fast"
     if not isinstance(raw, dict):
         raise ValueError("Storyboard must be a JSON object.")
+
+    # HARD LOCK: Always prefer the explicit user-selected topic over whatever the LLM emitted.
+    locked_topic = _clean_text(topic, 140) or _clean_text(raw.get("topic"), 140) or "Explainer"
 
     hook_candidates = raw.get("hookOptions") if isinstance(raw.get("hookOptions"), list) else []
     raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
@@ -403,15 +482,14 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", la
     winning_hook = hook_result["winner"]
 
     user_edited = bool(raw.get("userEdited"))
-    max_scenes = int(fmt_spec.get("maxScenes", 8)) if not user_edited else 20
+    max_scenes = int(fmt_spec.get("maxScenes", 7)) if not user_edited else 20
 
-    # If the AI returned too many scenes for a Short/Quick format, keep the hook + middle beats + closing takeaway!
     filtered_raw = [entry for entry in raw_scenes if isinstance(entry, dict) and _clean_text(entry.get("narration"), 600)]
     if len(filtered_raw) > max_scenes:
         filtered_raw = [*filtered_raw[:max_scenes - 1], filtered_raw[-1]]
 
     scenes = []
-    max_words_per_scene = int(fmt_spec.get("wordsPerScene", [14, 24])[1]) + 6
+    max_words_per_scene = int(fmt_spec.get("wordsPerScene", [12, 20])[1]) + 6
     for idx, entry in enumerate(filtered_raw):
         narration = humanize_spoken_text(_clean_text(entry.get("narration"), 500))
         if not narration:
@@ -429,7 +507,7 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", la
                 vtype = "takeaway_close"
             else:
                 vtype = "stat_counter"
-        headline = _clean_text(entry.get("headline") or topic, 66)
+        headline = _clean_text(entry.get("headline") or locked_topic, 66)
         subtext = _clean_text(entry.get("subtext") or "", 100)
         kicker = _clean_text(entry.get("kicker") or entry.get("chapter") or cat["label"], 32)
         chapter = _clean_text(entry.get("chapter") or kicker, 42)
@@ -437,12 +515,14 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", la
         mood = str(entry.get("mood") or "").strip().lower()
         if mood not in MOODS:
             mood = DEFAULT_MOOD_BY_VISUAL.get(vtype, "presenting")
+        visual_cue = _clean_text(entry.get("visualCue") or entry.get("metaphor") or subtext or headline, 110)
         ticker = _clean_text(entry.get("ticker") or entry.get("promptBar") or subtext or headline, 76)
         scenes.append({
             "id": f"scene_{len(scenes) + 1:02d}",
             "chapter": chapter,
             "visualType": vtype,
             "mood": mood,
+            "visualCue": visual_cue,
             "narration": narration,
             "kicker": kicker,
             "headline": headline,
@@ -455,7 +535,6 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", la
     if len(scenes) < 2:
         raise ValueError("Storyboard needs at least 2 valid scenes.")
 
-    # Enforce Shorts total word budget so vertical Shorts NEVER run past 60s.
     max_total_words = int(fmt_spec.get("maxWords") or 500)
     if not user_edited and fmt_spec["id"] in ("short", "quick"):
         total_now = sum(len(re.findall(r"\S+", s["narration"])) for s in scenes)
@@ -467,114 +546,162 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", la
     total_words = sum(len(re.findall(r"\S+", s["narration"])) for s in scenes)
     wps = 2.85 if fmt_spec["id"] in ("short", "quick") else 2.55
     est_seconds = round(total_words / wps, 1)
+    alignment = verify_topic_alignment(locked_topic, scenes)
 
     return {
-        "topic": _clean_text(raw.get("topic") or topic, 140),
+        "topic": locked_topic,
         "category": cat["id"],
         "niche": _clean_text(raw.get("niche") or cat["niche"], 100),
         "format": fmt_spec["id"],
-        "theme": theme_id,
+        "style": style_id,
+        "theme": style_id,
+        "renderMode": mode_id,
         "presenter": presenter_id,
         "soundDesign": sound_id,
         "language": "hi" if language == "hi" else "en",
         "voiceId": voice_id or ("kokoro:hm_omega" if language == "hi" else "voicestudio:default"),
         "hookScore": winning_hook,
         "hookCandidates": hook_result["ranked"][:5],
+        "topicAlignment": alignment,
         "estimatedDurationSec": est_seconds,
         "wordCount": total_words,
         "scenes": scenes,
     }
 
 
-def generate_storyboard(provider, topic, *, category="ai", fmt="short", theme="", language="en", notes="",
-                        voice_id="", niche="", presenter="explainer-guy", sound_design="studio", source_url=""):
-    """Generate a retention-engineered, humanized script + 5 scored hooks + living motion-graphics scene plan."""
+def _format_dossier_block(dossier):
+    if not isinstance(dossier, dict):
+        return ""
+    lines = []
+    if dossier.get("angle"):
+        lines.append(f"Core Angle: {dossier['angle']}")
+    if dossier.get("visualHook"):
+        lines.append(f"Signature Visual Metaphor: {dossier['visualHook']}")
+    facts = [str(f).strip() for f in (dossier.get("facts") or []) if str(f).strip()]
+    if facts:
+        lines.append("Grounded Facts & Signals (USE THESE — DO NOT CHANGE TOPIC):")
+        for f in facts[:8]:
+            lines.append(f"- {f[:380]}")
+    qs = [str(q).strip() for q in (dossier.get("viewerQuestions") or []) if str(q).strip()]
+    if qs:
+        lines.append("Real Viewer Questions:")
+        for q in qs[:3]:
+            lines.append(f"- {q[:180]}")
+    sources = [str(s).strip() for s in (dossier.get("sources") or []) if str(s).strip()]
+    if sources:
+        lines.append("Sources: " + ", ".join(sources[:5]))
+    return "\n".join(lines)
+
+
+def generate_storyboard(provider, topic, *, category="ai", fmt="short", theme="", style="", language="en", notes="",
+                        voice_id="", niche="", presenter="explainer-guy", sound_design="studio", source_url="",
+                        research_context=None, render_mode="fast", auto_research=True):
+    """Generate a topic-locked, research-grounded, humanized script + 5 hooks + scene plan."""
     cat = CATEGORIES.get(category, CATEGORIES["ai"])
     fmt_spec = FORMATS.get(fmt, FORMATS["short"])
-    theme_id = theme if theme in THEMES else cat["defaultTheme"]
+    style_id = resolve_style_id(style or theme, category=cat["id"])
+    style_spec = STYLES.get(style_id, STYLES["stick-figure"])
     min_s, max_s = fmt_spec["minScenes"], fmt_spec["maxScenes"]
     min_w, max_w = fmt_spec["wordsPerScene"]
     extra_notes = _clean_text(notes, 600)
+    clean_topic = _clean_text(topic, 200)
 
-    url_context = ""
-    if source_url and str(source_url).strip():
+    # Carry through the clicked topic's Last30Days dossier, OR fetch a fresh dossier on-demand for custom topics!
+    dossier = research_context if isinstance(research_context, dict) else {}
+    has_facts = bool(dossier.get("facts"))
+    if auto_research and (not has_facts or (source_url and str(source_url).strip())):
         try:
-            ref = explainer_research.fetch_reference_url(source_url)
-            if ref and ref.get("excerpt"):
-                url_context = (
-                    f"REFERENCE SOURCE ({ref['source']} — {ref['title']}):\n"
-                    f"{ref['excerpt'][:1800]}\n"
-                    "Distill the strongest concrete numbers, system steps, and surprising insights from this source "
-                    "into an original explainer without copying verbatim.\n\n"
-                )
+            fetched = explainer_research.gather_topic_dossier(clean_topic, category=cat["id"], source_url=source_url)
+            merged_facts = [*(dossier.get("facts") or []), *(fetched.get("facts") or [])]
+            merged_sources = [*(dossier.get("sources") or []), *(fetched.get("sources") or [])]
+            dossier = {
+                **dossier,
+                "topic": clean_topic or fetched.get("topic") or dossier.get("topic", ""),
+                "facts": list(dict.fromkeys(merged_facts))[:10],
+                "sources": list(dict.fromkeys(merged_sources))[:6],
+            }
         except Exception:
-            url_context = ""
+            pass
 
+    dossier_block = _format_dossier_block(dossier)
     is_short = fmt_spec["id"] in ("short", "quick")
     short_pacing_rule = (
         f"CRITICAL SHORTS RULE: This is a {fmt_spec['width']}×{fmt_spec['height']} VERTICAL SHORT! "
         f"Keep total spoken words strictly between {min_s * min_w} and {fmt_spec.get('maxWords', 140)} words "
-        f"(<= {fmt_spec.get('maxSeconds', 55)} seconds total). Every beat must hit FAST (5–8 seconds per scene) "
-        "and be completely understandable visually even on mute!\n"
+        f"(<= {fmt_spec.get('maxSeconds', 55)} seconds total). Every beat hits FAST (5–8s per scene) and reads clearly on mute.\n"
         if is_short else
-        f"This is a widescreen 16:9 YouTube explainer (~{fmt_spec['targetSeconds']}s, {min_s}–{max_s} scenes) "
-        "grouped under 3–6 clear chapter labels.\n"
+        f"This is a widescreen 16:9 YouTube explainer (~{fmt_spec['targetSeconds']}s, {min_s}–{max_s} scenes).\n"
     )
 
-    prompt = (
-        "You are an elite viral motion-graphics explainer director combining yt-script, Humanizer anti-AI writing, "
-        "and modern studio animation (Kurzgesagt / Vox / Fireship / CoolerWave living UI motion design) hosted by "
-        "an animated Explainer Guy character.\n\n"
-        f"TOPIC: {_clean_text(topic, 200)}\n"
+    base_prompt = (
+        "You are an elite YouTube explainer director combining yt-script, Humanizer anti-AI writing, "
+        f"and the '{style_spec['label']}' style ({style_spec['reference']}).\n\n"
+        f"LOCKED TOPIC (NON-NEGOTIABLE — EVERY SCENE MUST BE ABOUT THIS EXACT TOPIC): {clean_topic}\n"
         f"CATEGORY: {cat['label']} ({_clean_text(niche, 100) or cat['niche']})\n"
+        f"VISUAL PRODUCTION STYLE: {style_spec['label']} — {style_spec['hint']}\n"
         f"FORMAT: {fmt_spec['label']} ({fmt_spec['width']}×{fmt_spec['height']}, target ~{fmt_spec['targetSeconds']}s, "
         f"EXACTLY {min_s} to {max_s} scenes, {min_w}–{max_w} spoken words per scene)\n"
         f"{short_pacing_rule}"
         f"{_language_rule(language)}\n"
         f"{HUMANIZER_RULES}\n"
-        + (f"CREATOR NOTES: {extra_notes}\n" if extra_notes else "")
-        + url_context
-        + "\nSTRICT VISUAL & STORY RULES:\n"
-        "1. Write FIVE distinct spoken opening hooks in `hookOptions` using different hook formulas "
-        f"({_formula_menu()}). Each hook MUST be 9–18 words, address 'you' early, include a concrete number/name/stake, "
-        "and open a sharp curiosity gap without answering itself.\n"
-        "2. Anchor the explainer in ONE concrete worked example, real numbers, or crisp mechanism — zero generic fluff.\n"
+        + (f"\nCREATOR NOTES: {extra_notes}\n" if extra_notes else "")
+        + (f"\nVERIFIED RESEARCH DOSSIER:\n{dossier_block}\n" if dossier_block else "")
+        + "\nSTRICT RULES:\n"
+        "1. NEVER drift to a different subject or generic textbook example! Every hook, headline, number, and scene MUST "
+        "directly explain the LOCKED TOPIC above using the VERIFIED RESEARCH DOSSIER facts whenever supplied.\n"
+        "2. Write FIVE distinct spoken opening hooks in `hookOptions` using different hook formulas "
+        f"({_formula_menu()}). Each hook MUST be 9–18 words, explicitly name the LOCKED TOPIC's subject/entity, "
+        "address 'you' early, include concrete stakes, and open a curiosity gap without answering itself.\n"
         "3. On-screen text MUST complement narration — NEVER copy the spoken sentence word for word! Keep `headline` <= 6 words.\n"
-        "4. NEVER repeat the same `visualType` in adjacent scenes! First scene MUST be `hook_hero`; last scene MUST be `takeaway_close`.\n"
-        "5. Give every scene an expressive `mood` for our animated Explainer Guy: "
-        "`curious | excited | presenting | thinking | mindblown | pointing | celebrating`, plus a punchy `ticker` "
-        "(a short 4–9 word live studio command/insight line shown in the animated status bar).\n"
-        "6. Never invent fake citations; label illustrative math clearly.\n\n"
-        "ALLOWED `visualType` values and their required `data` objects:\n"
+        "4. NEVER repeat the same `visualType` in adjacent scenes! Scene 1 = `hook_hero`, last scene = `takeaway_close`.\n"
+        "5. Include a concrete `visualCue` per scene describing the exact animated visual metaphor or prop to draw "
+        "(e.g. 'stick figure pointing at rising red cost curve', 'torn newspaper cutout of Nvidia chip with yellow highlight').\n"
+        "6. Give every scene an expressive `mood`: `curious | excited | presenting | thinking | mindblown | pointing | celebrating`.\n\n"
+        "ALLOWED `visualType` values and required `data` objects:\n"
         '- "hook_hero": {"highlight": "1-3 punchy words", "badge": "CATEGORY TAG", "metric": "short stat e.g. 10× or $4.2B"}\n'
         '- "stat_counter": {"value": "94%", "unit": "of teams", "label": "short context", "delta": "+3.4× YoY", "deltaTone": "good|bad|warn", "caption": "footnote"}\n'
-        '- "bar_chart": {"bars": [{"label": "A", "value": 24, "display": "24%", "highlight": false}, ... (3-4 bars)], "unit": "%", "source": "Illustrative model"}\n'
-        '- "line_chart": {"points": [{"label": "2022", "value": 12, "display": "$12B"}, ... (4-5 points)], "callout": "5× jump", "source": "Trend"}\n'
+        '- "bar_chart": {"bars": [{"label": "A", "value": 24, "display": "24%", "highlight": false}, ... (3-4 bars)], "unit": "%", "source": "Source"}\n'
+        '- "line_chart": {"points": [{"label": "2022", "value": 12, "display": "$12B"}, ... (4-5 points)], "callout": "5× jump", "source": "Source"}\n'
         '- "comparison_split": {"left": {"title": "Old Way", "badge": "TRAP", "tone": "bad", "points": ["short pt 1", "short pt 2"]}, "right": {"title": "New Way", "badge": "EDGE", "tone": "good", "points": ["short pt 1", "short pt 2"]}}\n'
         '- "process_flow": {"steps": [{"tag": "01", "title": "Step", "detail": "<= 7 words"}, ... (3 steps)]}\n'
         '- "code_terminal": {"filename": "agent.ts", "language": "ts", "lines": ["line 1", "line 2", ... (3-5 short lines)], "highlightLine": 2}\n'
         '- "timeline_steps": {"events": [{"date": "Day 1", "title": "Short title", "detail": "<= 7 words"}, ... (3 events)]}\n'
-        '- "quote_callout": {"quote": "crisp insight sentence", "highlight": "key phrase inside quote", "attribution": "Source or principle"}\n'
+        '- "quote_callout": {"quote": "crisp insight sentence", "highlight": "key phrase inside quote", "attribution": "Source"}\n'
         '- "takeaway_close": {"takeaway": "one memorable rule in <= 10 words", "cta": "single focused ask"}\n\n'
         "Respond with valid JSON ONLY:\n"
-        '{"topic": "...", "hookOptions": ["hook 1", "hook 2", "hook 3", "hook 4", "hook 5"], '
-        '"scenes": [{"chapter": "...", "visualType": "...", "mood": "excited|pointing|thinking|mindblown|presenting|curious|celebrating", '
-        '"kicker": "2-3 words", "headline": "<= 6 words", "subtext": "<= 10 words", "ticker": "live prompt/insight bar line", '
+        '{"topic": "EXACT LOCKED TOPIC", "hookOptions": ["hook 1", "hook 2", "hook 3", "hook 4", "hook 5"], '
+        '"scenes": [{"chapter": "...", "visualType": "...", "mood": "...", "visualCue": "concrete visual metaphor", '
+        '"kicker": "2-3 words", "headline": "<= 6 words", "subtext": "<= 10 words", "ticker": "short live status line", '
         '"accent": "primary|good|warn|bad", "narration": "human spoken script for this scene", "data": {...}}]}'
     )
-    raw = clip_ai.ask(provider, prompt, timeout=240)
-    return normalize_storyboard(
-        raw, topic=topic, category=category, fmt=fmt, theme=theme_id,
-        language=language, voice_id=voice_id, presenter=presenter, sound_design=sound_design,
-    )
+
+    best_sb = None
+    correction = ""
+    for attempt in range(2):
+        raw = clip_ai.ask(provider, base_prompt + correction, timeout=240)
+        sb = normalize_storyboard(
+            raw, topic=clean_topic, category=category, fmt=fmt, style=style_id,
+            language=language, voice_id=voice_id, presenter=presenter,
+            sound_design=sound_design, render_mode=render_mode,
+        )
+        sb["researchDossier"] = dossier
+        if sb["topicAlignment"]["ok"] or attempt == 1:
+            return sb
+        best_sb = sb
+        missing = ", ".join(sb["topicAlignment"]["missing"][:5])
+        correction = (
+            f"\n\nCORRECTION REQUIRED: Your previous draft drifted OFF-TOPIC! "
+            f"You MUST write strictly about '{clean_topic}' and explicitly cover these missing topic terms: {missing}. "
+            "Do NOT substitute any unrelated generic example."
+        )
+    return best_sb
 
 
 def fallback_package(storyboard, *, timed_scenes=None, total_duration=0.0):
-    """Deterministic local fallback package if all AI packaging CLIs fail — ensures no rendered audio is wasted."""
+    """Deterministic local fallback package if all AI packaging CLIs fail."""
     topic = storyboard.get("topic") or "Explainer"
     scenes = timed_scenes or storyboard.get("scenes") or []
     opening = scenes[0]["narration"] if scenes else topic
-    full_speech = " ".join(s.get("narration", "") for s in scenes)
     cat_label = CATEGORIES.get(storyboard.get("category", "ai"), {}).get("label", "EXPLAINED")
     chapter_info = build_chapters(
         [{"title": s.get("chapter") or s.get("kicker"), "startSec": s.get("startSec", idx * 10)}

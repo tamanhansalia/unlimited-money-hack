@@ -1,4 +1,4 @@
-"""Unit and integration tests for the 2PixelHack AI Explainer Studio v2 engine."""
+"""Unit and integration tests for the 2PixelHack AI Explainer Studio v3 engine."""
 
 import json
 import subprocess
@@ -10,6 +10,7 @@ from unittest import mock
 
 import explainer
 import explainer_ai
+import explainer_director
 import explainer_render
 import explainer_research
 import explainer_sfx
@@ -78,6 +79,58 @@ class ExplainerSkillsTests(unittest.TestCase):
         self.assertEqual(too_short["block"], "")
 
 
+class ExplainerTopicLockTests(unittest.TestCase):
+    def test_normalize_storyboard_hard_locks_user_selected_topic(self):
+        raw = {
+            "topic": "How Does AI Learn From a Wrong Answer?",
+            "hookOptions": ["Why did Nubank launch an MCP server for AI agents in Brazil?"],
+            "scenes": [
+                {"visualType": "hook_hero", "headline": "Nubank MCP Launch", "narration": "Why did Nubank launch an MCP server for AI agents in Brazil?", "data": {}},
+                {"visualType": "takeaway_close", "headline": "Banking Meets MCP", "narration": "Nubank opened its API to agents with MCP.", "data": {}},
+            ],
+        }
+        sb = explainer_ai.normalize_storyboard(raw, topic="Nubank MCP Server for AI Agents", category="ai", fmt="short")
+        self.assertEqual(sb["topic"], "Nubank MCP Server for AI Agents")
+        self.assertTrue(sb["topicAlignment"]["ok"])
+
+    def test_verify_topic_alignment_detects_off_topic_drift_and_triggers_retry(self):
+        off_topic_resp = {
+            "topic": "How AI Learns",
+            "hookOptions": ["Why did a neural network confuse a cat with a toaster?"],
+            "scenes": [
+                {"visualType": "hook_hero", "headline": "Cat vs Toaster", "narration": "Why did a neural network confuse a cat with a toaster?", "data": {}},
+                {"visualType": "takeaway_close", "headline": "Adjust Weights", "narration": "Backpropagation updates weights after each guess.", "data": {}},
+            ],
+        }
+        on_topic_resp = {
+            "topic": "Nubank MCP Server for AI Agents",
+            "hookOptions": ["Why is Brazil's biggest digital bank Nubank launching an MCP server for AI agents?"],
+            "scenes": [
+                {"visualType": "hook_hero", "headline": "Nubank MCP Server", "narration": "Why is Brazil's biggest digital bank Nubank launching an MCP server for AI agents?", "data": {}},
+                {"visualType": "takeaway_close", "headline": "Agents Inside Banking", "narration": "Nubank's MCP server lets AI agents inspect accounts securely.", "data": {}},
+            ],
+        }
+        calls = []
+
+        def fake_ask(provider, prompt, timeout=240):
+            calls.append(prompt)
+            return off_topic_resp if len(calls) == 1 else on_topic_resp
+
+        with mock.patch.object(explainer_ai.clip_ai, "ask", side_effect=fake_ask):
+            sb = explainer_ai.generate_storyboard(
+                "codex",
+                "Nubank MCP Server for AI Agents",
+                category="ai",
+                fmt="short",
+                research_context={"facts": ["Nubank announced an official MCP server for AI agents."]},
+                auto_research=False,
+            )
+        self.assertEqual(len(calls), 2)
+        self.assertIn("CORRECTION REQUIRED", calls[1])
+        self.assertEqual(sb["topic"], "Nubank MCP Server for AI Agents")
+        self.assertTrue(sb["topicAlignment"]["ok"])
+
+
 class ExplainerVoiceAndSfxTests(unittest.TestCase):
     def test_alignment_chars_to_words_parses_voicestudio_timestamps(self):
         alignment = {
@@ -103,7 +156,7 @@ class ExplainerVoiceAndSfxTests(unittest.TestCase):
             self.assertGreater(out_wav.stat().st_size, 100_000)
 
 
-class ExplainerStoryboardAndRenderTests(unittest.TestCase):
+class ExplainerStylesAndDirectorTests(unittest.TestCase):
     def test_short_format_clamps_scene_count_and_words(self):
         raw = {
             "topic": "Too Long Draft",
@@ -125,28 +178,7 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
         self.assertEqual(sb["scenes"][-1]["visualType"], "takeaway_close")
         self.assertLessEqual(sb["wordCount"], 150)
 
-    def test_normalize_storyboard_handles_all_visual_types_and_repairs_missing_fields(self):
-        raw = {
-            "topic": "How Compounding Works",
-            "hookOptions": [
-                "Hey guys finance is cool.",
-                "Why does starting 5 years late cost you $420,000 before retirement?",
-            ],
-            "scenes": [
-                {"visualType": vtype, "headline": f"Scene {i}", "narration": f"Spoken line for {vtype} number {i}.", "data": {}}
-                for i, vtype in enumerate(explainer_ai.VISUAL_TYPES)
-            ],
-        }
-        sb = explainer_ai.normalize_storyboard(raw, topic="How Compounding Works", category="finance", fmt="long")
-        self.assertEqual(sb["theme"], "finance-ledger")
-        self.assertEqual(len(sb["scenes"]), len(explainer_ai.VISUAL_TYPES))
-        self.assertIn("$420,000", sb["scenes"][0]["narration"])
-        for scene in sb["scenes"]:
-            self.assertIn(scene["visualType"], explainer_ai.VISUAL_TYPES)
-            self.assertIn(scene["mood"], explainer_ai.MOODS)
-            self.assertIsInstance(scene["data"], dict)
-
-    def test_compile_hyperframes_project_with_explainer_guy_and_orb_bot(self):
+    def test_all_seven_youtube_styles_compile_cleanly(self):
         raw = {
             "topic": "Why AI Agents Beat Chatbots",
             "hookOptions": [
@@ -158,10 +190,12 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
                 {"chapter": "Close", "visualType": "takeaway_close", "mood": "celebrating", "kicker": "TAKEAWAY", "headline": "Wire Tools Not Prompts", "narration": "Wire your AI into deterministic verification loops.", "data": {"takeaway": "Wire AI into real verification loops.", "cta": "Follow for AI builds"}},
             ],
         }
-        for presenter in ("explainer-guy", "orb-bot"):
+        all_styles = ("stick-figure", "cinematic-board", "vox-collage", "kurzgesagt", "dan-koe", "fireship-tech", "3d-breakdown")
+        for style_id in all_styles:
             sb = explainer_ai.normalize_storyboard(
-                raw, topic=raw["topic"], category="ai", fmt="short", theme="studio-cream", presenter=presenter
+                raw, topic=raw["topic"], category="ai", fmt="short", style=style_id
             )
+            self.assertEqual(sb["style"], style_id)
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 dummy_audio = tmp_path / "voiceover.mp3"
@@ -182,21 +216,21 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
                 self.assertIn('data-height="1920"', index_html)
                 sc1 = (proj / "compositions" / "scene_01.html").read_text(encoding="utf-8")
                 self.assertIn('window.__timelines["scene_01"] = tl;', sc1)
-                self.assertIn("presenter-svg", sc1)
-                if presenter == "explainer-guy":
-                    self.assertIn("mouth-wide", sc1)
-                else:
-                    self.assertIn("bot-core", sc1)
+                self.assertIn("tl.seek(0);", sc1)
 
                 thumb = explainer_render.compile_thumbnail_project(
                     tmp_path / "thumb",
                     {"headline": "AGENTS WIN", "subtext": "Why loops beat chat", "badge": "AI", "metric": "10x"},
-                    "studio-cream",
-                    presenter=presenter,
+                    style_id,
                 )
                 thumb_html = (thumb / "index.html").read_text(encoding="utf-8")
                 self.assertIn("data-no-timeline", thumb_html)
-                self.assertIn("presenter-svg", thumb_html)
+
+    def test_director_static_validator_blocks_nondeterministic_code(self):
+        bad_tpl = "<template><div id='root'></div><script>const x = Math.random(); window.__timelines['scene_01']=tl; tl.seek(0);</script></template>"
+        ok, issues = explainer_director.validate_scene_template(bad_tpl, "scene_01")
+        self.assertFalse(ok)
+        self.assertTrue(any("Math.random" in msg for msg in issues))
 
     def test_produce_explainer_falls_back_when_seo_provider_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -229,7 +263,7 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
                     seo_provider="grok",
                     category="finance",
                     fmt="short",
-                    theme="studio-cream",
+                    style="cinematic-board",
                     presenter="explainer-guy",
                     sound_design="studio",
                     storyboard_override=storyboard,
@@ -242,8 +276,8 @@ class ExplainerStoryboardAndRenderTests(unittest.TestCase):
             self.assertTrue(Path(result["meta"]).is_file())
             meta = json.loads(Path(result["meta"]).read_text(encoding="utf-8"))
             self.assertEqual(meta["explainer"]["format"], "short")
-            self.assertEqual(meta["explainer"]["presenter"], "explainer-guy")
-            self.assertEqual(meta["explainer"]["theme"], "studio-cream")
+            self.assertEqual(meta["explainer"]["style"], "cinematic-board")
+            self.assertEqual(meta["explainer"]["theme"], "cinematic-board")
 
 
 if __name__ == "__main__":

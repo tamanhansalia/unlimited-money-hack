@@ -785,7 +785,15 @@ function createEditor(path) {
   const expCategory = select('ap-exp-cat', [['ai', 'AI & Agents'], ['tech', 'Tech & Software'], ['finance', 'Finance & Markets'], ['explainer', 'General Explainer']]);
   const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (35–55s)'], ['quick', 'Quick · 9:16 (20–32s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
   const expPresenter = select('ap-exp-host', [['explainer-guy', 'Explainer Guy (Animated Host)'], ['orb-bot', 'Studio Bot (Mascot)'], ['none', 'Pure Motion']]);
-  const expTheme = select('ap-exp-theme', [['studio-cream', 'Studio Cream'], ['editorial-dark', 'Neo Cobalt Dark'], ['terminal-tech', 'Terminal Tech'], ['finance-ledger', 'Finance Ledger'], ['paper-editorial', 'Paper Editorial']]);
+  const expTheme = select('ap-exp-theme', [
+    ['stick-figure', 'Stick-Figure Explainer'],
+    ['cinematic-board', 'Cinematic Evidence Wall (MagnatesMedia)'],
+    ['vox-collage', 'Vox / Johnny Harris Collage'],
+    ['kurzgesagt', 'Kurzgesagt Vector'],
+    ['dan-koe', 'Dan Koe Line-Art'],
+    ['fireship-tech', 'Fireship Kinetic Tech'],
+    ['3d-breakdown', '3D Isometric Breakdown']
+  ]);
   const expVoice = select('ap-exp-voice', [
     ['voicestudio:default', 'VoiceStudio · Active / Cloned (Auto)'],
     ['kokoro:am_michael', 'Michael · Studio Narrator (Local Neural)'],
@@ -1074,8 +1082,10 @@ function createEditor(path) {
     const exp = draft.explainer || {};
     expCategory.value = exp.category || 'ai';
     expFormat.value = exp.format || 'short';
+    const legacyStyleMap = { 'studio-cream': 'stick-figure', 'paper-editorial': 'vox-collage', 'editorial-dark': 'fireship-tech', 'terminal-tech': 'fireship-tech', 'finance-ledger': 'cinematic-board' };
+    const mappedStyle = legacyStyleMap[exp.style || exp.theme] || exp.style || exp.theme || 'stick-figure';
     expPresenter.value = exp.presenter || 'explainer-guy';
-    expTheme.value = exp.theme || 'studio-cream';
+    expTheme.value = mappedStyle;
     expVoice.value = exp.voiceId || 'voicestudio:default';
     expCaptions.value = exp.captions || 'kinetic';
     expQuality.value = exp.quality || 'looks';
@@ -1172,8 +1182,8 @@ function createEditor(path) {
       contentMode: isExp ? 'explainer' : 'clipper',
       ...(isExp && {
         explainer: {
-          category: expCategory.value, format: expFormat.value, theme: expTheme.value,
-          presenter: expPresenter.value, soundDesign: 'studio',
+          category: expCategory.value, format: expFormat.value, style: expTheme.value, theme: expTheme.value,
+          renderMode: 'fast', presenter: expPresenter.value, soundDesign: 'studio',
           voiceId: expVoice.value, captions: expCaptions.value, quality: expQuality.value
         }
       }),

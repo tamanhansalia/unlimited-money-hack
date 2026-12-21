@@ -81,6 +81,10 @@
         "to": "engine/explainer_render.py"
       },
       {
+        "from": "../engine/explainer_director.py",
+        "to": "engine/explainer_director.py"
+      },
+      {
         "from": "../engine/explainer_research.py",
         "to": "engine/explainer_research.py"
       },

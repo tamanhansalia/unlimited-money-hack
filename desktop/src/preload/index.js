@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('studio', {
   explainerResearchTopics: options => invoke('explainerResearchTopics', options),
   explainerDraftScript: options => invoke('explainerDraftScript', options),
   explainerGenerate: (jobId, options) => invoke('explainerGenerate', jobId, options),
+  explainerPreviewVoice: options => invoke('explainerPreviewVoice', options),
   explainerOpenProject: projectDir => invoke('explainerOpenProject', projectDir),
   explainerLaunchVoiceStudio: () => invoke('explainerLaunchVoiceStudio'),
   cancelGeneration: id => invoke('cancelGeneration', id),

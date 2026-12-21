@@ -358,7 +358,7 @@ function registerJob(request) {
   return job;
 }
 
-export function startExplainerJob({ topic, category, format, theme, presenter, soundDesign, language, voiceId, captions, quality, notes, sourceUrl, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
+export function startExplainerJob({ topic, category, format, style, theme, renderMode, presenter, soundDesign, language, voiceId, captions, quality, notes, sourceUrl, researchContext, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
   const cleanTopic = String(topic || storyboard?.topic || '').trim();
   const cleanUrl = String(sourceUrl || '').trim();
   if (!cleanTopic && !cleanUrl) {
@@ -366,11 +366,14 @@ export function startExplainerJob({ topic, category, format, theme, presenter, s
     return null;
   }
   const id = crypto.randomUUID().replaceAll('-', '');
+  const chosenStyle = style || theme || '';
   const payload = {
-    topic: cleanTopic || 'Article Breakdown', category: category || 'ai', format: format || 'short', theme: theme || '',
+    topic: cleanTopic || 'Article Breakdown', category: category || 'ai', format: format || 'short',
+    style: chosenStyle, theme: chosenStyle, renderMode: renderMode === 'director' ? 'director' : 'fast',
     presenter: presenter || 'explainer-guy', soundDesign: soundDesign || 'studio',
     language: language || 'en', voiceId: voiceId || '', captions: captions || 'kinetic', quality: quality || 'looks',
     notes: notes || '', sourceUrl: cleanUrl, niche: niche || '', provider, seoProvider: seoProvider || provider,
+    ...(researchContext && { researchContext }),
     ...(storyboard && { storyboard })
   };
   const label = cleanTopic || cleanUrl;

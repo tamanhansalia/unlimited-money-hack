@@ -159,10 +159,18 @@ function checkProfile(input, presets, previous) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid autopilot profile.');
   const contentMode = input.contentMode === 'explainer' ? 'explainer' : 'clipper';
   const explainerInput = input.explainer && typeof input.explainer === 'object' ? input.explainer : {};
+  const allowedStyles = [
+    'stick-figure', 'cinematic-board', 'vox-collage', 'kurzgesagt', 'dan-koe', 'fireship-tech', '3d-breakdown',
+    'studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'
+  ];
+  const rawStyle = explainerInput.style || explainerInput.theme || '';
+  const chosenStyle = allowedStyles.includes(rawStyle) ? rawStyle : '';
   const explainer = contentMode === 'explainer' ? {
     category: ['tech', 'ai', 'finance', 'explainer'].includes(explainerInput.category) ? explainerInput.category : 'ai',
     format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'short',
-    theme: ['studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'].includes(explainerInput.theme) ? explainerInput.theme : '',
+    style: chosenStyle,
+    theme: chosenStyle,
+    renderMode: explainerInput.renderMode === 'director' ? 'director' : 'fast',
     presenter: ['explainer-guy', 'orb-bot', 'none'].includes(explainerInput.presenter) ? explainerInput.presenter : 'explainer-guy',
     soundDesign: ['studio', 'sfx-only', 'voice-only'].includes(explainerInput.soundDesign) ? explainerInput.soundDesign : 'studio',
     voiceId: typeof explainerInput.voiceId === 'string' ? explainerInput.voiceId.slice(0, 96) : '',
@@ -924,10 +932,13 @@ function createAutomation({
           await generateExplainer(jobId, {
             topic: pick.topic,
             notes: [pick.angle, pick.visualHook ? `Visual: ${pick.visualHook}` : ''].filter(Boolean).join('\n'),
+            ...(pick.dossier && { researchContext: pick.dossier }),
             category: exp.category || 'ai',
             niche: profile.niche,
             format: exp.format || 'short',
-            theme: exp.theme || '',
+            style: exp.style || exp.theme || '',
+            theme: exp.style || exp.theme || '',
+            renderMode: exp.renderMode === 'director' ? 'director' : 'fast',
             presenter: exp.presenter || 'explainer-guy',
             soundDesign: exp.soundDesign || 'studio',
             language: expLang,

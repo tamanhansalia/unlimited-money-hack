@@ -61,7 +61,7 @@ export const FRAMING_CHOICES = [
 export function blankProfile() {
   return {
     id: '', name: '', niche: '', contentMode: 'clipper', channels: [], keywords: [],
-    explainer: { category: 'ai', format: 'short', theme: 'studio-cream', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+    explainer: { category: 'ai', format: 'short', style: 'stick-figure', theme: 'stick-figure', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
     videosPerRun: 2, minMinutes: 5, maxMinutes: 240, maxAgeDays: 60, ranking: 'outliers', creativeCommons: false,
     clips: 'auto', length: 'auto', subtitles: 'karaoke', layout: 'auto', language: 'hi',
     provider: '', seoProvider: '', hook: true,
@@ -83,14 +83,14 @@ export const hindiStandUpPreset = {
 export const aiTechExplainerPreset = {
   name: 'AI & Tech Explainers', niche: 'AI agents, LLMs, developer tools and software systems',
   contentMode: 'explainer',
-  explainer: { category: 'ai', format: 'short', theme: 'studio-cream', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+  explainer: { category: 'ai', format: 'short', style: 'stick-figure', theme: 'stick-figure', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
   videosPerRun: 2, language: 'en', repeatHours: 24
 };
 
 export const financeExplainerPreset = {
   name: 'Finance & Markets Explainers', niche: 'Personal finance, investing math, macroeconomics and business breakdowns',
   contentMode: 'explainer',
-  explainer: { category: 'finance', format: 'short', theme: 'finance-ledger', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+  explainer: { category: 'finance', format: 'short', style: 'cinematic-board', theme: 'cinematic-board', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
   videosPerRun: 2, language: 'en', repeatHours: 24
 };
 
