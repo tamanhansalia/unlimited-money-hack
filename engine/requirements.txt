@@ -11,3 +11,5 @@ edge-tts>=7.0.0
 youtube-comment-downloader>=0.1.76
 kokoro-onnx>=0.4.9
 soundfile>=0.12
+pillow>=10.0.0
+skia-python>=130.0

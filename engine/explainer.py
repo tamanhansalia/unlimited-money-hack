@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 import explainer_ai
+import explainer_cinematic
 import explainer_director
 import explainer_render
 import explainer_research
@@ -166,46 +167,69 @@ def produce_explainer(
                     storyboard, timed_scenes=timing["scenes"], total_duration=timing["totalDurationSec"]
                 )
 
-        # 4. Compile Full-Bleed Style Engine OR AI Motion Director Bespoke Scenes + HyperFrames Check
-        print("Explainer stage: compile", flush=True)
+        # 4 & 5. Render via Native Moh4696/cinematic-skill Skia Engine (for `cinematic-board` in Fast mode)
+        # OR compile & render via HyperFrames (7 styles / AI Motion Director)
+        use_native_cinematic = (
+            storyboard["style"] == "cinematic-board"
+            and chosen_mode == "fast"
+            and explainer_cinematic.is_available()
+            and not force_offline_tts
+        )
         director_info = None
-        if chosen_mode == "director":
-            print(f"Running AI Motion Director ({storyboard['style']}) with {provider}...", flush=True)
-            director_info = explainer_director.direct_bespoke_scenes(
-                provider, project_dir, storyboard, timing, caption_style=captions,
-                on_progress=lambda msg: print(msg, flush=True),
-            )
-            print(director_info["note"], flush=True)
-        else:
-            print(f"Compiling full-bleed '{storyboard['style']}' motion scenes...", flush=True)
-            explainer_render.compile_hyperframes_project(project_dir, storyboard, timing, caption_style=captions)
-
-        check_res = explainer_render.check_project(project_dir)
-        check_summary = check_res.get("report") or {}
-        if check_res["exitCode"] != 0:
-            print(f"HyperFrames check reported notes (exit {check_res['exitCode']}); proceeding to render.", flush=True)
-        else:
-            print("HyperFrames check passed cleanly.", flush=True)
-
-        # 5. Render MP4 & 1280×720 Style-Matched Thumbnail
-        print("Explainer stage: render", flush=True)
-        print(f"Rendering explainer video ({fmt_spec['width']}×{fmt_spec['height']}, {storyboard['style']}, {quality})...", flush=True)
+        check_res = {"exitCode": 0, "report": {"ok": True, "engine": "cinematic-skill-skia"}}
+        check_summary = check_res["report"]
         temp_mp4 = work_dir / f"{clip_id}.mp4"
-        explainer_render.render_project(project_dir, temp_mp4, quality=quality, fps=fmt_spec["fps"])
-
         thumb_png_path = None
-        try:
-            thumb_proj = explainer_render.compile_thumbnail_project(
-                project_dir / "thumbnail",
-                packaged.get("thumbnail") or {},
-                storyboard["style"],
-                presenter=storyboard.get("presenter", presenter),
+
+        if use_native_cinematic:
+            print("Explainer stage: compile", flush=True)
+            print("Building native Moh4696/cinematic-skill continuous-camera Skia scene...", flush=True)
+            print("Explainer stage: render", flush=True)
+            cin_look = "slate" if storyboard["category"] == "tech" else "wall"
+            print(f"Rendering continuous-camera Skia film ({fmt_spec['width']}×{fmt_spec['height']}, look={cin_look}, {quality})...", flush=True)
+            candidate_thumb = work_dir / f"{clip_id}_thumb.png"
+            explainer_cinematic.render_cinematic_project(
+                project_dir, storyboard, timing, temp_mp4,
+                caption_style=captions, quality=quality, look=cin_look, thumb_png=candidate_thumb,
             )
-            rendered_thumb = explainer_render.render_thumbnail(thumb_proj, work_dir / f"{clip_id}_thumb.png")
-            if rendered_thumb and rendered_thumb.is_file():
-                thumb_png_path = rendered_thumb
-        except Exception as thumb_err:
-            print(f"Thumbnail render skipped: {thumb_err}", flush=True)
+            if candidate_thumb.is_file():
+                thumb_png_path = candidate_thumb
+        else:
+            print("Explainer stage: compile", flush=True)
+            if chosen_mode == "director":
+                print(f"Running AI Motion Director ({storyboard['style']}) with {provider}...", flush=True)
+                director_info = explainer_director.direct_bespoke_scenes(
+                    provider, project_dir, storyboard, timing, caption_style=captions,
+                    on_progress=lambda msg: print(msg, flush=True),
+                )
+                print(director_info["note"], flush=True)
+            else:
+                print(f"Compiling full-bleed '{storyboard['style']}' motion scenes...", flush=True)
+                explainer_render.compile_hyperframes_project(project_dir, storyboard, timing, caption_style=captions)
+
+            check_res = explainer_render.check_project(project_dir)
+            check_summary = check_res.get("report") or {}
+            if check_res["exitCode"] != 0:
+                print(f"HyperFrames check reported notes (exit {check_res['exitCode']}); proceeding to render.", flush=True)
+            else:
+                print("HyperFrames check passed cleanly.", flush=True)
+
+            print("Explainer stage: render", flush=True)
+            print(f"Rendering explainer video ({fmt_spec['width']}×{fmt_spec['height']}, {storyboard['style']}, {quality})...", flush=True)
+            explainer_render.render_project(project_dir, temp_mp4, quality=quality, fps=fmt_spec["fps"])
+
+            try:
+                thumb_proj = explainer_render.compile_thumbnail_project(
+                    project_dir / "thumbnail",
+                    packaged.get("thumbnail") or {},
+                    storyboard["style"],
+                    presenter=storyboard.get("presenter", presenter),
+                )
+                rendered_thumb = explainer_render.render_thumbnail(thumb_proj, work_dir / f"{clip_id}_thumb.png")
+                if rendered_thumb and rendered_thumb.is_file():
+                    thumb_png_path = rendered_thumb
+            except Exception as thumb_err:
+                print(f"Thumbnail render skipped: {thumb_err}", flush=True)
 
         # 6. Atomic install into Library ready/
         actual_dur = explainer_tts.ffprobe_duration(temp_mp4) or timing["totalDurationSec"]

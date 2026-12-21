@@ -85,6 +85,10 @@
         "to": "engine/explainer_director.py"
       },
       {
+        "from": "../engine/explainer_cinematic.py",
+        "to": "engine/explainer_cinematic.py"
+      },
+      {
         "from": "../engine/explainer_research.py",
         "to": "engine/explainer_research.py"
       },
