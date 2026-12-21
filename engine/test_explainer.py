@@ -112,7 +112,7 @@ class ExplainerTopicLockTests(unittest.TestCase):
         }
         calls = []
 
-        def fake_ask(provider, prompt, timeout=240):
+        def fake_ask(provider, prompt, timeout=240, **kwargs):
             calls.append(prompt)
             return off_topic_resp if len(calls) == 1 else on_topic_resp
 
@@ -163,22 +163,22 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
             "hookOptions": ["Why did 6 tiny AI bots replace a $15,000 agency in 30 days?"],
             "scenes": [
                 {
-                    "visualType": "hook_hero" if i == 0 else ("takeaway_close" if i == 11 else "stat_counter"),
+                    "visualType": "hook_hero" if i == 0 else ("takeaway_close" if i == 15 else "stat_counter"),
                     "headline": f"Beat {i}",
-                    "narration": " ".join([f"word{j}" for j in range(30)]),
+                    "narration": " ".join([f"word{j}" for j in range(36)]),
                     "data": {},
                 }
-                for i in range(12)
+                for i in range(16)
             ],
         }
         sb = explainer_ai.normalize_storyboard(raw, topic="Too Long Draft", category="ai", fmt="short")
         self.assertEqual(sb["format"], "short")
-        self.assertLessEqual(len(sb["scenes"]), 7)
+        self.assertLessEqual(len(sb["scenes"]), 12)
         self.assertEqual(sb["scenes"][0]["visualType"], "hook_hero")
         self.assertEqual(sb["scenes"][-1]["visualType"], "takeaway_close")
-        self.assertLessEqual(sb["wordCount"], 150)
+        self.assertLessEqual(sb["wordCount"], 275)
 
-    def test_all_seven_youtube_styles_compile_cleanly(self):
+    def test_all_nine_youtube_styles_compile_cleanly(self):
         raw = {
             "topic": "Why AI Agents Beat Chatbots",
             "hookOptions": [
@@ -190,7 +190,7 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
                 {"chapter": "Close", "visualType": "takeaway_close", "mood": "celebrating", "kicker": "TAKEAWAY", "headline": "Wire Tools Not Prompts", "narration": "Wire your AI into deterministic verification loops.", "data": {"takeaway": "Wire AI into real verification loops.", "cta": "Follow for AI builds"}},
             ],
         }
-        all_styles = ("stick-figure", "cinematic-board", "vox-collage", "kurzgesagt", "dan-koe", "fireship-tech", "3d-breakdown")
+        all_styles = ("editorial-reel", "zach-3d", "stick-figure", "cinematic-board", "vox-collage", "kurzgesagt", "dan-koe", "fireship-tech", "3d-breakdown")
         for style_id in all_styles:
             sb = explainer_ai.normalize_storyboard(
                 raw, topic=raw["topic"], category="ai", fmt="short", style=style_id

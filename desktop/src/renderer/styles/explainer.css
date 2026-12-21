@@ -257,6 +257,15 @@
   .exp-sty-cb-circle { padding: 2px 9px; border-radius: 999px; border: 2px solid; font-family: var(--font-mono); font-size: 12px; font-weight: 900; }
 
   .exp-sty-vox-strip { position: relative; padding: 12px 22px; box-shadow: 4px 5px 0 rgba(20,33,61,0.18); transform: rotate(-2deg); }
+  .exp-sty-thumb--er { gap: 10px; }
+  .exp-sty-er-pie { width: 42px; height: 42px; border-radius: 50%; flex-shrink: 0; }
+  .exp-sty-er-hl { padding: 3px 8px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px; font-weight: 900; }
+
+  .exp-sty-thumb--z3d { flex-direction: column; gap: 4px; }
+  .exp-sty-z3d-ring { position: absolute; width: 52px; height: 52px; border-radius: 50%; border: 2px solid; opacity: 0.72; }
+  .exp-sty-z3d-orb { width: 26px; height: 26px; border-radius: 50%; box-shadow: inset -5px -4px 0 rgba(10,16,32,0.45); }
+  .exp-sty-z3d-cap { position: relative; z-index: 2; font-family: var(--font-display); font-size: 11px; font-weight: 900; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.85); }
+
   .exp-sty-vox-pin { position: absolute; top: 4px; left: 50%; margin-left: -4px; width: 8px; height: 8px; border-radius: 50%; }
   .exp-sty-vox-hl { padding: 2px 8px; font-family: var(--font-mono); font-size: 12px; font-weight: 900; }
 

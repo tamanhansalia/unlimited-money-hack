@@ -43,7 +43,7 @@ LEGACY_STYLE_MAP = {
     "finance-ledger": "vox-collage",
 }
 
-MOTION_BLUR_STYLES = {"stick-figure", "cinematic-board", "fireship-tech", "3d-breakdown"}
+MOTION_BLUR_STYLES = {"editorial-reel", "zach-3d", "stick-figure", "cinematic-board", "fireship-tech", "3d-breakdown"}
 
 
 def _esc(value):
@@ -172,8 +172,8 @@ def _chunk_captions(words, scene_start, style_id, caption_style):
     """Group Whisper millisecond words into tight punchy caption cues matched to the style."""
     if caption_style == "off" or not words:
         return []
-    per_chunk = 2 if (caption_style == "kinetic" and style_id in ("stick-figure", "fireship-tech")) else (
-        4 if style_id == "dan-koe" else 3
+    per_chunk = 2 if (caption_style == "kinetic" and style_id in ("stick-figure", "fireship-tech", "zach-3d")) else (
+        5 if style_id == "editorial-reel" else (4 if style_id == "dan-koe" else 3)
     )
     chunks = []
     idx = 0
@@ -205,7 +205,13 @@ def _caption_dom_and_js(sid, style_id, caption_style, words, scene_start, dur, t
 
     cap_html = f'<div id="{sid}-cap-layer" class="cap-layer cap-{style_id}" data-layout-ignore></div>'
     chunks_js = _js(chunks)
-    if style_id == "stick-figure":
+    if style_id == "editorial-reel":
+        accent_hi = "#FFFFFF"
+        base_col = "rgba(255,255,255,0.88)"
+    elif style_id == "zach-3d":
+        accent_hi = "#FFE047"
+        base_col = "#FFFFFF"
+    elif style_id == "stick-figure":
         accent_hi = "#FFE047"
         base_col = "#FFFFFF"
     elif style_id == "cinematic-board":
@@ -2450,6 +2456,167 @@ def _build_3d_breakdown_scene(sid, scene, index, total, theme, fmt_spec, caption
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# STYLE 8: EDITORIAL STORY REEL (DfiUf4-sfTR — Zero Chrome, Full-Bleed Beige/Dark Cuts)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, caption_style, presenter):
+    """Full-bleed modern editorial story reel (warm beige #E4DFD3 giant pie/article sweeps + dark #0D0E12 studio visuals)."""
+    w, h = fmt_spec["width"], fmt_spec["height"]
+    is_short = h > w
+    dur = max(1.5, float(scene.get("durationSec") or 5.5))
+    scene_start = float(scene.get("startSec") or 0.0)
+    vtype = scene.get("visualType") or "hook_hero"
+    headline = _esc(scene.get("headline") or "")
+    subtext = _esc(scene.get("subtext") or "")
+    words = scene.get("words") or []
+    data = scene.get("data") or {}
+    cap_html, cap_js = _caption_dom_and_js(sid, "editorial-reel", caption_style, words, scene_start, dur, theme, is_short)
+
+    is_dark = vtype in ("hook_hero", "code_terminal", "process_flow", "takeaway_close")
+    bg_hex = "#0D0E12" if is_dark else "#E4DFD3"
+    fg_hex = "#F5F3EE" if is_dark else "#17191E"
+    muted_hex = "rgba(245,243,238,0.68)" if is_dark else "rgba(23,25,30,0.62)"
+
+    # Build clean full-bleed center stage with ZERO header pills or step boxes
+    if vtype == "quote_callout":
+        quote_txt = _esc(data.get("quote") or scene.get("narration") or headline)
+        hl_txt = _esc(data.get("highlight") or headline)
+        attr = _esc(data.get("attribution") or subtext or "REPORT")
+        stage_html = f"""
+  <div class="er-paper" id="{sid}-stage">
+    <div class="er-paper-meta">{attr}</div>
+    <h1 class="er-paper-head">{headline}</h1>
+    <div class="er-paper-body">
+      <p class="er-paper-copy">{quote_txt}</p>
+      <div class="er-hl-wrap"><span class="er-hl-bar" id="{sid}-hl"></span><span class="er-hl-txt">{hl_txt}</span></div>
+    </div>
+  </div>"""
+    elif vtype in ("stat_counter", "bar_chart", "line_chart"):
+        raw_val = str(data.get("value") or (data.get("bars") or [{}])[-1].get("display") or (data.get("points") or [{}])[-1].get("display") or "84%")
+        num_match = re.search(r"(\d+(?:\.\d+)?)", raw_val)
+        pct = min(96.0, max(12.0, float(num_match.group(1)) if num_match else 74.0))
+        if "%" not in raw_val:
+            pct = 76.0
+        circum = 2 * math.pi * 210
+        dash_len = circum * (pct / 100.0)
+        stage_html = f"""
+  <div class="er-pie-stage" id="{sid}-stage">
+    <svg class="er-pie-svg" viewBox="0 0 640 640" width="{620 if is_short else 520}" height="{620 if is_short else 520}">
+      <circle cx="320" cy="320" r="210" fill="none" stroke="#1D2430" stroke-width="195"/>
+      <circle id="{sid}-slice" cx="320" cy="320" r="210" fill="none" stroke="#F06A00" stroke-width="195"
+              stroke-dasharray="{dash_len:.1f} {circum:.1f}" stroke-dashoffset="{dash_len:.1f}" transform="rotate(-90 320 320)"/>
+    </svg>
+    <div class="er-pie-caption">
+      <div class="er-big-num">{_esc(raw_val)}</div>
+      <div class="er-big-lbl">{headline}</div>
+      {f'<div class="er-big-sub">{subtext}</div>' if subtext else ''}
+    </div>
+  </div>"""
+    else:
+        # Stepped bold Swiss typography around an animated orange/electric geometric focal emblem
+        words_h = (scene.get("headline") or "THE SHIFT").split()
+        mid = max(1, len(words_h) // 2)
+        top_line = _esc(" ".join(words_h[:mid]))
+        bot_line = _esc(" ".join(words_h[mid:]) or subtext)
+        stage_html = f"""
+  <div class="er-step-stage" id="{sid}-stage">
+    <div class="er-step-top">{top_line}</div>
+    <div class="er-emblem" id="{sid}-emblem">
+      <svg viewBox="0 0 180 180" width="170" height="170">
+        <defs><linearGradient id="{sid}-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F06A00"/><stop offset="100%" stop-color="#FF9A3D"/></linearGradient></defs>
+        <rect x="24" y="24" width="132" height="132" rx="34" fill="url(#{sid}-g)"/>
+        <path d="M58 96 L84 62 L94 86 L122 86 L96 120 L86 96 Z" fill="#FFFFFF"/>
+      </svg>
+    </div>
+    <div class="er-step-bot">{bot_line}</div>
+    {f'<div class="er-step-sub">{subtext}</div>' if subtext and bot_line != subtext else ''}
+  </div>"""
+
+    return f"""<template>
+<div id="root" data-composition-id="{sid}" data-width="{w}" data-height="{h}">
+  <div class="er-bg"></div>
+  {stage_html}
+  {cap_html}
+</div>
+<style>
+  #root {{
+    position: relative; width: {w}px; height: {h}px; overflow: hidden;
+    background: {bg_hex}; color: {fg_hex};
+    font-family: 'Inter', -apple-system, sans-serif;
+  }}
+  .er-bg {{
+    position: absolute; inset: 0;
+    background: {"radial-gradient(circle at 50% 44%, rgba(240,106,0,0.16) 0%, rgba(13,14,18,0) 64%)" if is_dark else "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.45) 0%, rgba(228,223,211,0) 68%)"};
+  }}
+  .er-paper {{
+    position: absolute; inset: {240 if is_short else 120}px {84 if is_short else 180}px {320 if is_short else 160}px;
+    background: #F6F3EC; color: #16181D; padding: 64px 58px; border-radius: 10px;
+    box-shadow: 0 36px 90px rgba(0,0,0,0.18); display: flex; flex-direction: column; justify-content: center; gap: 28px;
+  }}
+  .er-paper-meta {{ font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #F06A00; }}
+  .er-paper-head {{ margin: 0; font-size: {64 if is_short else 56}px; font-weight: 900; line-height: 1.04; letter-spacing: -0.03em; }}
+  .er-paper-copy {{ margin: 0 0 24px; font-size: {32 if is_short else 28}px; line-height: 1.44; color: #363B45; font-weight: 500; }}
+  .er-hl-wrap {{ position: relative; display: inline-block; padding: 10px 18px; align-self: flex-start; }}
+  .er-hl-bar {{ position: absolute; inset: 0; background: #F06A00; transform-origin: left center; transform: scaleX(0); border-radius: 4px; }}
+  .er-hl-txt {{ position: relative; z-index: 2; color: #FFFFFF; font-size: {38 if is_short else 32}px; font-weight: 800; letter-spacing: -0.02em; }}
+  .er-pie-stage {{
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 44px; padding: 120px 72px 240px;
+  }}
+  .er-pie-caption {{ text-align: center; display: flex; flex-direction: column; gap: 14px; max-width: 880px; }}
+  .er-big-num {{ font-size: {116 if is_short else 96}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.95; color: #F06A00; }}
+  .er-big-lbl {{ font-size: {56 if is_short else 48}px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.08; color: {fg_hex}; }}
+  .er-big-sub {{ font-size: {30 if is_short else 26}px; font-weight: 600; color: {muted_hex}; }}
+  .er-step-stage {{
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; padding: 120px 84px 240px; text-align: center;
+  }}
+  .er-step-top, .er-step-bot {{
+    font-size: {92 if is_short else 84}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.98; color: {fg_hex};
+  }}
+  .er-step-sub {{ font-size: {32 if is_short else 28}px; font-weight: 600; color: {muted_hex}; max-width: 820px; }}
+  .er-emblem {{ filter: drop-shadow(0 22px 44px rgba(240,106,0,0.34)); }}
+  .cap-layer.cap-editorial-reel {{
+    position: absolute; left: 72px; right: 72px; bottom: {170 if is_short else 54}px;
+    display: flex; justify-content: center; pointer-events: none; z-index: 12;
+  }}
+  .cap-layer.cap-editorial-reel .cap-line {{
+    position: absolute; bottom: 0; display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 9px;
+    padding: 10px 22px; border-radius: 8px; background: rgba(20,22,26,0.68); backdrop-filter: blur(8px);
+    font-size: {30 if is_short else 26}px; font-weight: 600; letter-spacing: -0.01em; color: rgba(255,255,255,0.92);
+  }}
+  .cap-layer.cap-editorial-reel .cap-word {{ display: inline-block; }}
+</style>
+<script>
+  const root = document.currentScript.closest('[data-composition-id]');
+  const tl = gsap.timeline({{ paused: true }});
+  const stage = root.querySelector('#{sid}-stage');
+  const hl = root.querySelector('#{sid}-hl');
+  const slice = root.querySelector('#{sid}-slice');
+  const emblem = root.querySelector('#{sid}-emblem');
+  if (stage) {{
+    tl.fromTo(stage, {{ opacity: 0, scale: 0.94, y: 24 }}, {{ opacity: 1, scale: 1, y: 0, duration: 0.42, ease: 'power3.out' }}, 0);
+    tl.to(stage, {{ scale: 1.03, duration: {dur:.3f}, ease: 'none' }}, 0);
+  }}
+  if (hl) tl.to(hl, {{ scaleX: 1, duration: 0.55, ease: 'power2.out' }}, 0.35);
+  if (slice) tl.to(slice, {{ attr: {{ 'stroke-dashoffset': 0 }}, duration: 1.05, ease: 'power3.out' }}, 0.18);
+  if (emblem) tl.fromTo(emblem, {{ scale: 0.5, rotation: -14 }}, {{ scale: 1, rotation: 0, duration: 0.58, ease: 'back.out(1.7)' }}, 0.14);
+  {cap_js}
+  window.__timelines["{sid}"] = tl;
+  tl.seek(0);
+</script>
+</template>"""
+
+
+def _build_zach_3d_scene(sid, scene, index, total, theme, fmt_spec, caption_style, presenter):
+    """3D What-If studio canvas preview style (vibrant blue/space backdrop, bold 3D shaded emblem, clean outlined captions)."""
+    # Reuse the clean full-bleed stage with vibrant 3D studio palette & iconic white-outlined captions
+    return _build_editorial_reel_scene(
+        sid, scene, index, total,
+        {**theme, "bg": "#0B1020", "accent": "#38BDF8"},
+        fmt_spec, caption_style, presenter,
+    )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # PUBLIC COMPILER API
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -2459,6 +2626,8 @@ def compile_single_scene_html(scene, index, total, style_id, fmt_spec, caption_s
     resolved = resolve_style_id(style_id)
     theme = THEMES.get(resolved, THEMES["stick-figure"])
     builders = {
+        "editorial-reel": _build_editorial_reel_scene,
+        "zach-3d": _build_zach_3d_scene,
         "stick-figure": _build_stick_figure_scene,
         "cinematic-board": _build_cinematic_board_scene,
         "vox-collage": _build_vox_collage_scene,

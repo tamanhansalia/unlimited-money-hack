@@ -49,6 +49,24 @@ FINAL_TAIL_PAUSE = 0.42
 _kokoro_singleton = None
 _whisper_models = {}
 
+# True 256-dim Kokoro neural style-vector blends tuned for warm, expressive human delivery
+# modeled after Grok's Liora / Eve voices (zero shrill robotic AI slop!)
+KOKORO_VOICE_BLENDS = {
+    "blend:liora": (("af_nicole", 0.58), ("af_heart", 0.42)),
+    "blend:eve": (("bf_emma", 0.55), ("af_nicole", 0.30), ("af_heart", 0.15)),
+    "blend:nova": (("af_bella", 0.60), ("af_sky", 0.40)),
+}
+
+
+def _resolve_kokoro_voice(kokoro, voice_name):
+    if voice_name in KOKORO_VOICE_BLENDS:
+        vec = None
+        for part_name, weight in KOKORO_VOICE_BLENDS[voice_name]:
+            part = kokoro.get_voice_style(part_name)
+            vec = part * float(weight) if vec is None else (vec + part * float(weight))
+        return vec
+    return voice_name
+
 
 def _http_json(url, *, method="GET", payload=None, timeout=4.0, headers=None):
     hdrs = {"Accept": "application/json"}
@@ -409,18 +427,26 @@ def _voicestudio_scene(text, voice_spec, speed, out_mp3, base_url=None):
 
 
 def _kokoro_scene(text, voice_spec, speed, out_mp3, *, use_whisper=True):
-    """Synthesize one scene 100% locally via Kokoro-ONNX neural TTS + Whisper word alignment."""
+    """Synthesize one scene 100% locally via Kokoro-ONNX neural TTS (including blended female voices) + Whisper alignment."""
     import soundfile as sf
 
     kokoro = _get_kokoro()
-    k_voice = voice_spec.get("kokoroVoice") or ("hm_omega" if voice_spec.get("language") == "hi" else "am_michael")
+    k_voice_name = voice_spec.get("kokoroVoice") or ("hm_omega" if voice_spec.get("language") == "hi" else "blend:liora")
     k_lang = voice_spec.get("kokoroLang") or ("hi" if voice_spec.get("language") == "hi" else "en-us")
+    k_voice = _resolve_kokoro_voice(kokoro, k_voice_name)
+    # Slightly unhurried natural pacing for Grok-style warm female voices so delivery feels conversational, never rushed
+    if k_voice_name == "blend:liora":
+        speed = min(speed, 0.99)
+    elif k_voice_name == "blend:eve":
+        speed = min(speed, 1.01)
     samples, sample_rate = kokoro.create(text, voice=k_voice, speed=speed, lang=k_lang)
     temp_wav = Path(out_mp3).with_suffix(".kokoro.wav")
     try:
         sf.write(str(temp_wav), samples, int(sample_rate))
+        # Warm studio vocal polish (gentle low-mid warmth + subtle air, tame harsh 6.5k sibilance)
+        vocal_eq = "highpass=f=70,equalizer=f=190:t=q:w=1.2:g=1.8,equalizer=f=3200:t=q:w=1.5:g=1.2,equalizer=f=6800:t=q:w=2.0:g=-1.6"
         subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(temp_wav), "-ar", "44100", "-ac", "1", "-b:a", "192k", str(out_mp3)],
+            ["ffmpeg", "-y", "-v", "error", "-i", str(temp_wav), "-af", vocal_eq, "-ar", "44100", "-ac", "1", "-b:a", "192k", str(out_mp3)],
             capture_output=True, text=True, check=True,
         )
     finally:

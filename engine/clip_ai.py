@@ -160,7 +160,7 @@ def cli_error(label, output, timed_out=False):
     return RuntimeError(f"{label} failed. Check its version, sign-in and model access in a terminal, then retry.")
 
 
-def request_for(provider, prompt, workdir):
+def request_for(provider, prompt, workdir, *, effort="low"):
     """Build a single headless request and describe where the CLI puts its final answer."""
     if provider == "claude":
         return (["-p", "--output-format", "text", "--tools", "", "--strict-mcp-config",
@@ -168,7 +168,7 @@ def request_for(provider, prompt, workdir):
     if provider == "codex":
         return (["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
                  "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
-                 "-c", 'web_search="disabled"', "-c", 'model_reasoning_effort="low"', "--color", "never", "-"], prompt, "")
+                 "-c", 'web_search="disabled"', "-c", f'model_reasoning_effort="{effort}"', "--color", "never", "-"], prompt, "")
     if provider == "gemini":
         policy = workdir / "text-only.toml"
         policy.write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
@@ -180,9 +180,13 @@ def request_for(provider, prompt, workdir):
                 ("command", "unsandboxed", "read_file", "write_file", "read_url", "execute_url", "mcp")]
         settings = json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
         message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False)
-        # A high reasoning preset can time out on full transcripts. These requests only need structured text.
-        return (["--input-format", "stream-json", "--output-format", "stream-json", "--effort", "low",
-                 "--disable-slash-commands", "--settings", settings], message + "\n", "agy_stream")
+        agy_effort = os.environ.get("ANTIGRAVITY_EFFORT", "").strip() or effort
+        args = ["--input-format", "stream-json", "--output-format", "stream-json", "--effort", agy_effort,
+                "--disable-slash-commands", "--settings", settings]
+        agy_model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
+        if agy_model:
+            args.extend(["--model", agy_model])
+        return (args, message + "\n", "agy_stream")
     if provider == "cursor":
         settings = workdir / ".cursor" / "cli.json"
         settings.parent.mkdir()
@@ -205,13 +209,13 @@ def request_for(provider, prompt, workdir):
     raise ValueError("Choose a supported AI CLI.")
 
 
-def ask(provider, prompt, timeout=240):
+def ask(provider, prompt, timeout=240, *, effort="low"):
     cmd = command_for(provider)
     spec = PROVIDERS[provider]
     if not cmd:
         raise RuntimeError(f"{spec.label} was not found. Install it, sign in, then rescan.")
     with TemporaryDirectory(prefix="2pixelhack-ai-") as temp:
-        args, stdin, response = request_for(provider, prompt, Path(temp))
+        args, stdin, response = request_for(provider, prompt, Path(temp), effort=effort)
         try:
             result = subprocess.run(cmd + args, input=stdin, cwd=temp, capture_output=True,
                                     env={**os.environ, "PATH": cli_path()},

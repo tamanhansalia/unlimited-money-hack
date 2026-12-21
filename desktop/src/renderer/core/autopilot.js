@@ -83,14 +83,14 @@ export const hindiStandUpPreset = {
 export const aiTechExplainerPreset = {
   name: 'AI & Tech Explainers', niche: 'AI agents, LLMs, developer tools and software systems',
   contentMode: 'explainer',
-  explainer: { category: 'ai', format: 'short', style: 'stick-figure', theme: 'stick-figure', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+  explainer: { category: 'ai', format: 'short', style: 'editorial-reel', theme: 'editorial-reel', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'kokoro:blend:eve', captions: 'kinetic', quality: 'looks' },
   videosPerRun: 2, language: 'en', repeatHours: 24
 };
 
 export const financeExplainerPreset = {
   name: 'Finance & Markets Explainers', niche: 'Personal finance, investing math, macroeconomics and business breakdowns',
   contentMode: 'explainer',
-  explainer: { category: 'finance', format: 'short', style: 'cinematic-board', theme: 'cinematic-board', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+  explainer: { category: 'finance', format: 'short', style: 'editorial-reel', theme: 'editorial-reel', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'kokoro:blend:liora', captions: 'kinetic', quality: 'looks' },
   videosPerRun: 2, language: 'en', repeatHours: 24
 };
 

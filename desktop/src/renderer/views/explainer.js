@@ -42,11 +42,13 @@ const FALLBACK_PRESETS = {
     { id: 'explainer', label: 'General Explainer', hint: 'Science, business, how things work', defaultStyle: 'stick-figure', niche: 'Visual educational explainers' }
   ],
   formats: {
-    short: { id: 'short', label: 'Short · 9:16', hint: '1080×1920 · 35–55s · 5–7 fast scenes', width: 1080, height: 1920, targetSeconds: 42 },
+    short: { id: 'short', label: 'Short · 9:16 (1–2 min)', hint: '1080×1920 · 60–115s · 8–12 cinematic story beats', width: 1080, height: 1920, targetSeconds: 78 },
     quick: { id: 'quick', label: 'Quick · 9:16', hint: '1080×1920 · 18–32s · 4–5 snappy scenes', width: 1080, height: 1920, targetSeconds: 24 },
     long: { id: 'long', label: 'YouTube · 16:9', hint: '1920×1080 · 2–3 min + Chapters', width: 1920, height: 1080, targetSeconds: 130 }
   },
   styles: [
+    { id: 'editorial-reel', label: 'Editorial Story Reel', reference: 'Viral Finance / Tech Reels', hint: 'Warm beige giant animated pie charts, zoomed news clippings with orange highlighter & dark-studio 3D objects', bg: '#E4DFD3', surface: '#FFFFFF', accent: '#F06A00', secondary: '#1D2430', tertiary: '#2563EB', text: '#17191E', mode: 'light' },
+    { id: 'zach-3d', label: '3D What-If (Zack D. / Afterhour)', reference: 'Zack D. Films · Three.js 3D', hint: 'Real Three.js 3D WebGL worlds with cartoon characters, slow-mo impacts, sparks, red force ripples & bold captions', bg: '#2B78D6', surface: '#141C2E', accent: '#EF4444', secondary: '#38BDF8', tertiary: '#FBBF24', text: '#FFFFFF', mode: 'dark' },
     { id: 'stick-figure', label: 'Stick-Figure Explainer', reference: 'Casually Explained · Viral Stickman', hint: 'Full-body animated cartoon stickman, articulated IK arms, hand-drawn props & bold captions', bg: '#F7F3E9', surface: '#FFFFFF', accent: '#E0392F', secondary: '#2F63C9', tertiary: '#F2B52A', text: '#18181B', mode: 'light' },
     { id: 'cinematic-board', label: 'Cinematic Evidence Wall', reference: 'MagnatesMedia · Fern · cinematic-skill', hint: 'Dark cork documentary wall, radial spotlight, yellow cold-open tape, red string & pen circles', bg: '#1B1612', surface: '#EAE3D2', accent: '#E5C21B', secondary: '#C8232C', tertiary: '#47A8BD', text: '#F5EFE4', mode: 'dark' },
     { id: 'vox-collage', label: 'Vox / Johnny Harris', reference: 'Vox · Johnny Harris Documentary', hint: 'Warm cream archival paper desk, torn cut-outs, yellow marker highlighter & red yarn', bg: '#F1E6D0', surface: '#FBF7EE', accent: '#B8312A', secondary: '#F2C230', tertiary: '#1D4ED8', text: '#14213D', mode: 'light' },
@@ -70,6 +72,9 @@ const FALLBACK_PRESETS = {
     { id: 'voice-only', label: 'Voiceover Only' }
   ],
   voices: [
+    { id: 'kokoro:blend:liora', label: 'Liora · Velvety Conversational Female (Grok-Style Neural)', language: 'en' },
+    { id: 'kokoro:blend:eve', label: 'Eve · Silky Warm British Female (Grok-Style Neural)', language: 'en' },
+    { id: 'kokoro:blend:nova', label: 'Nova · Crisp Magnetic Female Storyteller (Neural)', language: 'en' },
     { id: 'voicestudio:default', label: 'VoiceStudio · Active / Cloned Voice (Auto)', language: 'en' },
     { id: 'kokoro:am_michael', label: 'Michael · Studio Narrator (Local Neural)', language: 'en' },
     { id: 'kokoro:am_fenrir', label: 'Fenrir · Deep Documentary (Local Neural)', language: 'en' },
@@ -107,8 +112,19 @@ function hookBandTone(band) {
 }
 
 function styleVisualPreview(st) {
-  // Pure CSSOM miniature thumbnail representing each of the 7 real YouTube visual styles (zero CSP string styles!)
+  // Pure CSSOM miniature thumbnail representing each real YouTube visual style (zero CSP string styles!)
   const frameStyle = { background: st.bg, color: st.text, borderColor: st.accent };
+  if (st.id === 'editorial-reel') {
+    return h('div', { class: 'exp-sty-thumb exp-sty-thumb--er', style: frameStyle },
+      h('span', { class: 'exp-sty-er-pie', style: { background: `conic-gradient(${st.accent} 0deg 260deg, ${st.secondary} 260deg 360deg)` } }),
+      h('span', { class: 'exp-sty-er-hl', style: { background: st.accent, color: '#FFFFFF' }, text: '23H' }));
+  }
+  if (st.id === 'zach-3d') {
+    return h('div', { class: 'exp-sty-thumb exp-sty-thumb--z3d', style: frameStyle },
+      h('span', { class: 'exp-sty-z3d-ring', style: { borderColor: st.accent } }),
+      h('span', { class: 'exp-sty-z3d-orb', style: { background: st.secondary } }),
+      h('span', { class: 'exp-sty-z3d-cap', text: 'WHAT IF' }));
+  }
   if (st.id === 'stick-figure') {
     return h('div', { class: 'exp-sty-thumb exp-sty-thumb--sf', style: frameStyle },
       h('div', { class: 'exp-sty-sf-burst', style: { background: '#FFE047', color: '#18181B' }, text: '10×' }),
@@ -178,12 +194,12 @@ export function createExplainerView() {
   const form = {
     category: 'ai',
     format: 'short',
-    style: 'stick-figure',
+    style: 'editorial-reel',
     renderMode: 'fast',
     presenter: 'explainer-guy',
     soundDesign: 'studio',
     language: 'en',
-    voiceId: 'voicestudio:default',
+    voiceId: 'kokoro:blend:liora',
     captions: 'kinetic',
     quality: 'looks',
     topic: '',

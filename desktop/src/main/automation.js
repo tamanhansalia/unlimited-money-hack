@@ -160,7 +160,7 @@ function checkProfile(input, presets, previous) {
   const contentMode = input.contentMode === 'explainer' ? 'explainer' : 'clipper';
   const explainerInput = input.explainer && typeof input.explainer === 'object' ? input.explainer : {};
   const allowedStyles = [
-    'stick-figure', 'cinematic-board', 'vox-collage', 'kurzgesagt', 'dan-koe', 'fireship-tech', '3d-breakdown',
+    'editorial-reel', 'zach-3d', 'stick-figure', 'cinematic-board', 'vox-collage', 'kurzgesagt', 'dan-koe', 'fireship-tech', '3d-breakdown',
     'studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'
   ];
   const rawStyle = explainerInput.style || explainerInput.theme || '';

@@ -253,7 +253,7 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
         f'"recommendedFormat": "{fmt_spec["id"]}", "formula": "hook formula name"}}]\n\n'
         f"LAST 30 DAYS SIGNALS:\n{json.dumps({'last30daysBrief': social_signals.get('last30daysBrief', '')[:2000], 'youtubeOutliers': outliers, 'sharedPattern': shared_pattern, 'hackerNews': social_signals.get('hackerNews', []), 'github': social_signals.get('github', []), 'reddit': social_signals.get('reddit', []), 'viewerQuestions': social_signals.get('audienceQuestions', [])}, ensure_ascii=False)}"
     )
-    raw = clip_ai.ask(provider, prompt, timeout=180)
+    raw = clip_ai.ask(provider, prompt, timeout=180, effort="high")
     items = raw.get("topics") if isinstance(raw, dict) else raw
     if not isinstance(items, list) or not items:
         raise ValueError("The AI CLI did not return topic suggestions.")
@@ -559,7 +559,7 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", st
         "presenter": presenter_id,
         "soundDesign": sound_id,
         "language": "hi" if language == "hi" else "en",
-        "voiceId": voice_id or ("kokoro:hm_omega" if language == "hi" else "voicestudio:default"),
+        "voiceId": voice_id or ("kokoro:hm_omega" if language == "hi" else "kokoro:blend:liora"),
         "hookScore": winning_hook,
         "hookCandidates": hook_result["ranked"][:5],
         "topicAlignment": alignment,
@@ -627,8 +627,9 @@ def generate_storyboard(provider, topic, *, category="ai", fmt="short", theme=""
     is_short = fmt_spec["id"] in ("short", "quick")
     short_pacing_rule = (
         f"CRITICAL SHORTS RULE: This is a {fmt_spec['width']}×{fmt_spec['height']} VERTICAL SHORT! "
-        f"Keep total spoken words strictly between {min_s * min_w} and {fmt_spec.get('maxWords', 140)} words "
-        f"(<= {fmt_spec.get('maxSeconds', 55)} seconds total). Every beat hits FAST (5–8s per scene) and reads clearly on mute.\n"
+        f"Keep total spoken words between {min_s * min_w} and {fmt_spec.get('maxWords', 270)} words "
+        f"(~{fmt_spec.get('targetSeconds', 78)}s target, <= {fmt_spec.get('maxSeconds', 118)} seconds total — a full 1 to 2 minute story!). "
+        "Every beat cuts cleanly every 5–10 seconds with a completely fresh visual scene.\n"
         if is_short else
         f"This is a widescreen 16:9 YouTube explainer (~{fmt_spec['targetSeconds']}s, {min_s}–{max_s} scenes).\n"
     )
@@ -678,7 +679,7 @@ def generate_storyboard(provider, topic, *, category="ai", fmt="short", theme=""
     best_sb = None
     correction = ""
     for attempt in range(2):
-        raw = clip_ai.ask(provider, base_prompt + correction, timeout=240)
+        raw = clip_ai.ask(provider, base_prompt + correction, timeout=240, effort="high")
         sb = normalize_storyboard(
             raw, topic=clean_topic, category=category, fmt=fmt, style=style_id,
             language=language, voice_id=voice_id, presenter=presenter,
@@ -767,7 +768,7 @@ def package_explainer(provider, storyboard, *, timed_scenes=None, total_duration
         '"thumbnail": {"headline": "2-4 bold words", "subtext": "short 3-6 word contrast", "badge": "EXPLAINED", "metric": "key number"}}\n\n'
         f"DATA:\n{json.dumps({'topic': storyboard['topic'], 'niche': storyboard['niche'], 'format': storyboard['format'], 'opening': opening, 'script': full_speech[:3500], 'recentTitles': list(recent_titles)[:12]}, ensure_ascii=False)}"
     )
-    raw = clip_ai.ask(provider, prompt, timeout=180)
+    raw = clip_ai.ask(provider, prompt, timeout=180, effort="high")
     if not isinstance(raw, dict):
         raise ValueError("SEO CLI returned invalid packaging JSON.")
 

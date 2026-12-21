@@ -783,9 +783,11 @@ function createEditor(path) {
 
   // Explainer settings
   const expCategory = select('ap-exp-cat', [['ai', 'AI & Agents'], ['tech', 'Tech & Software'], ['finance', 'Finance & Markets'], ['explainer', 'General Explainer']]);
-  const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (35–55s)'], ['quick', 'Quick · 9:16 (20–32s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
+  const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (1–2 min)'], ['quick', 'Quick · 9:16 (20–32s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
   const expPresenter = select('ap-exp-host', [['explainer-guy', 'Explainer Guy (Animated Host)'], ['orb-bot', 'Studio Bot (Mascot)'], ['none', 'Pure Motion']]);
   const expTheme = select('ap-exp-theme', [
+    ['editorial-reel', 'Editorial Story Reel (Viral Finance / Tech)'],
+    ['zach-3d', '3D What-If (Zack D. / Afterhour)'],
     ['stick-figure', 'Stick-Figure Explainer'],
     ['cinematic-board', 'Cinematic Evidence Wall (MagnatesMedia)'],
     ['vox-collage', 'Vox / Johnny Harris Collage'],
@@ -795,6 +797,9 @@ function createEditor(path) {
     ['3d-breakdown', '3D Isometric Breakdown']
   ]);
   const expVoice = select('ap-exp-voice', [
+    ['kokoro:blend:liora', 'Liora · Velvety Female (Grok-Style Neural)'],
+    ['kokoro:blend:eve', 'Eve · Silky British Female (Grok-Style Neural)'],
+    ['kokoro:blend:nova', 'Nova · Crisp Female Storyteller (Neural)'],
     ['voicestudio:default', 'VoiceStudio · Active / Cloned (Auto)'],
     ['kokoro:am_michael', 'Michael · Studio Narrator (Local Neural)'],
     ['kokoro:am_fenrir', 'Fenrir · Deep Documentary (Local Neural)'],
