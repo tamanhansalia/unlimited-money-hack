@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -26,6 +27,122 @@ from subtitle_render import write_caption_filter
 
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "output"
+SOURCE_CACHE_TTL_SECONDS = 48 * 3600
+SOURCE_CACHE_MAX_ENTRIES = 6
+
+
+def _prune_source_cache(cache_root):
+    if not cache_root or not cache_root.is_dir():
+        return
+    now = time.time()
+    entries = []
+    for item in cache_root.iterdir():
+        if not item.is_dir() or item.name.startswith("."):
+            continue
+        try:
+            mtime = item.stat().st_mtime
+        except OSError:
+            continue
+        if now - mtime > SOURCE_CACHE_TTL_SECONDS:
+            shutil.rmtree(item, ignore_errors=True)
+        else:
+            entries.append((mtime, item))
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    for _, stale in entries[SOURCE_CACHE_MAX_ENTRIES:]:
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def _read_cached_source(cache_root, video_id, workdir, *, creative_commons, skip_protected):
+    if not cache_root:
+        return None
+    entry_dir = cache_root / video_id
+    meta_file = entry_dir / "info.json"
+    if not meta_file.is_file():
+        return None
+    try:
+        if time.time() - meta_file.stat().st_mtime > SOURCE_CACHE_TTL_SECONDS:
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        info = json.loads(meta_file.read_text(encoding="utf-8"))
+        media_name = info.get("mediaFile") or ""
+        cached_media = entry_dir / media_name
+        if not media_name or not cached_media.is_file():
+            return None
+        if creative_commons and not info.get("license"):
+            return None
+        if skip_protected and is_protected_source(info.get("title") or "", info.get("creator") or ""):
+            return None
+        dest = workdir / f"source{cached_media.suffix or '.mkv'}"
+        try:
+            os.link(cached_media, dest)
+        except OSError:
+            shutil.copy2(cached_media, dest)
+        os.utime(entry_dir, None)
+        return {**info, "path": dest}
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _encode_word_times(word_times):
+    if not isinstance(word_times, dict):
+        return []
+    encoded = []
+    for key, words in word_times.items():
+        if isinstance(key, (list, tuple)) and len(key) == 2 and isinstance(words, (list, tuple)):
+            encoded.append([key[0], key[1], [list(w) for w in words if isinstance(w, (list, tuple))]])
+    return encoded
+
+
+def _decode_word_times(raw):
+    decoded = {}
+    if not isinstance(raw, list):
+        return decoded
+    for item in raw:
+        if isinstance(item, (list, tuple)) and len(item) == 3 and isinstance(item[2], list):
+            decoded[(item[0], item[1])] = [tuple(w) for w in item[2] if isinstance(w, (list, tuple))]
+    return decoded
+
+
+def _write_cached_source(cache_root, video_id, info):
+    if not cache_root or not video_id:
+        return
+    try:
+        cache_root.mkdir(parents=True, exist_ok=True)
+        _prune_source_cache(cache_root)
+        entry_dir = cache_root / video_id
+        entry_dir.mkdir(parents=True, exist_ok=True)
+        media_path = Path(info["path"])
+        media_name = f"source{media_path.suffix or '.mkv'}"
+        cached_media = entry_dir / media_name
+        if not cached_media.is_file():
+            tmp_media = entry_dir / f".{media_name}.{uuid4().hex}.tmp"
+            try:
+                os.link(media_path, tmp_media)
+            except OSError:
+                shutil.copy2(media_path, tmp_media)
+            os.replace(tmp_media, cached_media)
+        payload = {
+            "mediaFile": media_name,
+            "title": info.get("title") or "",
+            "creator": info.get("creator") or "",
+            "url": info.get("url") or "",
+            "license": info.get("license") or "",
+            "sourceTranscript": [list(r) for r in (info.get("sourceTranscript") or [])],
+            "sourceWordTimes": _encode_word_times(info.get("sourceWordTimes")),
+        }
+        tmp_meta = entry_dir / f".info.{uuid4().hex}.tmp"
+        tmp_meta.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_meta, entry_dir / "info.json")
+    except OSError:
+        pass
+
+
+def _transcript_cache_path(cache_root, video_id, language, fast):
+    if not cache_root or not video_id:
+        return None
+    safe_lang = re.sub(r"[^a-z0-9_-]", "", str(language or "auto").lower()) or "auto"
+    mode_tag = "fast" if fast else "full"
+    return cache_root / video_id / f"transcript_{safe_lang}_{mode_tag}.json"
 
 
 def run_tool(args, cwd=None):
@@ -268,48 +385,64 @@ def inspect_source(source, preview_at=None):
     return metadata
 
 
-def load_source(source, workdir, *, creative_commons=False, skip_protected=False, caption_language=None):
+def load_source(source, workdir, *, creative_commons=False, skip_protected=False, caption_language=None, cache_dir=None):
     video_id = youtube_id(source)
     source_url = ""
     title = creator = ""
     license_url, transcript, word_times = "", [], {}
     if video_id:
-        print("Downloading the YouTube video...", flush=True)
-        source_url, info = youtube_source(video_id, workdir, creative_commons=creative_commons,
-                                          skip_protected=skip_protected, caption_language=caption_language)
-        license_url = reuse_license(info)
-        if creative_commons and not license_url:
-            raise ValueError("This recording has no confirmed Creative Commons Attribution license.")
-        if skip_protected:
-            reason = is_protected_source(
-                info.get("title") or "",
-                info.get("channel") or info.get("uploader") or "",
-                description=info.get("description") or "",
-                tags=info.get("tags") or [],
-            )
-            if reason:
-                raise ValueError(f"Skipped protected OTT/studio video (“{reason}”) to avoid a YouTube Content ID block.")
-        transcript = info.get("studioTranscript", [])
-        word_times = info.get("studioWordTimes", {})
-        files = list(workdir.glob("source.*"))
-        if len(files) != 1:
-            raise ValueError("Choose one recorded YouTube video.")
-        path = files[0]
-        title = info.get("title") or ""
-        creator = info.get("uploader") or info.get("channel") or ""
-        identity = {"key": f"yt:{video_id}", "kind": "youtube", "id": video_id, "file": ""}
+        cached = _read_cached_source(cache_dir, video_id, workdir,
+                                     creative_commons=creative_commons, skip_protected=skip_protected)
+        if cached:
+            print("Reusing cached YouTube video...", flush=True)
+            source_url = cached.get("url") or f"https://www.youtube.com/watch?v={video_id}"
+            title = cached.get("title") or ""
+            creator = cached.get("creator") or ""
+            license_url = cached.get("license") or ""
+            transcript = [tuple(row) for row in (cached.get("sourceTranscript") or []) if isinstance(row, (list, tuple)) and len(row) == 3]
+            word_times = _decode_word_times(cached.get("sourceWordTimes"))
+            path = cached["path"]
+            identity = {"key": f"yt:{video_id}", "kind": "youtube", "id": video_id, "file": ""}
+        else:
+            print("Downloading the YouTube video...", flush=True)
+            source_url, info = youtube_source(video_id, workdir, creative_commons=creative_commons,
+                                              skip_protected=skip_protected, caption_language=caption_language)
+            license_url = reuse_license(info)
+            if creative_commons and not license_url:
+                raise ValueError("This recording has no confirmed Creative Commons Attribution license.")
+            if skip_protected:
+                reason = is_protected_source(
+                    info.get("title") or "",
+                    info.get("channel") or info.get("uploader") or "",
+                    description=info.get("description") or "",
+                    tags=info.get("tags") or [],
+                )
+                if reason:
+                    raise ValueError(f"Skipped protected OTT/studio video (“{reason}”) to avoid a YouTube Content ID block.")
+            transcript = info.get("studioTranscript", [])
+            word_times = info.get("studioWordTimes", {})
+            files = list(workdir.glob("source.*"))
+            if len(files) != 1:
+                raise ValueError("Choose one recorded YouTube video.")
+            path = files[0]
+            title = info.get("title") or ""
+            creator = info.get("uploader") or info.get("channel") or ""
+            identity = {"key": f"yt:{video_id}", "kind": "youtube", "id": video_id, "file": ""}
     else:
         path = local_source(source)
         digest = hashlib.sha1(str(path).lower().encode("utf-8")).hexdigest()[:12]
         identity = {"key": f"file:{digest}", "kind": "file", "id": "", "file": path.name}
     media = probe(path)
     tags = media.pop("tags")
-    return {
+    result = {
         **media, "path": path, "title": title or tags.get("title") or path.stem,
         "creator": creator or tags.get("artist") or tags.get("author") or "",
         "url": source_url, "source": identity, "license": license_url, "sourceTranscript": transcript,
         "sourceWordTimes": word_times,
     }
+    if video_id and cache_dir:
+        _write_cached_source(cache_dir, video_id, result)
+    return result
 
 
 def transcribe(source, language, intervals=None, workdir=None, *, word_times=None, fast=False):
@@ -564,11 +697,13 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
     output_dir = Path(output_dir).resolve()
     ready = output_dir / "clips" / "ready"
     ready.mkdir(parents=True, exist_ok=True)
+    cache_dir = output_dir / ".cache"
     job_id = job_id or uuid4().hex
     with TemporaryDirectory(prefix=f".render-{job_id}-", dir=ready) as job_dir:
         workdir = Path(job_dir)
         info = load_source(source, workdir, creative_commons=creative_commons, skip_protected=skip_protected,
-                           caption_language=language if fast and mode == "auto" and language != "auto" else None)
+                           caption_language=language if fast and mode == "auto" and language != "auto" else None,
+                           cache_dir=cache_dir)
         seo_source = {"spokenLanguage": {"hi": "Hindi or Hinglish", "en": "English"}.get(language, "Auto-detected")}
         if info["url"]:
             seo_source.update(title=info["title"], channel=info["creator"])
@@ -591,7 +726,34 @@ def generate(source, count, output_dir, provider, language, job_id=None, *, seo_
             print(f"Using {len(transcript)} timed captions from the original upload.", flush=True)
             word_times = info["sourceWordTimes"]
         else:
-            transcript = transcribe(info, language, intervals, workdir, word_times=word_times, fast=fast)
+            src_vid = info["source"].get("id") if mode == "auto" and info["source"].get("kind") == "youtube" else ""
+            t_cache = _transcript_cache_path(cache_dir, src_vid, language, fast) if src_vid else None
+            loaded_cache = False
+            if t_cache and t_cache.is_file():
+                try:
+                    cached_t = json.loads(t_cache.read_text(encoding="utf-8"))
+                    rows = [tuple(r) for r in (cached_t.get("transcript") or []) if isinstance(r, list) and len(r) == 3]
+                    if rows:
+                        transcript = rows
+                        if word_times is not None:
+                            word_times.update(_decode_word_times(cached_t.get("wordTimes")))
+                        loaded_cache = True
+                        print(f"Reusing cached transcript ({len(transcript)} lines).", flush=True)
+                except (OSError, ValueError, TypeError):
+                    loaded_cache = False
+            if not loaded_cache:
+                transcript = transcribe(info, language, intervals, workdir, word_times=word_times, fast=fast)
+                if t_cache and transcript:
+                    try:
+                        t_cache.parent.mkdir(parents=True, exist_ok=True)
+                        tmp_t = t_cache.parent / f".{t_cache.name}.{uuid4().hex}.tmp"
+                        tmp_t.write_text(json.dumps({
+                            "transcript": [list(r) for r in transcript],
+                            "wordTimes": _encode_word_times(word_times),
+                        }, ensure_ascii=False), encoding="utf-8")
+                        os.replace(tmp_t, t_cache)
+                    except OSError:
+                        pass
         layout = resolve_layout(info, orientation, layout)
         if mode == "auto":
             print(f"Selecting highlights with {label}...", flush=True)

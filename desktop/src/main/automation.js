@@ -42,7 +42,22 @@ const CANCEL_LEAD_MS = 15 * 60_000;
 const RETRY_SLOT_LEAD_MS = 5 * 60_000;
 const FOREIGN_SLOT_GAP_MS = 90 * 60_000;
 const RESUME_DELAY_MS = 15_000;
+const RESUME_STAGGER_MS = 60_000;
 const HOUR_MS = 3_600_000;
+
+function processedAt(entry) {
+  if (entry && typeof entry === 'object' && Number.isFinite(entry.at)) return entry.at;
+  if (typeof entry === 'string') {
+    const parsed = Date.parse(entry);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function clipNoun(profile) {
+  const plats = profile?.publish?.platforms || [];
+  return plats.length === 1 && plats[0] === 'facebook' ? 'Reel' : 'Short';
+}
 const LEARNING_CLIP_LIMIT = 120;
 const TIMING_MS = 24 * HOUR_MS;
 const TIMING_RETRY_MS = 6 * HOUR_MS;
@@ -517,7 +532,7 @@ function createAutomation({
             lastRunAt: run.lastRunAt, nextRunAt: run.enabled && !current.running ? run.nextRunAt : null,
             lastError: run.lastError,
             lastNotice: !current.running && !run.lastError && run.lastNotice?.text ? run.lastNotice : null,
-            processed: Object.values(run.processed).filter(entry => entry.clips > 0).length,
+            processed: Object.values(run.processed).filter(entry => entry && typeof entry === 'object' && entry.clips > 0).length,
             scheduled: upcoming.length,
             queuedInWindow,
             openSlots: openSlotCount,
@@ -784,9 +799,12 @@ function createAutomation({
     if (scheduling) await guardProtectedScheduledPosts();
     const initialOpen = scheduling ? freeSlots(profile, target) : [];
     if (scheduling && !initialOpen.length) {
+      const count = profile.publish.times.length;
       const notice = queueDays === BACKLOG_DAYS
         ? 'The next seven days of posting times are booked. Skipping this run.'
-        : `All ${plural(profile.publish.times.length, 'daily posting time')} for the next ${plural(queueDays, 'day')} are booked. Skipping this run.`;
+        : count === 1
+          ? `The daily posting time for the next ${plural(queueDays, 'day')} is booked. Skipping this run.`
+          : `All ${plural(count, 'daily posting time')} for the next ${plural(queueDays, 'day')} are booked. Skipping this run.`;
       log(id, 'warn', notice);
       run.lastNotice = { level: 'warn', kind: 'full', text: notice, at: new Date(now()).toISOString() };
       return;
@@ -798,8 +816,19 @@ function createAutomation({
       searches.length && plural(searches.length, 'search', 'searches')
     ].filter(Boolean).join(' · ') });
     const processed = Object.entries(run.processed)
-      .filter(([, entry]) => entry.done !== false)
-      .sort((a, b) => b[1].at - a[1].at);
+      .filter(([, entry]) => entry?.done !== false)
+      .sort((a, b) => processedAt(b[1]) - processedAt(a[1]));
+    const libraryClips = await listClips().catch(() => []);
+    const excludeIds = new Set(processed.map(([videoId]) => videoId).filter(videoId => VIDEO_ID.test(videoId)));
+    const excludeTitleList = processed
+      .map(([, entry]) => entry && typeof entry === 'object' ? entry.title : '')
+      .filter(title => typeof title === 'string' && title.trim());
+    for (const clip of libraryClips) {
+      const sid = clip?.source?.id || clip?.sourceId || '';
+      if (VIDEO_ID.test(sid)) excludeIds.add(sid);
+      const stitle = clip?.source?.title || clip?.sourceTitle || '';
+      if (typeof stitle === 'string' && stitle.trim()) excludeTitleList.push(stitle);
+    }
     const finder = current.finder = new AbortController();
     let found;
     try {
@@ -811,10 +840,9 @@ function createAutomation({
         maxAgeDays: profile.maxAgeDays, ranking: profile.ranking ?? 'outliers',
         creativeCommons: profile.creativeCommons === true,
         listedChannelsOnly: profile.listedChannelsOnly === true,
-        exclude: processed.map(([videoId]) => videoId).filter(videoId => VIDEO_ID.test(videoId)).slice(0, MAX_EXCLUDE),
-        excludeTitles: processed.map(([, entry]) => entry.title).filter(title => typeof title === 'string')
-          .slice(0, 80).map(title => title.slice(0, 120)),
-        recentChannels: [...new Set(processed.filter(([, entry]) => entry.clips > 0 && typeof entry.channel === 'string' && entry.channel.trim())
+        exclude: [...excludeIds].slice(0, MAX_EXCLUDE),
+        excludeTitles: [...new Set(excludeTitleList)].slice(0, 80).map(title => title.slice(0, 120)),
+        recentChannels: [...new Set(processed.filter(([, entry]) => entry && typeof entry === 'object' && entry.clips > 0 && typeof entry.channel === 'string' && entry.channel.trim())
           .slice(0, 6).map(([, entry]) => entry.channel.trim().slice(0, 120)))].slice(0, 4)
       }, {
         signal: finder.signal,
@@ -843,8 +871,11 @@ function createAutomation({
       log(id, 'info', `What’s working: ${pattern.count} of ${pattern.of} breakout uploads use “${pattern.name}” titles. ` +
         'New titles try that shape when it fits the clip.');
     }
+    const hasRetentionReports = (learningHistory(profile)?.posts || []).some(post => post.retention);
     if (retention) log(id, 'info', retention === 'opening'
-      ? 'Audience retention shows repeated early drop-offs. This run prioritizes clips that get to the premise faster.'
+      ? (hasRetentionReports
+        ? 'Audience retention shows repeated early drop-offs. This run prioritizes clips that get to the premise faster.'
+        : 'Recent Shorts have low 1-day views. This run prioritizes clips that get to the premise faster.')
       : 'Audience retention shows repeated drops after the opening. This run prioritizes clips with tighter pacing.');
 
     const available = found.videos.filter(video => !run.processed[video.id] || run.processed[video.id].done === false);
@@ -869,25 +900,28 @@ function createAutomation({
     const describeVideo = video => `“${video.title}” (${
       video.multiple ? `${video.multiple}× its channel median` : `${compact(video.views)} views`}, ${Math.ceil(video.duration / 60)} min${
       video.formula && video.formula !== 'Unclassified' ? `, title pattern: ${video.formula}` : ''})`;
+    const noun = clipNoun(profile);
     if (fillDaily) {
-      log(id, 'info', `Plan: fill ${plural(initialOpen.length, 'open posting slot')} (${plural(profile.publish.times.length, 'Short')}/day, ${plural(queueDays, 'day')} ahead) using up to ${plural(picks.length, 'video')}. ` +
+      log(id, 'info', `Plan: fill ${plural(initialOpen.length, 'open posting slot')} (${plural(profile.publish.times.length, noun)}/day, ${plural(queueDays, 'day')} ahead) using up to ${plural(picks.length, 'video')}. ` +
         picks.slice(0, 3).map(describeVideo).join(', ') + (picks.length > 3 ? `, and ${picks.length - 3} more.` : '.'));
     } else {
       log(id, 'info', `Plan: clip ${plural(picks.length, 'video')}. ` + picks.map(describeVideo).join(', ') + '.');
     }
 
-    const previousJobs = new Set(Object.values(run.processed).map(entry => entry.jobId).filter(Boolean));
-    const previousClips = previousJobs.size ? (await listClips()).filter(clip => previousJobs.has(clip.jobId))
+    const previousJobs = new Set(Object.values(run.processed).map(entry => entry && typeof entry === 'object' ? entry.jobId : '').filter(Boolean));
+    const previousClips = previousJobs.size ? libraryClips.filter(clip => previousJobs.has(clip.jobId))
       .sort((a, b) => b.createdAt - a.createdAt) : [];
-    let recentTitles = previousClips.map(clip => clip.title).filter(Boolean).slice(0, 10);
-    let recentComments = [...new Set(previousClips.map(clip => clip.firstComment).filter(Boolean))].slice(0, 10);
+    const capTitle = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const capComment = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    let recentTitles = previousClips.map(clip => capTitle(clip.title)).filter(Boolean).slice(0, 10);
+    let recentComments = [...new Set(previousClips.map(clip => capComment(clip.firstComment)).filter(Boolean))].slice(0, 10);
     let made = 0;
     for (const [index, video] of picks.entries()) {
       if (current.stopping) break;
       const remainingSlots = fillDaily ? freeSlots(profile, target).length : 0;
       if (fillDaily && !remainingSlots) break;
       const remainingPicks = picks.length - index;
-      const autoCap = remainingPicks > 1 ? Math.max(2, Math.ceil(remainingSlots / remainingPicks)) : MAX_CLIPS;
+      const autoCap = remainingPicks > 1 ? Math.max(1, Math.ceil(remainingSlots / remainingPicks)) : MAX_CLIPS;
       const requestedClips = !fillDaily ? profile.clips
         : profile.clips === 'auto' ? Math.min(MAX_CLIPS, remainingSlots, autoCap)
         : Math.min(profile.clips, remainingSlots);
@@ -943,8 +977,8 @@ function createAutomation({
         log(id, 'warn', `No moment in “${video.title}” was strong enough to clip.`);
       } else {
         made += clips.length;
-        recentTitles = [...clips.map(clip => clip.title).filter(Boolean), ...recentTitles].slice(0, 10);
-        recentComments = [...new Set([...clips.map(clip => clip.firstComment).filter(Boolean), ...recentComments])].slice(0, 10);
+        recentTitles = [...clips.map(clip => capTitle(clip.title)).filter(Boolean), ...recentTitles].slice(0, 10);
+        recentComments = [...new Set([...clips.map(clip => capComment(clip.firstComment)).filter(Boolean), ...recentComments])].slice(0, 10);
         if (runSettings.experimentId && runSettings.arm) {
           recordExperimentClips(run.optimization, runSettings.experimentId, runSettings.arm, clips.map(clip => clip.id));
         }
@@ -955,11 +989,11 @@ function createAutomation({
     if (fillDaily && !current.stopping && !halted) {
       const left = freeSlots(profile, target).length;
       if (!left) {
-        const notice = `Schedule filled: ${plural(profile.publish.times.length, 'Short')}/day booked for the next ${plural(queueDays, 'day')}.`;
+        const notice = `Schedule filled: ${plural(profile.publish.times.length, noun)}/day booked for the next ${plural(queueDays, 'day')}.`;
         log(id, 'ok', notice);
         run.lastNotice = { level: 'ok', kind: 'done', text: notice, at: new Date(now()).toISOString() };
       } else if (scheduledInRun > 0) {
-        const notice = `Scheduled ${plural(scheduledInRun, 'Short')}; ${plural(left, 'posting slot')} still open for the next ${plural(queueDays, 'day')}. Add more channels or searches, or run again to top up.`;
+        const notice = `Scheduled ${plural(scheduledInRun, noun)}; ${plural(left, 'posting slot')} still open for the next ${plural(queueDays, 'day')}. Add more channels or searches, or run again to top up.`;
         log(id, 'warn', notice);
         run.lastNotice = { level: 'warn', kind: 'partial', text: notice, at: new Date(now()).toISOString() };
       } else if (made > 0) {
@@ -1065,6 +1099,7 @@ function createAutomation({
       clips: clips.sort((a, b) => b.createdAt - a.createdAt), posts: learningHistory(profile)?.posts || [],
       timing: profile.publish.smartTimes ? publicTiming(run.timing, profile) : null,
       scheduling: profile.publish.mode === 'schedule', learning: profile.publish.learn,
+      supportsYoutubeLearning: profile.publish.platforms.includes('youtube'),
       enabled: run.enabled && profile.repeatHours > 0, upcoming, now: at
     });
     emit();
@@ -1149,6 +1184,7 @@ function createAutomation({
             title: clip.title, description: clip.description, tags: clip.tags, xPost: clip.xPost,
             niche: profile.niche, language: profile.language,
             ...(profile.publish.youtubePlaylistId && { playlistId: profile.publish.youtubePlaylistId }),
+            ...(clip.creator && { creator: clip.creator }),
             ...(clip.firstComment && { firstComment: clip.firstComment })
           },
           target.id, slot.toISOString().replace(/\.\d{3}Z$/, 'Z'), target.connectionId);
@@ -1171,7 +1207,7 @@ function createAutomation({
       const upcoming = dates.filter(date => Date.parse(date) > now());
       log(id, 'ok', upcoming.length
         ? `Scheduled “${clip.title}” for ${upcoming.map(when).join(', ')} on ${names}.`
-        : `Zernio already accepted “${clip.title}” on ${names}.`);
+        : `Already accepted “${clip.title}” on ${names}.`);
     }
     return { keepGoing: true, scheduled, halted: false };
   }
@@ -1281,8 +1317,16 @@ function createAutomation({
       emit();
       throw error;
     }
+    if (previous && previous.publish?.accountIds?.youtube !== profile.publish?.accountIds?.youtube) {
+      run.timing = null;
+    }
     if (previous && run.enabled && !state(profile.id).running && previous.repeatHours !== profile.repeatHours) {
+      const current = state(profile.id);
+      clearTimer(current.timer);
+      current.timer = null;
       if (profile.repeatHours) arm(profile.id, Date.parse(run.lastRunAt || new Date(now()).toISOString()) + profile.repeatHours * HOUR_MS);
+      else run.nextRunAt = null;
+      await save().catch(() => {});
     }
     if (previous) {
       try { await cancelRemovedTimeBookings(profile, previous.publish?.times); }
@@ -1504,14 +1548,21 @@ function createAutomation({
     suspended = false;
     await load();
     await guardProtectedScheduledPosts();
+    let overdueIndex = 0;
+    let updatedSchedule = false;
     for (const profile of data.profiles) {
       const run = record(profile.id);
       const current = state(profile.id);
-      if (!run.enabled || current.running || current.timer) continue;
+      if (!run.enabled || current.running) continue;
       const due = Date.parse(run.nextRunAt || '') || now();
-      arm(profile.id, Math.max(due, now() + RESUME_DELAY_MS));
+      if (current.timer && due > now() + RESUME_DELAY_MS) continue;
+      const minStart = now() + RESUME_DELAY_MS + (due <= now() + RESUME_DELAY_MS ? overdueIndex++ * RESUME_STAGGER_MS : 0);
+      const targetAt = Math.max(due, minStart);
+      if (run.nextRunAt !== new Date(targetAt).toISOString()) updatedSchedule = true;
+      arm(profile.id, targetAt);
       log(profile.id, 'info', `Autopilot is on. Next run ${when(run.nextRunAt)}.`);
     }
+    if (updatedSchedule) await save().catch(() => {});
     armLearning(RESUME_DELAY_MS);
     emit();
   }

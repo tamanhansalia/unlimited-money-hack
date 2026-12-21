@@ -16,12 +16,13 @@ import { createPublishingView } from './views/publishing.js';
 import { mountProfilePicker } from './views/profiles.js';
 import { createSettingsView } from './views/settings.js';
 import { createAutopilotView } from './views/autopilot.js';
+import { createDashboardView } from './views/dashboard.js';
 import { startAutopilotSync } from './core/autopilot.js';
 import { isPublishingActive, startPublishingJobsSync } from './core/publishing-jobs.js';
 
 /* ───────── Views ───────── */
 const views = {
-  library: createLibraryView, generate: createGenerateView, chat: createChatView, jobs: createJobsView,
+  dashboard: createDashboardView, library: createLibraryView, generate: createGenerateView, chat: createChatView, jobs: createJobsView,
   source: createSourceView, publishing: createPublishingView, settings: createSettingsView, autopilot: createAutopilotView
 };
 for (const [name, create] of Object.entries(views)) registerView(name, create);

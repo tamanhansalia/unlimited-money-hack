@@ -131,7 +131,8 @@ export async function publishClip(clip, platforms, values, profile) {
       description: text(values, 'description'),
       tags: parseTags(values?.tags).join(', '),
       xPost: text(values, 'xPost'),
-      firstComment: text(values, 'firstComment')
+      firstComment: text(values, 'firstComment'),
+      ...(clip.creator && { creator: clip.creator })
     }, profile.id, profile.connectionId);
     clearDraft(clip);
     const refreshed = await refreshLibrary({ quiet: true });

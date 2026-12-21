@@ -72,6 +72,11 @@ STOP = {
     "hai", "hain", "ho", "ka", "ki", "ke", "ko", "se", "mein", "me", "par", "pe", "aur", "ya", "ye", "yeh", "wo",
     "woh", "toh", "to", "bhi", "hi", "na", "nahi", "kya", "kyun", "kaise", "jab", "ab", "tha", "thi", "the",
     "mera", "meri", "mere", "tera", "teri", "apna", "apni", "ek", "sab", "bas",
+    "hota", "hoti", "hote", "hoga", "hogi", "hua", "hui", "hue", "raha", "rahi", "rahe",
+    "kar", "karo", "karna", "karta", "karti", "karte", "kiya", "kiye", "gaya", "gayi", "gaye",
+    "diya", "diye", "liya", "liye", "nahin", "mat", "aap", "tum", "hum", "koi", "kuch",
+    "phir", "lekin", "agar", "kyunki", "sirf", "tak", "baad", "pehle", "wala", "wali", "wale",
+    "unke", "unki", "unka", "uske", "uski", "uska", "iske", "iski", "iska", "sakta", "sakti", "sakte",
 }
 VAGUE = {
     "amazing", "incredible", "insane", "crazy", "huge", "massive", "ultimate", "best", "powerful", "secret",

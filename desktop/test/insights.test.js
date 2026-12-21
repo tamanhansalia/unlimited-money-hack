@@ -54,4 +54,8 @@ test('what works comes from the campaign’s own results, and changes wait for f
   assert.match(early.notYet, /2 of 5 Shorts have a 1-day result/);
   const disabledLearning = auditCampaign({ clips: good, scheduling: true, learning: false, now });
   assert.match(disabledLearning.notYet, /Turn on Collect YouTube performance/);
+  const fbOnly = auditCampaign({ clips: good, scheduling: true, learning: false, supportsYoutubeLearning: false, now });
+  assert.match(fbOnly.notYet, /Meta Business Suite/);
+  const lowViews = [1, 3, 2, 4, 5].map((v, i) => post(`Clip ${i}`, v));
+  assert.match(auditCampaign({ clips: good, posts: lowViews, scheduling: true, now }).fix.text, /low 1-day views/i);
 });

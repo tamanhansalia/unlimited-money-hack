@@ -5,8 +5,17 @@ const RESCHEDULABLE = new Set(['scheduled', 'draft', 'cancelled', 'failed']);
 const CANCELLABLE = new Set(['scheduled', 'draft']);
 const pad2 = n => String(n).padStart(2, '0');
 
-export const canRescheduleJob = job => Boolean(job?.postId && RESCHEDULABLE.has(job.status));
-export const canCancelJob = job => Boolean(job?.postId && CANCELLABLE.has(job.status));
+export const canRescheduleJob = job => {
+  if (!job?.postId || !RESCHEDULABLE.has(job.status)) return false;
+  if (job.service === 'direct-browser') return false;
+  if (job.service === 'direct-api' && job.platform !== 'youtube') return false;
+  return true;
+};
+export const canCancelJob = job => {
+  if (!job?.postId || !CANCELLABLE.has(job.status)) return false;
+  if (job.service === 'direct-browser' && job.platform !== 'youtube') return false;
+  return true;
+};
 
 export function localTimeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

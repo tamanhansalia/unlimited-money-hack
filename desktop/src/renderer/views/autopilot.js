@@ -52,8 +52,9 @@ function summary(profile) {
   const exploring = profile.state?.timing?.exploring;
   const times = learned ? profile.state.timing.times : profile.publish.times;
   const scheduling = profile.publish.mode === 'schedule';
+  const noun = profile.publish.platforms?.length === 1 && profile.publish.platforms[0] === 'facebook' ? 'Reel' : 'Short';
   const volume = scheduling && profile.publish.fillDaily
-    ? `${plural(times.length, 'Short')}/day (${plural(profile.publish.queueDays ?? 7, 'day')} ahead)`
+    ? `${plural(times.length, noun)}/day (${plural(profile.publish.queueDays ?? 7, 'day')} ahead)`
     : `${plural(profile.videosPerRun, 'video')} per run`;
   const timingTag = exploring ? ` (auto · testing ${timeLabel(exploring.time)})`
     : learned ? ' (learned)'
@@ -249,7 +250,7 @@ function insightsPanel(id) {
       fixIcon.replaceWith(nextIcon);
       fixIcon = nextIcon;
       setText(fixTitle, urgent ? 'Fix this first' : 'Nothing urgent to fix');
-      setText(fixText, urgent ? insights.fix.text : 'Keep the current settings and let more Shorts come in.');
+      setText(fixText, urgent ? insights.fix.text : 'Keep the current settings and let more clips come in.');
       setText(fixDetail, insights.fix?.detail || '');
       fixDetail.hidden = !insights.fix?.detail;
     }
@@ -798,7 +799,7 @@ function createEditor(path) {
   const subtitles = select('ap-subtitles', SUBTITLE_STYLES.map(style => [style.id, style.label]));
   const layout = select('ap-layout', FRAMING_CHOICES.map(item => [item.id, item.label]));
   const language = sourceLanguageSelect('ap-language');
-  const hookSwitch = toggleSwitch('ap-hook', 'Hook on screen', '2 to 4 words for the first 2.5 seconds.');
+  const hookSwitch = toggleSwitch('ap-hook', 'Hook on screen', '2 to 4 words for the first 3.5 seconds.');
   const hook = hookSwitch.input;
 
   // AI
@@ -963,17 +964,18 @@ function createEditor(path) {
     if (!publishHint.hidden) {
       const loading = ['idle', 'loading'].includes(state.accountStatus);
       const failed = state.accountStatus === 'error';
-      publishHint.replaceChildren(loading ? spinner() : icon(failed ? 'warning-circle' : 'info'),
+      publishHint.replaceChildren(...[loading ? spinner() : icon(failed ? 'warning-circle' : 'info'),
         h('span', { text: loading ? 'Loading publishing profiles…' : failed ? state.accountError : 'Add a publishing profile in Publishing first.' }),
         failed && button({ label: 'Try again', size: 'sm', onClick: () => refreshAccount({ force: true }) }),
-        !loading && !failed && button({ label: 'Open Publishing', size: 'sm', onClick: () => navigate(hrefFor.publishing()) }));
+        !loading && !failed && button({ label: 'Open Publishing', size: 'sm', onClick: () => navigate(hrefFor.publishing()) })].filter(Boolean));
     }
     const perDay = times.children.length;
     const capacity = perDay * selectedQueueDays;
     const adaptive = hasYoutube && (isAutoTiming || autoOptimize.checked);
     const bufferTip = selectedQueueDays >= 7 && adaptive ? ' Tip: 1–2 days lets YouTube skills adapt faster.' : '';
+    const queueNoun = !hasYoutube && chosenPlatforms().includes('facebook') ? 'Reel' : 'Short';
     setText(queueHint, (fillDaily.checked
-      ? `Keeps up to ${plural(capacity, 'Short')} queued (${perDay}/day × ${plural(selectedQueueDays, 'day')}).`
+      ? `Keeps up to ${plural(capacity, queueNoun)} queued (${perDay}/day × ${plural(selectedQueueDays, 'day')}).`
       : `Schedules up to ${plural(selectedQueueDays, 'day')} ahead (up to ${plural(capacity, 'slot')}).`) + bufferTip);
     if (isAutoTiming) {
       const currentTimes = [...times.querySelectorAll('input')].map(input => input.value).filter(Boolean);

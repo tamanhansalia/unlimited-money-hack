@@ -122,7 +122,7 @@ function createHead() {
 
 function createComposer() {
   const input = h('input', {
-    class: 'lib-url', id: 'lib-url', placeholder: 'Paste a YouTube link', autocomplete: 'off',
+    class: 'lib-url', id: 'lib-url', type: 'text', placeholder: 'Paste a YouTube link', autocomplete: 'off',
     inputmode: 'url', spellcheck: false, 'aria-describedby': 'lib-url-msg'
   });
   const browse = button({ label: 'Browse', icon: 'file-video', variant: 'ghost' });
@@ -156,6 +156,12 @@ function createComposer() {
     } else checkLater();
   });
   input.addEventListener('blur', () => { checkLater.cancel(); check(); });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    input.blur();
+  });
   el.onsubmit = event => {
     event.preventDefault();
     const result = check(true);
@@ -172,7 +178,13 @@ function createComposer() {
     } finally { setBusy(browse, false); }
   };
   check();
-  return { el, focus: () => input.focus({ preventScroll: true }) };
+  return {
+    el,
+    leave() {
+      checkLater.cancel();
+      if (document.activeElement === input) input.blur();
+    }
+  };
 }
 
 const FAN_SLOTS = ['l', 'r', 'c'];
@@ -563,7 +575,6 @@ export function createLibraryView() {
 
   const dirty = new Set(['head', 'sources']);
   let active = false;
-  let firstEnter = true;
   let jobShape = '';
   let finishedJobs = new Set();
 
@@ -603,12 +614,11 @@ export function createLibraryView() {
     sources.patchPending();
     sources.refreshTimes();
     document.addEventListener('keydown', onKeydown);
-    if (firstEnter) composer.focus();
-    firstEnter = false;
   }
 
   function leave() {
     active = false;
+    composer.leave();
     document.removeEventListener('keydown', onKeydown);
   }
 

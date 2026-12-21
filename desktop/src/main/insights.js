@@ -87,10 +87,16 @@ function queueCheck({ scheduling, enabled, upcoming, now }) {
 
 function retentionCheck(posts) {
   const focus = retentionFocus(posts);
-  if (focus === 'opening') return {
-    area: 'retention', text: 'Viewers consistently drop early. Open with the premise immediately.',
-    detail: 'The next run uses audience retention to favor clips with a faster opening.'
-  };
+  const hasRetention = posts.some(post => post.retention);
+  if (focus === 'opening') return hasRetention
+    ? {
+      area: 'retention', text: 'Viewers consistently drop early. Open with the premise immediately.',
+      detail: 'The next run uses audience retention to favor clips with a faster opening.'
+    }
+    : {
+      area: 'retention', text: 'Recent Shorts have low 1-day views. Open with the premise immediately.',
+      detail: 'The next run favors clips with a faster opening while retention curve data is unavailable.'
+    };
   if (focus === 'pacing') return {
     area: 'retention', text: 'Viewers consistently drop after the opening. Tighten the setup before the payoff.',
     detail: 'The next run uses audience retention to favor clips with tighter pacing.'
@@ -126,7 +132,7 @@ function performance(posts) {
  * The audit for one campaign, or null before it has enough to say anything honest.
  * `clips` are the campaign's ready clips, newest first. `posts` are its learning posts.
  */
-function auditCampaign({ clips = [], posts = [], timing = null, scheduling = false, learning = scheduling, enabled = false, upcoming = [], now = Date.now() }) {
+function auditCampaign({ clips = [], posts = [], timing = null, scheduling = false, learning = scheduling, supportsYoutubeLearning = true, enabled = false, upcoming = [], now = Date.now() }) {
   if (clips.length < MIN_CLIPS && !posts.length) return null;
   const titles = titleChecks(clips);
   const results = performance(posts);
@@ -145,6 +151,8 @@ function auditCampaign({ clips = [], posts = [], timing = null, scheduling = fal
   if (results.samples < MIN_SAMPLES) {
     if (posts.length || learning) {
       notYet = `Don’t change clip length or hook style yet. ${results.samples} of ${MIN_SAMPLES} Shorts have a 1-day result.`;
+    } else if (!supportsYoutubeLearning) {
+      notYet = 'Facebook Reels analytics are not synced inside 2PixelHack yet. Check Meta Business Suite for views and watch time.';
     } else if (scheduling) {
       notYet = 'Turn on Collect YouTube performance to judge clips by their results, not by guesswork.';
     } else {

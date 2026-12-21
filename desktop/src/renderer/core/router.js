@@ -32,6 +32,7 @@ const ROUTES = [
     editor: 'edit', profileId: sourceKey(match[1]), rememberScroll: false
   }) },
   { name: 'autopilot', pattern: /^\/autopilot\/?$/, params: () => ({}) },
+  { name: 'dashboard', pattern: /^\/dashboard\/?$/, params: () => ({}) },
   { name: 'library', pattern: /^\/?$/, params: () => ({}) }
 ];
 
@@ -50,6 +51,7 @@ export function parse(hash = location.hash) {
 }
 
 export const hrefFor = {
+  dashboard: () => '#/dashboard',
   library: () => '#/',
   source: key => '#/source/' + encodeURIComponent(key),
   generate: () => '#/generate',

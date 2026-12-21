@@ -991,8 +991,8 @@ test('fillDaily with auto clip count spreads clips across multiple sources inste
   });
   await automation.start(profile.id);
   const done = await settle(automation, profile.id);
-  // 6 open slots across 4 picks -> capped at 2 clips per source so 3 distinct videos fill the 6 slots.
-  assert.deepEqual(calls.generate.map(call => call[2]), [2, 2, 2]);
+  // 6 open slots across 4 picks -> capped by ceil(remainingSlots/remainingPicks) so all 4 distinct sources participate.
+  assert.deepEqual(calls.generate.map(call => call[2]), [2, 2, 1, 1]);
   assert.equal(calls.publish.length, 6);
   assert.equal(done.state.scheduled, 6);
 });

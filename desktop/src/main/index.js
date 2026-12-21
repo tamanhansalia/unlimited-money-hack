@@ -29,7 +29,8 @@ const externalHosts = new Set([
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'studio.youtube.com',
   'zernio.com', 'www.zernio.com', 'docs.zernio.com',
   'accounts.google.com', 'console.cloud.google.com',
-  'developers.facebook.com', 'business.facebook.com'
+  'developers.facebook.com', 'business.facebook.com',
+  'facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.watch'
 ]);
 // Height of the title bar strip the renderer draws (.titlebar in src/renderer/styles/shell.css reads it back as
 // env(titlebar-area-height)). Each OS centres its window controls in it.
@@ -242,7 +243,7 @@ function createWindow() {
     const autopilot = automation?.active();
     if (generation.size || publishingIds.size || autopilot) {
       const [message, detail] = publishingIds.size
-        ? ['A clip is being published.', 'If you quit now, check the post in Zernio before trying again.']
+        ? ['A clip is being published.', 'If you quit now, check the destination platform before trying again.']
         : generation.size
           ? ['Clip generation is in progress.', 'Quitting will stop running and queued jobs.' + (autopilot ? ' Autopilot resumes when you open 2PixelHack again.' : '')]
           : ['Autopilot is on.', 'Quitting pauses Autopilot. It resumes when you open 2PixelHack again.'];
@@ -541,6 +542,9 @@ if (!app.requestSingleInstanceLock()) {
     const library = createLibrary(engineDir);
     registerHandlers(engineDir, library);
     createWindow();
+    powerMonitor.on('suspend', () => {
+      void automation?.suspend();
+    });
     powerMonitor.on('resume', () => {
       void automation?.resume().catch(error => console.error('Could not resume Autopilot after wake:', error));
     });

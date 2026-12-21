@@ -239,6 +239,15 @@ function createLibrary(engineDir) {
       if (metaStat) fs.renameSync(destMeta, meta);
       throw error;
     }
+    if (metaStat) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(destMeta, 'utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.status !== to) {
+          parsed.status = to;
+          fs.writeFileSync(destMeta, JSON.stringify(parsed, null, 2) + '\n');
+        }
+      } catch { /* Keep the moved sidecar intact if it cannot be updated. */ }
+    }
     return true;
   }
 

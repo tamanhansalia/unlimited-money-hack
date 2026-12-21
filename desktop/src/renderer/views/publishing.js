@@ -124,6 +124,10 @@ function buildConnection({ onVerify, onRetry }) {
   const dashboard = h('a', { class: 'pub-link', href: DASHBOARD_URL, onclick: event => { event.preventDefault(); openDashboard(dashboard.href); } },
     dashboardLabel,
     icon('arrow-square-out'));
+  const metaDashboard = h('a', {
+    class: 'pub-link', href: 'https://business.facebook.com/', hidden: true,
+    onclick: event => { event.preventDefault(); openDashboard(metaDashboard.href); }
+  }, h('span', { text: 'Open Meta Business Suite' }), icon('arrow-square-out'));
 
   const root = h('section', { class: 'pub-card pub-conn glass', 'aria-labelledby': 'pub-conn-title' },
     h('header', { class: 'pub-conn__head' },
@@ -131,9 +135,9 @@ function buildConnection({ onVerify, onRetry }) {
       h('div', { class: 'pub-conn__id' }, name, description, verified),
       status),
     error,
-    h('div', { class: 'pub-actions' }, skeleton, verify, rename, replace, remove, dashboard));
+    h('div', { class: 'pub-actions' }, skeleton, verify, rename, replace, remove, dashboard, metaDashboard));
 
-  return { root, status, error, errorText, retry, skeleton, name, description, verified, rename, replace, remove, verify, dashboard, dashboardLabel };
+  return { root, status, error, errorText, retry, skeleton, name, description, verified, rename, replace, remove, verify, dashboard, dashboardLabel, metaDashboard };
 }
 
 function buildDestinations() {
@@ -254,11 +258,17 @@ export function createPublishingView() {
     setText(conn.replace.querySelector('.btn__label'),
       vm.legacy ? 'Add Zernio key' : isDirect ? 'Edit connection' : 'Update API key');
     if (isDirect) {
+      const hasYt = vm.linked.has('youtube');
+      const hasFb = vm.linked.has('facebook');
+      conn.dashboard.hidden = !hasYt && hasFb;
       conn.dashboard.href = 'https://studio.youtube.com/';
       setText(conn.dashboardLabel, 'Open YouTube Studio');
+      conn.metaDashboard.hidden = !hasFb;
     } else {
+      conn.dashboard.hidden = false;
       conn.dashboard.href = DASHBOARD_URL;
       setText(conn.dashboardLabel, 'Open Zernio dashboard');
+      conn.metaDashboard.hidden = true;
     }
 
     const lastVerified = vm.account?.lastVerified;

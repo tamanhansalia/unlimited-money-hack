@@ -387,6 +387,13 @@ test('Direct Browser helpers parse bsk browser list and round schedule times cle
   assert.match(formatted.usDate, /^\d{2}\/\d{2}\/2026$/);
   assert.match(formatted.time24, /^\d{2}:(00|15|30|45)$/);
   assert.match(formatted.time12, /^\d{1,2}:(00|15|30|45) (AM|PM)$/);
+  assert.equal(typeof formatted.iso, 'string');
+
+  // Midnight rollover (23:55 -> 00:00) must advance to the next calendar day instead of jumping backwards 24h.
+  const late = new Date(2026, 11, 18, 23, 55, 0, 0);
+  const rolled = directBrowser.formatLocalSchedule(late.toISOString());
+  assert.equal(rolled.isoDay, '2026-12-19');
+  assert.equal(rolled.time24, '00:00');
 
   // Facebook Reel captions prioritize the spoiler-free comment/share CTA over long summary paragraphs.
   const fbCap = directBrowser.buildFacebookReelCaption({

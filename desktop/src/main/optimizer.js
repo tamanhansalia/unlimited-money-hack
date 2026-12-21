@@ -113,9 +113,9 @@ function evaluateOptimization(savedState, profile, posts, now = Date.now()) {
       const bm = median(baseline);
       const vm = median(variant);
       if (Math.max(bm, vm) < MIN_MEDIAN_VIEWS) return { state, apply: null, event: null };
-      const ratio = bm > 0 ? round(vm / bm) : 0;
-      const won = bm > 0 && ratio >= MIN_GAIN;
-      const lost = (bm > 0 && ratio <= LOSS_STOP) || variant.length >= MAX_VARIANT_SAMPLES;
+      const ratio = bm > 0 ? round(vm / bm) : (vm >= MIN_MEDIAN_VIEWS ? MIN_GAIN : 0);
+      const won = (bm > 0 && ratio >= MIN_GAIN) || (bm === 0 && vm >= MIN_MEDIAN_VIEWS);
+      const lost = !won && ((bm > 0 && ratio <= LOSS_STOP) || variant.length >= MAX_VARIANT_SAMPLES);
       if (won || lost) {
         const decision = {
           id: active.id,

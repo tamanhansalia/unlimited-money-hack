@@ -809,19 +809,22 @@ function createPublishing({
         return { service: DIRECT_API, ytCreds: creds.youtube, accountId };
       }
       if (profile.service === DIRECT_BROWSER) {
-        return { service: DIRECT_BROWSER, accountId };
+        return { service: DIRECT_BROWSER, accountId, browser: profile.browser };
       }
       return { service: SERVICE, ...await credentials(profile), accountId };
     });
 
     if (ctx.service === DIRECT_API || ctx.service === DIRECT_BROWSER) {
       const posts = [];
+      const receiptMetaByPostId = new Map();
       const destination = receiptKey('youtube', ctx.accountId);
       for (const clip of clips) {
         const version = clipVersion(clip, ctx.service);
-        const current = await readJson(receiptFile(version));
+        const fileName = receiptFile(version);
+        const current = await readJson(fileName);
         const receipt = current && Object.hasOwn(current, destination) ? current[destination] : null;
         if (typeof receipt?.id !== 'string' || !receipt.id) continue;
+        receiptMetaByPostId.set(receipt.id, { fileName, destination, receipt, attempt: current?.jobs?.[destination] || null });
         posts.push({
           postId: receipt.id, clipId: clip.id, title: clip.title, sourceKey: clip.source?.key || '',
           startSec: clip.startSec, endSec: clip.endSec, durationSec: clip.durationSec,
@@ -840,7 +843,29 @@ function createPublishing({
       return {
         posts,
         async checkAccess() {},
-        readPerformance: id => directBrowser.readPublicYoutubePerformance(engineDir, id),
+        async readPerformance(id) {
+          const result = await directBrowser.readPublicYoutubePerformance(engineDir, id);
+          const loc = receiptMetaByPostId.get(id);
+          if (result?.status === 'published' && ctx.browser && loc?.receipt?.pendingFirstComment &&
+              !loc.receipt.firstCommentPostedAt && (loc.receipt.firstCommentAttempts || 0) < 2 &&
+              typeof directBrowser.postYoutubeFirstCommentViaBrowser === 'function') {
+            const attempts = (loc.receipt.firstCommentAttempts || 0) + 1;
+            try {
+              await directBrowser.postYoutubeFirstCommentViaBrowser({
+                browser: ctx.browser, videoId: id, firstComment: loc.receipt.pendingFirstComment
+              });
+              const updated = { ...loc.receipt, firstCommentPostedAt: new Date().toISOString(), firstCommentAttempts: attempts, firstCommentError: '' };
+              delete updated.pendingFirstComment;
+              loc.receipt = updated;
+              await saveReceipt(loc.fileName, loc.destination, updated, loc.attempt).catch(() => {});
+            } catch (err) {
+              const updated = { ...loc.receipt, firstCommentAttempts: attempts, firstCommentError: String(err?.message || err).slice(0, 200) };
+              loc.receipt = updated;
+              await saveReceipt(loc.fileName, loc.destination, updated, loc.attempt).catch(() => {});
+            }
+          }
+          return result;
+        },
         readRetention: async () => null
       };
     }
@@ -1145,7 +1170,7 @@ function createPublishing({
             if (service === DIRECT_API) {
               if (!resolved.apiCreds?.facebook) throw new Error('Facebook Page Reels API is not connected on this profile.');
               const caption = directBrowser.buildFacebookReelCaption({ title, description: fbDesc, firstComment: fbPrompt, creator: fbCreator });
-              post = await directApi.publishFacebook(resolved.apiCreds.facebook, { file, title, description: caption, scheduleDate });
+              post = await directApi.publishFacebook(resolved.apiCreds.facebook, { file, title: '', description: caption, scheduleDate });
             } else {
               post = await directBrowser.publishFacebookViaBrowser({
                 browser: resolved.browserConfig.browser,
@@ -1159,7 +1184,14 @@ function createPublishing({
           }
           if (post.lockedPrivate) lockedPrivateNotice = true;
           checkedPosts.delete(post.id);
-          await store({ ...post, accountId, service, accepted: true, createdAt: Date.now() });
+          const pendingFirstComment = platform === 'youtube' && service === DIRECT_BROWSER && scheduleDate &&
+            !post.commentPosted && String(details?.firstComment || '').trim()
+            ? String(details.firstComment).trim().slice(0, 500)
+            : '';
+          await store({
+            ...post, accountId, service, accepted: true, createdAt: Date.now(),
+            ...(pendingFirstComment && { pendingFirstComment })
+          });
         } catch (error) {
           const clean = redactText(error.message || 'Direct publish failed.', secrets).slice(0, 240);
           await store(receipts[platform] || null, clean).catch(() => {});

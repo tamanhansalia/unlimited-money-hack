@@ -22,6 +22,13 @@ test('identifies which publishing jobs can be rescheduled', async () => {
   assert.equal(canCancelJob({ postId: 'p1', status: 'publishing' }), false);
   assert.equal(canCancelJob({ postId: 'p1', status: 'cancelled' }), false);
   assert.equal(canCancelJob({ postId: '', status: 'scheduled' }), false);
+  // Direct Browser does not support in-place rescheduling, and cannot cancel Facebook Reels.
+  assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'youtube' }), false);
+  assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'facebook' }), false);
+  assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled', service: 'direct-api', platform: 'facebook' }), false);
+  assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled', service: 'direct-api', platform: 'youtube' }), true);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'facebook' }), false);
+  assert.equal(canCancelJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'youtube' }), true);
 });
 
 test('computes default reschedule time and formats local date/time parts', async () => {

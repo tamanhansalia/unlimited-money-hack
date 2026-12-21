@@ -423,7 +423,7 @@ function createBskSession(scope, run) {
   async function attachFileViaDataTransfer(selector, filePath) {
     const buf = await fs.promises.readFile(filePath);
     const b64 = buf.toString('base64');
-    const CHUNK = 900 * 1024;
+    const CHUNK = process.platform === 'win32' ? 20 * 1024 : process.platform === 'linux' ? 96 * 1024 : 512 * 1024;
     await sync();
     await evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
     for (let offset = 0; offset < b64.length; offset += CHUNK) {
@@ -544,7 +544,24 @@ async function tryWakeChromeProfile(browserLabel, run, beforeState = null) {
   return false;
 }
 
+const browserQueues = new Map();
+
+function withBrowserLock(browser, task) {
+  const key = String(browser || '').trim().toLowerCase() || 'default';
+  const prev = browserQueues.get(key) || Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  const tracked = next.finally(() => {
+    if (browserQueues.get(key) === tracked) browserQueues.delete(key);
+  });
+  browserQueues.set(key, tracked);
+  return next;
+}
+
 async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 2500 }, fn) {
+  if (String(browser || '').trim().startsWith('-')) {
+    throw new Error('Invalid Chrome browser selector.');
+  }
+  return withBrowserLock(browser, async () => {
   let scope = '';
   let wokeProfile = false;
   const beforeState = run.isDefault ? await captureMacWindowState() : null;
@@ -590,6 +607,7 @@ async function withBskSession({ browser, url, run = defaultRunner(), waitMs = 25
     }
     await keepNewChromeWindowsBehind(beforeState, { restoreOnly: true });
   }
+  });
 }
 
 /* ───────── Verification ───────── */
@@ -691,7 +709,10 @@ async function verifyBrowser({
 /* ───────── Native YouTube Studio Upload via BrowserSkill ───────── */
 
 function formatLocalSchedule(isoDate) {
-  const dt = new Date(isoDate);
+  const base = new Date(isoDate);
+  // Round to nearest 15-minute increment and let Date roll midnight (e.g. 23:55 -> 00:00 next day) cleanly.
+  const roundedMins = Math.round((base.getHours() * 60 + base.getMinutes()) / 15) * 15;
+  const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, roundedMins, 0, 0);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const studioDate = `${months[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
@@ -699,10 +720,8 @@ function formatLocalSchedule(isoDate) {
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
   const yyyy = dt.getFullYear();
-  // Round to nearest 15-minute increment for YouTube Studio's schedule dropdown.
-  const totalMins = Math.round((dt.getHours() * 60 + dt.getMinutes()) / 15) * 15;
-  const h24 = Math.floor(totalMins / 60) % 24;
-  const min = totalMins % 60;
+  const h24 = dt.getHours();
+  const min = dt.getMinutes();
   const hh24 = String(h24).padStart(2, '0');
   const mStr = String(min).padStart(2, '0');
   const h12 = h24 % 12 || 12;
@@ -713,6 +732,7 @@ function formatLocalSchedule(isoDate) {
     usDate: `${mm}/${dd}/${yyyy}`,
     euDate: `${dd}/${mm}/${yyyy}`,
     isoDay: `${yyyy}-${mm}-${dd}`,
+    iso: dt.toISOString(),
     hour24: hh24,
     hour12: String(h12),
     minute: mStr,
@@ -826,13 +846,10 @@ async function publishYoutubeViaBrowser({
         let targetBtnRef = null;
         if (playlistTitle) {
           const escaped = playlistTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          targetBtnRef = await bsk.findRef(new RegExp(`button "${escaped}"`, 'i'), { last: true });
+          targetBtnRef = (await bsk.findRef(new RegExp(`(button|checkbox) "${escaped}"`, 'i'), { last: true })) || null;
+          if (targetBtnRef) await bsk.click(targetBtnRef, { waitMs: 500 }).catch(() => {});
         }
-        if (!targetBtnRef) {
-          targetBtnRef = await bsk.findRef(/checkbox "[^"]+"/i);
-        }
-        if (targetBtnRef) await bsk.click(targetBtnRef, { waitMs: 500 }).catch(() => {});
-        const plDoneRef = await bsk.findRef(/button "Done"/i);
+        const plDoneRef = (await bsk.findRef(/button "Done"/i)) || (await bsk.findRef(/button "Cancel"/i));
         if (plDoneRef) await bsk.click(plDoneRef, { waitMs: 800 });
       }
     }
@@ -1049,6 +1066,25 @@ async function publishYoutubeViaBrowser({
       const timeMenuOpen = await bsk.evaluate(`document.querySelector('ytcp-text-menu[open], tp-yt-iron-dropdown[aria-hidden="false"] tp-yt-paper-item') ? 'open' : ''`, { unverified: true });
       if (timeMenuOpen === 'open') await bsk.press('Escape', { waitMs: 350 }).catch(() => {});
       await sleep(400);
+      const readBackYtDate = String(await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.innerText?.replace(/\\s+/g, ' ').trim() || ''`, { unverified: true }) || '');
+      if (readBackYtDate && !readBackYtDate.toLowerCase().includes(sched.studioDate.toLowerCase())) {
+        await bsk.evaluate(`((dateStr) => {
+          document.querySelector('#datepicker-trigger')?.click();
+          const inp = document.querySelector('ytcp-date-picker input');
+          if (!inp) return 'no-inp';
+          inp.focus(); inp.select(); inp.value = dateStr;
+          inp.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+          inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          inp.blur();
+          return 'retried';
+        })(${JSON.stringify(sched.studioDate)})`, { unverified: true }).catch(() => {});
+        await sleep(800);
+        const recheckDate = String(await bsk.evaluate(`document.querySelector('#datepicker-trigger')?.innerText?.replace(/\\s+/g, ' ').trim() || ''`, { unverified: true }) || '');
+        if (recheckDate && !recheckDate.toLowerCase().includes(sched.studioDate.toLowerCase())) {
+          throw new Error(`Could not set YouTube schedule date to ${sched.studioDate} (picker stayed "${recheckDate}").`);
+        }
+      }
     } else {
       const pubRef = await bsk.findRef(/radio "Public"/i);
       if (pubRef) await bsk.click(pubRef, { waitMs: 700 });
@@ -1125,7 +1161,7 @@ async function publishYoutubeViaBrowser({
           const doneVisible = Boolean(doneEl && !dlgClosed && doneEl.offsetParent !== null && doneEl.getBoundingClientRect().width > 0 && doneStyle.visibility !== 'hidden' && doneStyle.display !== 'none');
           const doneDisabledOnDashboard = Boolean(doneEl && (doneEl.hasAttribute('disabled') || doneEl.getAttribute('aria-disabled') === 'true') && /Channel dashboard|Channel content|All changes saved/i.test(txt));
           const wizardClosed = (!doneVisible || doneDisabledOnDashboard) && !/Review and publish/i.test(txt) &&
-            (/Scheduled|Public|Undo changes|Channel dashboard|Channel content|All changes saved/i.test(txt) || /\\/(videos|video)\\//i.test(location.href));
+            (/Scheduled|Public|Video will be made public/i.test(txt) || /\\/video\\/[\\w-]{11}/i.test(location.href));
           const ok = hasDialogConfirm || wizardClosed;
           const link = document.querySelector('ytcp-video-share-dialog a[href*="youtu.be/"], ytcp-video-share-dialog a[href*="youtube.com/shorts/"], a[href*="youtu.be/"], a[href*="youtube.com/shorts/"]');
           const href = link ? link.getAttribute('href') || '' : '';
@@ -1157,50 +1193,69 @@ async function publishYoutubeViaBrowser({
 
     // 11. Optional: Post clip-specific firstComment right on the watch page when published immediately.
     let commentError = '';
+    let commentPosted = false;
     if (firstComment && !scheduleDate && YT_VIDEO_ID.test(resolvedId)) {
       try {
-        await bsk.nav(`https://www.youtube.com/watch?v=${resolvedId}`, { waitMs: 3500 });
-        await bsk.evaluate('window.scrollBy(0, 600); "ok"');
-        await sleep(1500);
-        const boxReady = await bsk.waitFor(async () => {
-          const ok = await bsk.evaluate(`(() => {
-            const p = document.querySelector('#placeholder-area');
-            if (p) { p.click(); return 'ok'; }
-            return '';
-          })()`);
-          return ok || null;
-        }, { timeoutMs: 15_000, intervalMs: 1200, label: 'YouTube comment box' });
-        if (boxReady) {
-          await sleep(600);
-          await bsk.evaluate(`((text) => {
-            const root = document.querySelector('#contenteditable-root');
-            if (!root) return 'no-root';
-            root.focus();
-            document.execCommand('insertText', false, text);
-            root.dispatchEvent(new InputEvent('input', { bubbles: true }));
-            return 'ok';
-          })(${JSON.stringify(String(firstComment).slice(0, 500))})`);
-          await sleep(600);
-          await bsk.evaluate(`(() => {
-            const btn = document.querySelector('#submit-button button, #submit-button');
-            if (btn) btn.click();
-            return 'ok';
-          })()`);
-          await sleep(1500);
-        }
+        commentPosted = await postCommentOnOpenSession(bsk, resolvedId, firstComment);
       } catch (err) {
         commentError = err.message;
       }
     }
 
+    const effectiveScheduleDate = scheduleDate ? formatLocalSchedule(scheduleDate).iso : null;
     return {
       id: resolvedId,
       videoId: YT_VIDEO_ID.test(resolvedId) ? resolvedId : '',
       status: scheduleDate ? 'scheduled' : 'published',
-      scheduleDate: scheduleDate ? new Date(scheduleDate).toISOString() : null,
+      scheduleDate: effectiveScheduleDate,
       url: YT_VIDEO_ID.test(resolvedId) ? `https://youtube.com/shorts/${resolvedId}` : '',
+      ...(commentPosted && { commentPosted: true }),
       ...(commentError && { commentError })
     };
+  });
+}
+
+async function postCommentOnOpenSession(bsk, videoId, firstComment, { skipNav = false } = {}) {
+  const clean = String(firstComment || '').trim().slice(0, 500);
+  if (!clean || !YT_VIDEO_ID.test(videoId || '')) return false;
+  if (!skipNav) await bsk.nav(`https://www.youtube.com/watch?v=${videoId}`, { waitMs: 3500 });
+  await bsk.evaluate('window.scrollBy(0, 600); "ok"');
+  await sleep(1500);
+  const boxReady = await bsk.waitFor(async () => {
+    const ok = await bsk.evaluate(`(() => {
+      const p = document.querySelector('#placeholder-area');
+      if (p) { p.click(); return 'ok'; }
+      return '';
+    })()`);
+    return ok || null;
+  }, { timeoutMs: 15_000, intervalMs: 1200, label: 'YouTube comment box' });
+  if (!boxReady) return false;
+  await sleep(600);
+  const inserted = await bsk.evaluate(`((text) => {
+    const root = document.querySelector('#contenteditable-root');
+    if (!root) return 'no-root';
+    root.focus();
+    document.execCommand('insertText', false, text);
+    root.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    return 'ok';
+  })(${JSON.stringify(clean)})`);
+  if (inserted !== 'ok') return false;
+  await sleep(600);
+  await bsk.evaluate(`(() => {
+    const btn = document.querySelector('#submit-button button, #submit-button');
+    if (btn) btn.click();
+    return 'ok';
+  })()`);
+  await sleep(1500);
+  return true;
+}
+
+async function postYoutubeFirstCommentViaBrowser({ browser, videoId, firstComment, run = defaultRunner() }) {
+  if (!YT_VIDEO_ID.test(videoId || '')) throw new Error('Invalid YouTube video ID.');
+  return withBskSession({ browser, url: `https://www.youtube.com/watch?v=${videoId}`, run, waitMs: 2500 }, async bsk => {
+    const ok = await postCommentOnOpenSession(bsk, videoId, firstComment, { skipNav: true });
+    if (!ok) throw new Error('Could not submit first comment on YouTube.');
+    return { posted: true };
   });
 }
 
@@ -1251,6 +1306,12 @@ async function publishFacebookViaBrowser({
     if (statusCheck.loggedOut) {
       throw new Error(`Facebook / Meta Business Suite is signed out in browser “${browser}”. Sign in at business.facebook.com and retry.`);
     }
+    if (facebookPageId && statusCheck.href && /[?&]asset_id=([^&]+)/.test(statusCheck.href)) {
+      const actualAsset = decodeURIComponent(statusCheck.href.match(/[?&]asset_id=([^&]+)/)[1]);
+      if (actualAsset && actualAsset !== String(facebookPageId)) {
+        throw new Error(`Meta Business Suite opened a different Page (${actualAsset}) instead of ${facebookPageId}.`);
+      }
+    }
 
     // Dismiss promotional mobile-app QR dialog if Meta Business Suite displays one.
     const promoDone = await bsk.findRef(/button "Done"/i);
@@ -1259,7 +1320,7 @@ async function publishFacebookViaBrowser({
     // 1. Stream local MP4 into page memory and intercept Meta Business Suite's dynamic input[type=file].click().
     const buf = await fs.promises.readFile(file);
     const b64 = buf.toString('base64');
-    const CHUNK = 900 * 1024;
+    const CHUNK = process.platform === 'win32' ? 20 * 1024 : process.platform === 'linux' ? 96 * 1024 : 512 * 1024;
     await bsk.sync();
     await bsk.evaluate('window.__2pxChunks = []; "ok"', { unverified: true });
     for (let offset = 0; offset < b64.length; offset += CHUNK) {
@@ -1608,7 +1669,7 @@ async function publishFacebookViaBrowser({
     try {
       await bsk.waitFor(async () => {
         const state = await bsk.evaluate(`(() => {
-          if (!/reels_composer/i.test(location.href)) return 'REDIRECTED';
+          if (!/reels_composer/i.test(location.href) && location.hostname === 'business.facebook.com' && !/\\/login|checkpoint|loginpage/i.test(location.href)) return 'REDIRECTED';
           const txt = document.body.innerText || '';
           if (/has been scheduled|Reel scheduled|Your reel is being processed|Your reel has been shared|View in Planner/i.test(txt)) return 'CONFIRMED';
           return '';
@@ -1630,7 +1691,7 @@ async function publishFacebookViaBrowser({
     return {
       id: 'fb-' + randomUUID().slice(0, 12),
       status: scheduleDate ? 'scheduled' : 'published',
-      scheduleDate: scheduleDate ? new Date(scheduleDate).toISOString() : null
+      scheduleDate: scheduleDate ? formatLocalSchedule(scheduleDate).iso : null
     };
   });
 }
@@ -1677,7 +1738,7 @@ async function readPublicYoutubePerformance(engineDir, videoId) {
       : (info.upload_date && /^\d{8}$/.test(info.upload_date)
         ? `${info.upload_date.slice(0, 4)}-${info.upload_date.slice(4, 6)}-${info.upload_date.slice(6, 8)}T00:00:00.000Z`
         : null);
-    const views = Number(info.view_count);
+    const views = info.view_count === null || info.view_count === undefined ? NaN : Number(info.view_count);
     if (!publishedAt || !Number.isSafeInteger(views) || views < 0) return { status: 'pending', videoId, publishedAt };
     return {
       status: 'published',
@@ -1691,8 +1752,12 @@ async function readPublicYoutubePerformance(engineDir, videoId) {
       }
     };
   } catch (err) {
-    if (/Private video|Video unavailable/i.test(err.stderr || err.message || '')) {
+    const msg = err.stderr || err.message || '';
+    if (/Private video/i.test(msg)) {
       return { status: 'pending', videoId };
+    }
+    if (/Video unavailable|This video has been removed/i.test(msg)) {
+      return { status: 'failed', videoId };
     }
     throw new Error('Could not read public YouTube stats for this Short.');
   }
@@ -1731,6 +1796,7 @@ module.exports = {
   listBrowsers,
   verifyBrowser,
   publishYoutubeViaBrowser,
+  postYoutubeFirstCommentViaBrowser,
   publishFacebookViaBrowser,
   cancelYoutubeViaBrowser,
   readPublicYoutubePerformance,

@@ -23,13 +23,13 @@
   }
   .lib-source[data-mode="file"] { padding-left: 6.5px; }
   .lib-source:hover { background: var(--field-hover); border-color: var(--stroke-2); }
-  .lib-source:focus-within { border-color: var(--accent-line); box-shadow: var(--ring); }
+  .lib-source:has(.lib-url:focus) { border-color: var(--accent-line); box-shadow: var(--ring); }
   .lib-field[data-state="error"] .lib-source { border-color: var(--bad-line); }
-  .lib-field[data-state="error"] .lib-source:focus-within { box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--bad) 28%, transparent); }
+  .lib-field[data-state="error"] .lib-source:has(.lib-url:focus) { box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--bad) 28%, transparent); }
   .lib-field[data-state="ok"] .lib-source { border-color: color-mix(in oklab, var(--ok) 42%, transparent); }
   .lib-field .field__msg { padding-inline: 17.5px; }
   .lib-source__lead { margin-right: 5px; font-size: 19px; color: var(--fg-3); transition: color var(--d) var(--ease); }
-  .lib-source:focus-within .lib-source__lead { color: var(--accent); }
+  .lib-source:has(.lib-url:focus) .lib-source__lead { color: var(--accent); }
   .lib-url { flex: 1; min-width: 0; height: 32px; padding: 0; border: 0; background: transparent; font-size: 14px; }
   .lib-url:focus-visible { outline: none; }
   .lib-url::placeholder { color: var(--fg-3); }
