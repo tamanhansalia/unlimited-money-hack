@@ -1,10 +1,12 @@
-"""Procedural studio sound design for AI Explainer videos (pure Python stdlib + WAV).
+"""High-Velocity Documentary Sound Design for 2PixelHack AI Explainer Shorts (v2).
 
-Generates crisp, copyright-free tactile SFX & an optional warm studio ambient bed:
-- Soft air whoosh on scene transitions
-- Tactile pop / marimba tap on visual reveals
-- Subtle bright shimmer chime on opening hook and closing takeaway
-- Gentle low-passed ambient studio pulse bed ducked cleanly under voiceover
+Generates crisp, copyright-free cinema/documentary SFX & a modern rhythmic tension bed:
+- Frame-1 & twist sub-bass impact drops (115Hz -> 36Hz)
+- High-velocity directional whip-whooshes on fast cuts
+- Mechanical camera shutter / paper-slap transients for Vox cutouts & shutter reveals
+- Tactile felt-tip marker highlighter swipes
+- Rising tension sweeps leading into major reveals
+- Subtle driving modern 116 BPM muted documentary pulse bed (ducked cleanly beneath narration)
 """
 
 import array
@@ -24,8 +26,27 @@ def _clamp16(val):
     return int(val * 32767.0)
 
 
-def _add_whoosh(buf, start_sec, duration=0.28, amp=0.17, rng=None):
-    """Smooth band-shaped filtered air whoosh for snappy scene transitions."""
+def _add_bass_drop(buf, start_sec, duration=0.58, amp=0.34):
+    """Punchy cinematic sub-bass impact hit for hook frame-1 & major plot twists."""
+    start_idx = max(0, int(start_sec * SAMPLE_RATE))
+    n = int(duration * SAMPLE_RATE)
+    end_idx = min(len(buf), start_idx + n)
+    if end_idx <= start_idx:
+        return
+    phase = 0.0
+    for i in range(end_idx - start_idx):
+        t = i / SAMPLE_RATE
+        p = i / max(1, n - 1)
+        freq = 128.0 * math.exp(-t * 6.5) + 34.0
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        attack = min(1.0, t / 0.008)
+        env = attack * math.exp(-t * 5.2) * (1.0 - p * 0.25)
+        punch = math.sin(phase) + 0.28 * math.sin(2.0 * phase) * math.exp(-t * 14.0)
+        buf[start_idx + i] += amp * env * punch
+
+
+def _add_whoosh(buf, start_sec, duration=0.22, amp=0.20, rng=None):
+    """Crisp fast air whip-whoosh for 2-second visual cuts & whip pans."""
     rng = rng or random.Random(42)
     start_idx = max(0, int(start_sec * SAMPLE_RATE))
     n = int(duration * SAMPLE_RATE)
@@ -36,22 +57,82 @@ def _add_whoosh(buf, start_sec, duration=0.28, amp=0.17, rng=None):
     prev = 0.0
     for i in range(end_idx - start_idx):
         p = i / max(1, n - 1)
-        env = math.sin(math.pi * p) ** 1.7
-        # Sweep filter alpha upward then down for a crisp motion whoosh
-        alpha = 0.04 + 0.24 * (math.sin(math.pi * p) ** 1.3)
+        env = math.sin(math.pi * p) ** 1.45
+        alpha = 0.06 + 0.34 * (math.sin(math.pi * p) ** 1.2)
         noise = rng.uniform(-1.0, 1.0)
         lp = lp + alpha * (noise - lp)
-        hp = lp - 0.86 * prev
+        hp = lp - 0.84 * prev
         prev = lp
-        # Add subtle low tonal swell
-        swell = 0.18 * math.sin(2.0 * math.pi * (160.0 + 260.0 * p) * (i / SAMPLE_RATE))
-        buf[start_idx + i] += amp * env * (hp * 1.65 + swell)
+        swell = 0.16 * math.sin(2.0 * math.pi * (190.0 + 340.0 * p) * (i / SAMPLE_RATE))
+        buf[start_idx + i] += amp * env * (hp * 1.75 + swell)
 
 
-def _add_pop(buf, start_sec, base_freq=520.0, amp=0.14):
-    """Short, tactile upward-pitching UI pop for chart & card reveals."""
+def _add_shutter(buf, start_sec, amp=0.20, rng=None):
+    """Crisp mechanical camera shutter / paper card slap on twos."""
+    rng = rng or random.Random(108)
     start_idx = max(0, int(start_sec * SAMPLE_RATE))
-    n = int(0.085 * SAMPLE_RATE)
+    n = int(0.055 * SAMPLE_RATE)
+    end_idx = min(len(buf), start_idx + n)
+    if end_idx <= start_idx:
+        return
+    lp = 0.0
+    for i in range(end_idx - start_idx):
+        t = i / SAMPLE_RATE
+        # Two tight mechanical micro-transients (0ms + 18ms)
+        e1 = math.exp(-t * 140.0)
+        e2 = math.exp(-abs(t - 0.018) * 180.0) * 0.72 if t >= 0.016 else 0.0
+        noise = rng.uniform(-1.0, 1.0)
+        lp = lp + 0.55 * (noise - lp)
+        click = math.sin(2.0 * math.pi * 1450.0 * t) * e1 + lp * 0.9 * (e1 + e2)
+        buf[start_idx + i] += amp * click
+
+
+def _add_marker_swipe(buf, start_sec, duration=0.26, amp=0.15, rng=None):
+    """Tactile felt-tip highlighter sweep across archival paper."""
+    rng = rng or random.Random(303)
+    start_idx = max(0, int(start_sec * SAMPLE_RATE))
+    n = int(duration * SAMPLE_RATE)
+    end_idx = min(len(buf), start_idx + n)
+    if end_idx <= start_idx:
+        return
+    lp = 0.0
+    prev = 0.0
+    for i in range(end_idx - start_idx):
+        p = i / max(1, n - 1)
+        env = math.sin(math.pi * p) ** 0.9
+        noise = rng.uniform(-1.0, 1.0)
+        lp = lp + 0.42 * (noise - lp)
+        bp = lp - 0.92 * prev
+        prev = lp
+        squeak = 0.14 * math.sin(2.0 * math.pi * (920.0 + 380.0 * p) * (i / SAMPLE_RATE))
+        buf[start_idx + i] += amp * env * (bp * 2.1 + squeak)
+
+
+def _add_riser(buf, end_sec, duration=0.75, amp=0.17, rng=None):
+    """Forward-momentum tension riser culminating cleanly into a big visual reveal."""
+    rng = rng or random.Random(512)
+    start_sec = max(0.0, end_sec - duration)
+    start_idx = int(start_sec * SAMPLE_RATE)
+    n = int(duration * SAMPLE_RATE)
+    end_idx = min(len(buf), start_idx + n)
+    if end_idx <= start_idx:
+        return
+    lp = 0.0
+    phase = 0.0
+    for i in range(end_idx - start_idx):
+        p = i / max(1, n - 1)
+        env = (p ** 2.1) * (1.0 if p < 0.94 else (1.0 - p) / 0.06)
+        freq = 140.0 + 540.0 * (p ** 1.6)
+        phase += 2.0 * math.pi * freq / SAMPLE_RATE
+        noise = rng.uniform(-1.0, 1.0)
+        lp = lp + (0.04 + 0.36 * p) * (noise - lp)
+        buf[start_idx + i] += amp * env * (0.55 * math.sin(phase) + 0.85 * lp)
+
+
+def _add_pop(buf, start_sec, base_freq=560.0, amp=0.14):
+    """Short, tactile upward-pitching UI pop for chart & stat reveals."""
+    start_idx = max(0, int(start_sec * SAMPLE_RATE))
+    n = int(0.075 * SAMPLE_RATE)
     end_idx = min(len(buf), start_idx + n)
     if end_idx <= start_idx:
         return
@@ -59,15 +140,15 @@ def _add_pop(buf, start_sec, base_freq=520.0, amp=0.14):
     for i in range(end_idx - start_idx):
         t = i / SAMPLE_RATE
         p = i / max(1, n - 1)
-        env = math.sin(min(1.0, p * 8.0) * math.pi * 0.5) * math.exp(-t * 38.0)
-        freq = base_freq * (1.0 + 0.55 * (1.0 - p))
+        env = math.sin(min(1.0, p * 9.0) * math.pi * 0.5) * math.exp(-t * 42.0)
+        freq = base_freq * (1.0 + 0.62 * (1.0 - p))
         phase += 2.0 * math.pi * freq / SAMPLE_RATE
-        sample = math.sin(phase) + 0.25 * math.sin(2.0 * phase)
+        sample = math.sin(phase) + 0.22 * math.sin(2.0 * phase)
         buf[start_idx + i] += amp * env * sample
 
 
-def _add_chime(buf, start_sec, freqs=(523.25, 659.25, 783.99), amp=0.075, duration=0.65):
-    """Subtle warm glass-marimba triad shimmer for opening hook & final takeaway."""
+def _add_chime(buf, start_sec, freqs=(523.25, 659.25, 783.99), amp=0.075, duration=0.62):
+    """Warm crystalline harmonic lift for opening hook & closing takeaway."""
     start_idx = max(0, int(start_sec * SAMPLE_RATE))
     n = int(duration * SAMPLE_RATE)
     end_idx = min(len(buf), start_idx + n)
@@ -75,52 +156,51 @@ def _add_chime(buf, start_sec, freqs=(523.25, 659.25, 783.99), amp=0.075, durati
         return
     for i in range(end_idx - start_idx):
         t = i / SAMPLE_RATE
-        attack = min(1.0, t / 0.018)
-        decay = math.exp(-t * 5.2)
+        attack = min(1.0, t / 0.014)
+        decay = math.exp(-t * 5.6)
         val = sum(math.sin(2.0 * math.pi * f * t) for f in freqs) / max(1, len(freqs))
         buf[start_idx + i] += amp * attack * decay * val
 
 
-def _add_ambient_bed(buf, total_duration, amp=0.048):
-    """Warm minimalist modern studio ambient chord pulse (subtle, cleanly ducked under narration)."""
+def _add_documentary_pulse_bed(buf, total_duration, amp=0.052):
+    """Modern dark-documentary rhythmic tension pulse (116 BPM muted sub + crisp hi-tick, zero elevator chords)."""
     total_samples = len(buf)
-    chords = [
-        (130.81, 196.00, 246.94, 329.63),  # Cmaj7
-        (110.00, 164.81, 220.00, 261.63),  # Am7
-        (87.31, 130.81, 174.61, 220.00),   # Fmaj7
-        (98.00, 146.83, 196.00, 246.94),   # G6
-    ]
-    bar_sec = 4.0
-    fade_in = 0.8
-    fade_out = 1.4
+    # Dark modern tension progression (D minor -> Bb -> C -> A minor, low-passed warm bass + fifth)
+    roots = [73.42, 58.27, 65.41, 55.00]
+    beat_sec = 60.0 / 116.0  # 116 BPM crisp forward momentum
+    bar_sec = beat_sec * 8.0
+    fade_in = 0.55
+    fade_out = 1.1
+    rng = random.Random(77)
     for i in range(total_samples):
         t = i / SAMPLE_RATE
         bar_pos = t / bar_sec
-        chord_idx = int(bar_pos) % len(chords)
-        next_idx = (chord_idx + 1) % len(chords)
-        frac = bar_pos - int(bar_pos)
-        # Smooth crossfade in the final 18% of each 4s bar
-        blend = max(0.0, (frac - 0.82) / 0.18) if frac > 0.82 else 0.0
-        c1 = chords[chord_idx]
-        c2 = chords[next_idx]
-        pad1 = sum(math.sin(2.0 * math.pi * f * t) for f in c1) * 0.25
-        pad2 = sum(math.sin(2.0 * math.pi * f * t) for f in c2) * 0.25
-        pad = pad1 * (1.0 - blend) + pad2 * blend
-        # Gentle 120 BPM subtle pulse envelope (2 Hz)
-        pulse = 0.78 + 0.22 * math.sin(2.0 * math.pi * 1.0 * t)
-        # Soft sub-tick every 0.5s for forward momentum
-        beat_t = t % 0.5
-        tick = 0.18 * math.sin(2.0 * math.pi * 88.0 * beat_t) * math.exp(-beat_t * 32.0)
+        root = roots[int(bar_pos) % len(roots)]
+        # Warm dark bass drone + open fifth (never bright/cheesy)
+        drone = 0.45 * math.sin(2.0 * math.pi * root * t) + 0.22 * math.sin(2.0 * math.pi * (root * 1.5) * t)
+        # Subtle 8th-note muted bass pulse
+        sub_t = t % (beat_sec * 0.5)
+        pulse = math.exp(-sub_t * 11.0)
+        # Tight low kick thump on beats 1 & 3
+        kick_t = t % (beat_sec * 2.0)
+        kick = 0.42 * math.sin(2.0 * math.pi * (76.0 * math.exp(-kick_t * 18.0) + 38.0) * kick_t) * math.exp(-kick_t * 16.0)
+        # Subtle crisp hi-tech clock tick on off-beats
+        tick_t = (t + beat_sec * 0.5) % beat_sec
+        tick = 0.09 * (rng.uniform(-1.0, 1.0)) * math.exp(-tick_t * 140.0) if tick_t < 0.025 else 0.0
+
         env = 1.0
         if t < fade_in:
             env = t / fade_in
         elif total_duration - t < fade_out:
             env = max(0.0, (total_duration - t) / fade_out)
-        buf[i] += amp * env * (pad * pulse + tick)
+        buf[i] += amp * env * (drone * (0.45 + 0.55 * pulse) + kick + tick)
 
 
-def build_sound_design_track(timed_scenes, total_duration, out_wav, *, mode="studio"):
-    """Render a full-length 44.1kHz mono WAV containing synced transition SFX and optional ambient bed."""
+def build_high_velocity_sfx(beat_cues, total_duration, out_wav, *, mode="studio"):
+    """Render a 44.1kHz mono WAV with a modern documentary pulse bed + exact SFX cues on every 2s visual beat.
+
+    beat_cues: list of dicts like {"time": 2.4, "kind": "whip|shutter|marker|bass_drop|riser|pop|chime"}
+    """
     out_wav = Path(out_wav)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     total_duration = max(1.0, float(total_duration))
@@ -129,21 +209,26 @@ def build_sound_design_track(timed_scenes, total_duration, out_wav, *, mode="stu
     rng = random.Random(2026)
 
     if mode == "studio":
-        _add_ambient_bed(buf, total_duration, amp=0.044)
+        _add_documentary_pulse_bed(buf, total_duration, amp=0.052)
 
     if mode in ("studio", "sfx-only"):
-        for idx, scene in enumerate(timed_scenes or []):
-            st = float(scene.get("startSec") or 0.0)
-            vtype = scene.get("visualType") or ""
-            if idx == 0:
-                _add_chime(buf, max(0.02, st + 0.06), freqs=(523.25, 659.25, 783.99), amp=0.075, duration=0.55)
+        for idx, cue in enumerate(beat_cues or []):
+            t = max(0.0, float(cue.get("time") or 0.0))
+            kind = str(cue.get("kind") or "whip").lower()
+            if kind == "bass_drop":
+                _add_bass_drop(buf, t, duration=0.55, amp=0.34)
+            elif kind == "shutter":
+                _add_shutter(buf, t, amp=0.22, rng=rng)
+            elif kind == "marker":
+                _add_marker_swipe(buf, t, duration=0.26, amp=0.16, rng=rng)
+            elif kind == "riser":
+                _add_riser(buf, t, duration=0.72, amp=0.18, rng=rng)
+            elif kind == "pop":
+                _add_pop(buf, t, base_freq=520.0 + (idx % 4) * 65.0, amp=0.15)
+            elif kind == "chime":
+                _add_chime(buf, t, freqs=(587.33, 739.99, 880.0), amp=0.08, duration=0.65)
             else:
-                _add_whoosh(buf, max(0.0, st - 0.06), duration=0.24, amp=0.16, rng=rng)
-                _add_pop(buf, st + 0.16, base_freq=460.0 + (idx % 3) * 65.0, amp=0.12)
-            if vtype in ("stat_counter", "bar_chart", "line_chart", "comparison_split"):
-                _add_pop(buf, st + 0.48, base_freq=620.0, amp=0.10)
-            if idx == len(timed_scenes) - 1 and idx > 0:
-                _add_chime(buf, st + 0.25, freqs=(587.33, 739.99, 880.0), amp=0.07, duration=0.65)
+                _add_whoosh(buf, max(0.0, t - 0.05), duration=0.22, amp=0.20, rng=rng)
 
     pcm = array.array("h", (_clamp16(s) for s in buf))
     with wave.open(str(out_wav), "wb") as wav:
@@ -152,3 +237,25 @@ def build_sound_design_track(timed_scenes, total_duration, out_wav, *, mode="stu
         wav.setframerate(SAMPLE_RATE)
         wav.writeframes(pcm.tobytes())
     return out_wav
+
+
+def build_sound_design_track(timed_scenes, total_duration, out_wav, *, mode="studio"):
+    """Render a full-length 44.1kHz mono WAV synced to scene transitions & internal mid-scene beats."""
+    cues = []
+    scenes = list(timed_scenes or [])
+    for idx, scene in enumerate(scenes):
+        st = float(scene.get("startSec") or 0.0)
+        dur = float(scene.get("durationSec") or 4.0)
+        vtype = scene.get("visualType") or ""
+        if idx == 0:
+            cues.append({"time": max(0.02, st), "kind": "bass_drop"})
+        else:
+            cues.append({"time": st, "kind": "shutter" if vtype == "quote_callout" else "whip"})
+            cues.append({"time": st + 0.14, "kind": "pop"})
+        if vtype == "quote_callout":
+            cues.append({"time": st + 0.55, "kind": "marker"})
+        elif dur >= 4.8:
+            cues.append({"time": st + dur * 0.5, "kind": "pop"})
+        if idx == len(scenes) - 1 and idx > 0:
+            cues.append({"time": st + 0.2, "kind": "chime"})
+    return build_high_velocity_sfx(cues, total_duration, out_wav, mode=mode)

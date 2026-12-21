@@ -20,12 +20,15 @@ class Provider(NamedTuple):
     npm_package: str = ""
 
 
+DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
+DEFAULT_ANTIGRAVITY_EFFORT = "high"
+
 PROVIDERS = {
+    "antigravity": Provider("Antigravity CLI (Gemini Neon · High)", "agy"),
     "codex": Provider("Codex CLI", "codex", "@openai/codex"),
     "claude": Provider("Claude Code", "claude", "@anthropic-ai/claude-code"),
     "gemini": Provider("Gemini CLI", "gemini", "@google/gemini-cli"),
     "grok": Provider("Grok Build", "grok"),
-    "antigravity": Provider("Antigravity CLI", "agy"),
     "cursor": Provider("Cursor Agent", "cursor-agent"),
     "muse": Provider("Muse Code", "muse"),
 }
@@ -176,16 +179,16 @@ def request_for(provider, prompt, workdir, *, effort="low"):
                  "--policy", str(policy), "-e", "none"], prompt, "response")
     if provider == "antigravity":
         # Headless JSON streaming accepts transcripts over stdin on every OS.
+        # Locked to Gemini Neon (High) with high reasoning effort unless explicitly overridden via env.
         deny = [f"{action}(*)" for action in
                 ("command", "unsandboxed", "read_file", "write_file", "read_url", "execute_url", "mcp")]
         settings = json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
         message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False)
-        agy_effort = os.environ.get("ANTIGRAVITY_EFFORT", "").strip() or effort
-        args = ["--input-format", "stream-json", "--output-format", "stream-json", "--effort", agy_effort,
+        agy_model = os.environ.get("ANTIGRAVITY_MODEL", "").strip() or DEFAULT_ANTIGRAVITY_MODEL
+        agy_effort = os.environ.get("ANTIGRAVITY_EFFORT", "").strip() or DEFAULT_ANTIGRAVITY_EFFORT
+        args = ["--input-format", "stream-json", "--output-format", "stream-json",
+                "--model", agy_model, "--effort", agy_effort,
                 "--disable-slash-commands", "--settings", settings]
-        agy_model = os.environ.get("ANTIGRAVITY_MODEL", "").strip()
-        if agy_model:
-            args.extend(["--model", agy_model])
         return (args, message + "\n", "agy_stream")
     if provider == "cursor":
         settings = workdir / ".cursor" / "cli.json"

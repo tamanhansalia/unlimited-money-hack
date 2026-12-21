@@ -399,12 +399,13 @@ export function createExplainerView() {
   /* ───────── STEP 4: Review Spec & Render ───────── */
 
   const cliFields = createCliFields({
-    idPrefix: 'exp',
-    providerLabel: 'Script & Director AI CLI',
-    seoLabel: 'Packaging & SEO AI CLI',
-    defaultProvider: saved.provider,
-    defaultSeoProvider: saved.seoProvider,
-    onChange: () => paintActionStates()
+    generationId: 'exp-cli',
+    seoId: 'exp-seo',
+    onUpdate: () => paintActionStates()
+  });
+  cliFields.setValues({
+    provider: saved.provider || 'antigravity',
+    seoProvider: saved.seoProvider || ''
   });
   const specSummaryEl = h('div', { class: 'exp-spec-grid' });
   const stageMockupEl = h('div', { class: 'exp-stage-preview' });
@@ -423,9 +424,11 @@ export function createExplainerView() {
       h('div', { class: 'exp-review-left' },
         specSummaryEl,
         h('div', { class: 'exp-cli-box' },
-          h('strong', { class: 'exp-cli-box__title', text: 'Local AI CLIs' }),
-          cliFields.row,
-          cliFields.note)),
+          h('div', { class: 'exp-voice-box__head' },
+            h('strong', { class: 'exp-cli-box__title', text: 'Local AI CLIs (Default: Antigravity · Gemini Neon High)' }),
+            cliFields.rescan),
+          h('div', { class: 'exp-row-split' }, cliFields.generation, cliFields.seo),
+          cliFields.notice)),
       stageMockupEl),
     h('div', { class: 'exp-pane__foot' }, step4BackBtn, generateBtn));
 
@@ -849,7 +852,7 @@ export function createExplainerView() {
   function paintActionStates() {
     const cli = cliFields.selection();
     const hasInput = Boolean(form.topic.trim() || form.sourceUrl.trim() || storyboard);
-    const cliOk = Boolean(cli?.ready && cli?.provider);
+    const cliOk = Boolean(cli?.provider);
     researchBtn.disabled = researching || !cliOk;
     draftBtn.disabled = drafting || !cliOk || !hasInput;
     previewVoiceBtn.disabled = previewingVoice;
@@ -898,7 +901,7 @@ export function createExplainerView() {
 
   async function doResearch() {
     const cli = cliFields.selection();
-    if (!cli?.ready) { toast('Connect an AI CLI in Settings first.', { kind: 'error' }); return; }
+    if (!cli?.provider) { toast('Connect an AI CLI in Step 4 or Settings first.', { kind: 'error' }); return; }
     researching = true;
     setBusy(researchBtn, true, 'Scouting Last30Days…');
     paintActionStates();
@@ -957,7 +960,7 @@ export function createExplainerView() {
 
   async function doDraftScript() {
     const cli = cliFields.selection();
-    if (!cli?.ready) { toast('Connect an AI CLI in Settings first.', { kind: 'error' }); return; }
+    if (!cli?.provider) { toast('Connect an AI CLI in Step 4 or Settings first.', { kind: 'error' }); return; }
     if (!form.topic.trim() && !form.sourceUrl.trim()) {
       toast('Lock a topic in Step 1 first.', { kind: 'info' });
       goToStep(1);
@@ -1002,7 +1005,7 @@ export function createExplainerView() {
 
   async function doGenerate() {
     const cli = cliFields.selection();
-    if (!cli?.ready) { toast('Connect an AI CLI in Settings first.', { kind: 'error' }); return; }
+    if (!cli?.provider) { toast('Connect an AI CLI in Step 4 or Settings first.', { kind: 'error' }); return; }
     submitting = true;
     setBusy(generateBtn, true, 'Queueing render…');
     paintActionStates();
@@ -1046,7 +1049,7 @@ export function createExplainerView() {
   return {
     el,
     show() {
-      cliFields.sync();
+      void cliFields.scan();
       paintAll();
       void loadPresets();
       if (doctorState.status === 'idle') void runDoctor();
@@ -1056,7 +1059,6 @@ export function createExplainerView() {
       }
     },
     render() {
-      cliFields.sync();
       paintActionStates();
     }
   };

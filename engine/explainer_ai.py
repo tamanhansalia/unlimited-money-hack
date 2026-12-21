@@ -626,10 +626,12 @@ def generate_storyboard(provider, topic, *, category="ai", fmt="short", theme=""
     dossier_block = _format_dossier_block(dossier)
     is_short = fmt_spec["id"] in ("short", "quick")
     short_pacing_rule = (
-        f"CRITICAL SHORTS RULE: This is a {fmt_spec['width']}×{fmt_spec['height']} VERTICAL SHORT! "
+        f"CRITICAL HIGH-VELOCITY SHORTS RULE: This is a {fmt_spec['width']}×{fmt_spec['height']} VERTICAL SHORT! "
         f"Keep total spoken words between {min_s * min_w} and {fmt_spec.get('maxWords', 270)} words "
-        f"(~{fmt_spec.get('targetSeconds', 78)}s target, <= {fmt_spec.get('maxSeconds', 118)} seconds total — a full 1 to 2 minute story!). "
-        "Every beat cuts cleanly every 5–10 seconds with a completely fresh visual scene.\n"
+        f"(~{fmt_spec.get('targetSeconds', 78)}s target, <= {fmt_spec.get('maxSeconds', 118)} seconds total). "
+        "NEVER let a visual stay static! Use causal narrative bridges ('which forced...', 'until physics...', 'except...') "
+        "instead of flat periods, and split every beat into fast 2–3 second visual events (whip pans, zooms, paper highlighters, "
+        "morphing charts, bold 3-word slams) with a seamless ending that loops back into the opening hook.\n"
         if is_short else
         f"This is a widescreen 16:9 YouTube explainer (~{fmt_spec['targetSeconds']}s, {min_s}–{max_s} scenes).\n"
     )

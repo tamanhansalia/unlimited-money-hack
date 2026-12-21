@@ -34,7 +34,8 @@ class CliAdapterTests(unittest.TestCase):
                         self.assertEqual(prompt_file.read_text(encoding="utf-8"), prompt)
                     elif provider == "antigravity":
                         self.assertEqual(json.loads(input)["message"]["content"], prompt)
-                        self.assertEqual(args[args.index("--effort") + 1], "low")
+                        self.assertEqual(args[args.index("--model") + 1], "gemini-4-neon-high")
+                        self.assertEqual(args[args.index("--effort") + 1], "high")
                     else:
                         self.assertEqual(input, prompt)
                     return subprocess.CompletedProcess(args, 0, outputs.get(provider, reply), "")
@@ -48,7 +49,7 @@ class CliAdapterTests(unittest.TestCase):
                 check_cli("cursor")
         bad_reply = subprocess.CompletedProcess(["agy"], 0, '{"event":"init"}', "")
         with patch("clip_ai.command_for", return_value=["agy"]), patch("clip_ai.subprocess.run", return_value=bad_reply):
-            with self.assertRaisesRegex(RuntimeError, "Antigravity CLI responded without valid JSON"):
+            with self.assertRaisesRegex(RuntimeError, r"Antigravity CLI.*responded without valid JSON"):
                 check_cli("antigravity")
 
 
