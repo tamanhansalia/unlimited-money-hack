@@ -34,8 +34,8 @@ class CliAdapterTests(unittest.TestCase):
                         self.assertEqual(prompt_file.read_text(encoding="utf-8"), prompt)
                     elif provider == "antigravity":
                         self.assertEqual(json.loads(input)["message"]["content"], prompt)
-                        self.assertEqual(args[args.index("--model") + 1], "gemini-4-neon-high")
-                        self.assertEqual(args[args.index("--effort") + 1], "high")
+                        self.assertEqual(args[args.index("--model") + 1], "gemini-4-neon-xhigh")
+                        self.assertEqual(args[args.index("--effort") + 1], "xhigh")
                     else:
                         self.assertEqual(input, prompt)
                     return subprocess.CompletedProcess(args, 0, outputs.get(provider, reply), "")

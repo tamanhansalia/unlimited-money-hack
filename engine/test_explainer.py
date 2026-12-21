@@ -10,6 +10,7 @@ from unittest import mock
 
 import explainer
 import explainer_ai
+import explainer_anim_skills
 import explainer_director
 import explainer_render
 import explainer_research
@@ -278,6 +279,43 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
             self.assertEqual(meta["explainer"]["format"], "short")
             self.assertEqual(meta["explainer"]["style"], "cinematic-board")
             self.assertEqual(meta["explainer"]["theme"], "cinematic-board")
+
+    def test_multi_skill_shot_planner_and_viral_ass_captions(self):
+        storyboard = {
+            "topic": "1ms Physics Trap",
+            "category": "ai",
+            "style": "editorial-reel",
+            "scenes": [
+                {"visualType": "hook_hero", "headline": "1ms Physics Trap", "subtext": "$10B chips", "durationSec": 4.5},
+                {"visualType": "bar_chart", "headline": "Black Market Growth", "metricValue": "$10B", "durationSec": 4.2},
+                {"visualType": "process_flow", "headline": "3nm Silicon Vault", "bullets": ["Coldplate: copper", "HBM3e: 141GB", "Die: 3nm"], "durationSec": 4.8},
+                {"visualType": "timeline_steps", "headline": "Singapore Fiber", "durationSec": 4.4},
+                {"visualType": "takeaway_close", "headline": "Einstein Enforces It", "durationSec": 4.1},
+            ],
+        }
+        shots = explainer_anim_skills.build_skill_shots_from_storyboard(storyboard, {"scenes": storyboard["scenes"]})
+        self.assertEqual(len(shots), 5)
+        self.assertEqual(shots[0]["skill"], "vox")
+        self.assertEqual(shots[1]["skill"], "graph")
+        self.assertEqual(shots[2]["skill"], "breakdown")
+        self.assertEqual(shots[3]["skill"], "map-route")
+        self.assertEqual(shots[4]["skill"], "anthropic")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ass_path = explainer_anim_skills.build_ass_viral_captions(
+                [
+                    {"word": "Smugglers", "start": 0.0, "end": 0.4},
+                    {"word": "cannot", "start": 0.4, "end": 0.8},
+                    {"word": "beat", "start": 0.8, "end": 1.1},
+                    {"word": "light.", "start": 1.1, "end": 1.5},
+                ],
+                Path(tmp) / "captions.ass",
+            )
+            ass_text = ass_path.read_text(encoding="utf-8")
+            self.assertIn("PlayResX: 1080", ass_text)
+            self.assertIn("PlayResY: 1920", ass_text)
+            self.assertIn("SMUGGLERS", ass_text)
+            self.assertIn(r"\c&H0047E0FF&", ass_text)
 
 
 if __name__ == "__main__":

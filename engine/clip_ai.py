@@ -20,11 +20,11 @@ class Provider(NamedTuple):
     npm_package: str = ""
 
 
-DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
-DEFAULT_ANTIGRAVITY_EFFORT = "high"
+DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-xhigh"
+DEFAULT_ANTIGRAVITY_EFFORT = "xhigh"
 
 PROVIDERS = {
-    "antigravity": Provider("Antigravity CLI (Gemini Neon · High)", "agy"),
+    "antigravity": Provider("Antigravity CLI (Gemini Neon · XHigh)", "agy"),
     "codex": Provider("Codex CLI", "codex", "@openai/codex"),
     "claude": Provider("Claude Code", "claude", "@anthropic-ai/claude-code"),
     "gemini": Provider("Gemini CLI", "gemini", "@google/gemini-cli"),
@@ -179,9 +179,9 @@ def request_for(provider, prompt, workdir, *, effort="low"):
                  "--policy", str(policy), "-e", "none"], prompt, "response")
     if provider == "antigravity":
         # Headless JSON streaming accepts transcripts over stdin on every OS.
-        # Locked to Gemini Neon (High) with high reasoning effort unless explicitly overridden via env.
+        # Locked to Gemini Neon (XHigh) with xhigh reasoning effort unless explicitly overridden via env.
         deny = [f"{action}(*)" for action in
-                ("command", "unsandboxed", "read_file", "write_file", "read_url", "execute_url", "mcp")]
+                ("command", "read_file", "write_file", "read_url", "execute_url", "mcp")]
         settings = json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
         message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False)
         agy_model = os.environ.get("ANTIGRAVITY_MODEL", "").strip() or DEFAULT_ANTIGRAVITY_MODEL
@@ -212,7 +212,7 @@ def request_for(provider, prompt, workdir, *, effort="low"):
     raise ValueError("Choose a supported AI CLI.")
 
 
-def ask(provider, prompt, timeout=240, *, effort="low"):
+def ask(provider, prompt, timeout=360, *, effort="low"):
     cmd = command_for(provider)
     spec = PROVIDERS[provider]
     if not cmd:

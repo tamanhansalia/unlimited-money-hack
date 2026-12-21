@@ -425,7 +425,7 @@ export function createExplainerView() {
         specSummaryEl,
         h('div', { class: 'exp-cli-box' },
           h('div', { class: 'exp-voice-box__head' },
-            h('strong', { class: 'exp-cli-box__title', text: 'Local AI CLIs (Default: Antigravity · Gemini Neon High)' }),
+            h('strong', { class: 'exp-cli-box__title', text: 'Local AI CLIs (Default: Antigravity · Gemini Neon XHigh)' }),
             cliFields.rescan),
           h('div', { class: 'exp-row-split' }, cliFields.generation, cliFields.seo),
           cliFields.notice)),

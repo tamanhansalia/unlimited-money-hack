@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 import explainer_ai
+import explainer_anim_skills
 import explainer_cinematic
 import explainer_director
 import explainer_render
@@ -167,16 +168,28 @@ def produce_explainer(
                     storyboard, timed_scenes=timing["scenes"], total_duration=timing["totalDurationSec"]
                 )
 
-        # 4 & 5. Render via Native Moh4696/cinematic-skill Skia Engine (for `cinematic-board` in Fast mode)
-        # OR compile & render via HyperFrames (7 styles / AI Motion Director)
+        # 4 & 5. Render via:
+        #   a) Native Moh4696/cinematic-skill Skia Engine (for `cinematic-board`)
+        #   b) Native Multi-Skill 3D/GLSL/Vector Studio Engine (`claude-animation-skills`: Vox 3D map, PBR Breakdown,
+        #      Map-Route, Anthropic GLSL, Kurzgesagt, Graph, Dan Koe, Minimalistic Graphics) for 9:16 portrait reels
+        #   c) HyperFrames fallback / 16:9 widescreen / AI Motion Director
         use_native_cinematic = (
             storyboard["style"] == "cinematic-board"
             and chosen_mode == "fast"
             and explainer_cinematic.is_available()
             and not force_offline_tts
         )
+        use_native_skills = (
+            not use_native_cinematic
+            and fmt_spec["width"] == 1080
+            and fmt_spec["height"] == 1920
+            and storyboard["style"] in explainer_anim_skills.MULTI_SKILL_STYLES
+            and chosen_mode == "fast"
+            and explainer_anim_skills.is_available()
+            and not force_offline_tts
+        )
         director_info = None
-        check_res = {"exitCode": 0, "report": {"ok": True, "engine": "cinematic-skill-skia"}}
+        check_res = {"exitCode": 0, "report": {"ok": True, "engine": "cinematic-skill-skia" if use_native_cinematic else ("claude-animation-skills" if use_native_skills else "hyperframes")}}
         check_summary = check_res["report"]
         temp_mp4 = work_dir / f"{clip_id}.mp4"
         thumb_png_path = None
@@ -191,6 +204,19 @@ def produce_explainer(
             explainer_cinematic.render_cinematic_project(
                 project_dir, storyboard, timing, temp_mp4,
                 caption_style=captions, quality=quality, look=cin_look, thumb_png=candidate_thumb,
+            )
+            if candidate_thumb.is_file():
+                thumb_png_path = candidate_thumb
+        elif use_native_skills:
+            print("Explainer stage: compile", flush=True)
+            print(f"Building native Multi-Skill 3D/GLSL/Vector studio reel ({storyboard['style']})...", flush=True)
+            print("Explainer stage: render", flush=True)
+            candidate_thumb = work_dir / f"{clip_id}_thumb.png"
+            explainer_anim_skills.render_storyboard_with_skills(
+                project_dir, storyboard, timing, temp_mp4,
+                caption_style=captions, fps=fmt_spec["fps"], workers=4,
+                thumb_png=candidate_thumb,
+                on_progress=lambda msg: print(msg, flush=True),
             )
             if candidate_thumb.is_file():
                 thumb_png_path = candidate_thumb
