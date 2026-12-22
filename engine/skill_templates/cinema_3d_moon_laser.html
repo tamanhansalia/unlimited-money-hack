@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:'Inter';font-weight:600;src:url(fonts/inter-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Inter';font-weight:700;src:url(fonts/inter-700-normal.woff2) format('woff2')}
+@font-face{font-family:'JB';font-weight:500;src:url(fonts/jetbrains-mono-latin-500-normal.woff2) format('woff2')}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#03050a}
+#root{position:relative;width:1080px;height:1920px;overflow:hidden;background:#03050a;font-family:'Inter',sans-serif}
+#gl{position:absolute;left:0;top:0;width:1080px;height:1920px;display:block}
+#hud{position:absolute;left:0;top:0;width:1080px;height:1920px;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DURATION__" data-fps="30" data-width="1080" data-height="1920">
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="hud" width="1080" height="1920"></canvas>
+<script type="module">
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const SPEC = __SPEC__;
+const W = 1080, H = 1920;
+const DUR = Number(__DURATION__ || 71);
+const SPANS = SPEC.spans || [
+  [0, 6.63], [6.63, 16.77], [16.77, 27.90], [27.90, 35.60],
+  [35.60, 44.77], [44.77, 52.98], [52.98, 62.62], [62.62, DUR],
+];
+
+window.__hf = window.__hf || {}; window.__hf.buildReady = window.__hf.buildReady || {};
+let built; window.__hf.buildReady.cinema3d = new Promise(r => { built = r; });
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
+const easeInOut = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const rng = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return ((s >>> 0) % 100000) / 100000; }; };
+
+// ============================================================================
+// 1. RENDERER + LOAD REAL NASA / THREE.JS 2K PBR TEXTURES
+// ============================================================================
+const glCanvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const loader = new THREE.TextureLoader();
+const loadTex = (url, srgb = true, repeat = null) => new Promise((ok, no) => {
+  loader.load(url, t => {
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
+    ok(t);
+  }, undefined, no);
+});
+
+const [
+  earthDayTex, earthCloudsTex, earthNormalTex, earthSpecTex, earthNightTex,
+  moonAlbedoTex, moonTileTex, brickDiffTex, brickBumpTex, brickRoughTex,
+  brickWallDiff, brickWallBump, brickWallRough,
+] = await Promise.all([
+  loadTex('textures/earth_day.jpg', true),
+  loadTex('textures/earth_clouds.png', true),
+  loadTex('textures/earth_normal.jpg', false),
+  loadTex('textures/earth_spec.jpg', false),
+  loadTex('textures/earth_night.jpg', true),
+  loadTex('textures/moon_albedo.jpg', true),
+  loadTex('textures/moon_albedo.jpg', true, [4, 4]),
+  loadTex('textures/brick_diffuse.jpg', true, [4, 1.4]),
+  loadTex('textures/brick_bump.jpg', false, [4, 1.4]),
+  loadTex('textures/brick_rough.jpg', false, [4, 1.4]),
+  loadTex('textures/brick_diffuse.jpg', true, [3.2, 1.9]),
+  loadTex('textures/brick_bump.jpg', false, [3.2, 1.9]),
+  loadTex('textures/brick_rough.jpg', false, [3.2, 1.9]),
+  document.fonts.load('700 44px Inter'),
+  document.fonts.load('600 28px Inter'),
+  document.fonts.load('500 24px JB'),
+]);
+
+// Soft radial glow sprite texture for photons, laser flare & porch lamp!
+function makeGlowTex(innerCol, midCol) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0.0, '#ffffff');
+  gr.addColorStop(0.22, innerCol);
+  gr.addColorStop(0.55, midCol);
+  gr.addColorStop(1.0, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const greenGlowTex = makeGlowTex('rgba(80,255,150,0.95)', 'rgba(0,220,100,0.22)');
+const warmGlowTex = makeGlowTex('rgba(255,215,140,0.95)', 'rgba(255,155,60,0.18)');
+
+// ============================================================================
+// 2. GLSL CINEMA POST-PROCESS (BLOOM + RADIAL WHIP-ZOOM BLUR + ACES + GRAIN)
+// ============================================================================
+const mainTarget = new THREE.WebGLRenderTarget(W, H, { samples: 4, type: THREE.HalfFloatType });
+const pipSize = 360;
+const pipTarget = new THREE.WebGLRenderTarget(pipSize, pipSize, { samples: 4 });
+const pipPixels = new Uint8Array(pipSize * pipSize * 4);
+const pipCanvas = document.createElement('canvas'); pipCanvas.width = pipSize; pipCanvas.height = pipSize;
+const pipCtx = pipCanvas.getContext('2d');
+const pipImgData = pipCtx.createImageData(pipSize, pipSize);
+
+const postU = { uTex: { value: mainTarget.texture }, uRadial: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 } };
+const postScene = new THREE.Scene();
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: postU,
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  fragmentShader: `
+    uniform sampler2D uTex;
+    uniform float uRadial, uTime, uFlash;
+    varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+    void main(){
+      vec2 dir = vUv - vec2(0.5);
+      vec3 col = texture2D(uTex, vUv).rgb;
+      if (uRadial > 0.002) {
+        vec3 acc = vec3(0.0); float wsum = 0.0;
+        for (int i = 0; i < 16; i++) {
+          float fi = float(i) / 15.0;
+          float scale = 1.0 - fi * 0.26 * uRadial;
+          float w = 1.0 - fi * 0.45;
+          acc += texture2D(uTex, vec2(0.5) + dir * scale).rgb * w;
+          wsum += w;
+        }
+        col = mix(col, acc / wsum, clamp(uRadial * 1.15, 0.0, 1.0));
+      }
+      // Crisp bright-threshold optical bloom
+      vec3 glow = vec3(0.0);
+      vec2 px = vec2(1.0 / 1080.0, 1.0 / 1920.0);
+      for (int k = 0; k < 8; k++) {
+        float a = float(k) * 0.785398;
+        vec3 s1 = texture2D(uTex, vUv + vec2(cos(a), sin(a)) * px * 5.0).rgb;
+        vec3 s2 = texture2D(uTex, vUv + vec2(cos(a + 0.39), sin(a + 0.39)) * px * 14.0).rgb;
+        glow += max(s1 - vec3(0.85), vec3(0.0)) * 0.14 + max(s2 - vec3(1.0), vec3(0.0)) * 0.10;
+      }
+      col += glow + vec3(0.14, 0.28, 0.22) * uFlash;
+      col = aces(col);
+      col = pow(col, vec3(1.0 / 2.2));
+      float vig = 1.0 - smoothstep(0.48, 1.14, length(dir * vec2(1.12, 0.90)));
+      col *= mix(0.74, 1.0, vig);
+      float g = (hash(floor(gl_FragCoord.xy) + fract(uTime * 13.7)) - 0.5) * 0.022;
+      gl_FragColor = vec4(clamp(col + g, 0.0, 1.0), 1.0);
+    }
+  `,
+})));
+
+// ============================================================================
+// 3. CRISP GPU PINPOINT STARFIELD + MILKY WAY NEBULA + NASA DAY/NIGHT EARTH
+// ============================================================================
+function createDeepSpace(radius = 120) {
+  const g = new THREE.Group();
+  // Procedural GLSL Milky Way dust band background (zero blurry pixels!)
+  g.add(new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 48, 32),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+      fragmentShader: `
+        varying vec3 vD;
+        float h(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float n3(vec3 p){
+          vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
+                     mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z);
+        }
+        float fbm(vec3 p){ float v=0., a=.5; for(int i=0;i<5;i++){ v+=a*n3(p); p*=2.05; a*=.5; } return v; }
+        void main(){
+          vec3 d = normalize(vD);
+          float band = exp(-pow((d.y * 0.8 + d.x * 0.6) * 3.2, 2.0));
+          float dust = fbm(d * 6.5);
+          float rift = smoothstep(0.38, 0.72, fbm(d * 13.0 + 3.1));
+          vec3 col = vec3(0.012, 0.016, 0.032);
+          col += vec3(0.075, 0.088, 0.145) * band * dust * (1.0 - rift * 0.55);
+          col += vec3(0.085, 0.062, 0.095) * band * pow(dust, 2.2) * 0.6;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    })
+  ));
+
+  // 6,500 razor-sharp GPU GLSL circular pinpoint stars!
+  const N = 6500;
+  const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), sz = new Float32Array(N);
+  const R = rng(2026);
+  for (let i = 0; i < N; i++) {
+    const u = R() * 2 - 1, th = R() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+    const rad = radius * (0.86 + R() * 0.1);
+    pos[i * 3] = s * Math.cos(th) * rad; pos[i * 3 + 1] = u * rad; pos[i * 3 + 2] = s * Math.sin(th) * rad;
+    const p = Math.pow(R(), 6.5);
+    sz[i] = 1.1 + p * 4.2;
+    const temp = R();
+    col[i * 3] = 0.72 + temp * 0.28; col[i * 3 + 1] = 0.78 + temp * 0.20; col[i * 3 + 2] = 1.0 - temp * 0.28;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sz, 1));
+  const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float aSize; varying vec3 vC; void main(){ vC = color; vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = aSize; }`,
+    fragmentShader: `varying vec3 vC; void main(){ float d = length(gl_PointCoord - vec2(0.5)) * 2.0; if (d > 1.0) discard; float a = exp(-d * d * 4.5); gl_FragColor = vec4(vC * 1.25, a); }`,
+  }));
+  g.add(pts);
+  return g;
+}
+
+// REAL NASA 2K DAY/NIGHT EARTH WITH REAL TERMINATOR, GOLDEN NIGHT CITY LIGHTS, CLOUDS & RAYLEIGH HALO!
+function createNasaEarth(radius = 3.2, sunDir = new THREE.Vector3(-0.72, 0.35, 0.58)) {
+  const g = new THREE.Group();
+  const sDir = sunDir.clone().normalize();
+  const body = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 80, 56),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uDay: { value: earthDayTex }, uNight: { value: earthNightTex },
+        uSpec: { value: earthSpecTex }, uClouds: { value: earthCloudsTex },
+        uSun: { value: sDir }, uCloudOff: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv; varying vec3 vWN, vWP;
+        void main(){
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWP = wp.xyz;
+          vWN = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uDay, uNight, uSpec, uClouds;
+        uniform vec3 uSun;
+        uniform float uCloudOff;
+        varying vec2 vUv; varying vec3 vWN, vWP;
+        void main(){
+          vec3 N = normalize(vWN);
+          vec3 V = normalize(cameraPosition - vWP);
+          vec3 L = normalize(uSun);
+          float ndl = dot(N, L);
+          float dayMask = smoothstep(-0.14, 0.24, ndl);
+          float nightMask = smoothstep(0.10, -0.22, ndl);
+
+          vec3 dayCol = texture2D(uDay, vUv).rgb;
+          vec2 cUv = vec2(fract(vUv.x + uCloudOff), vUv.y);
+          vec4 cloud = texture2D(uClouds, cUv);
+          float ocean = texture2D(uSpec, vUv).r;
+          vec3 nightCol = texture2D(uNight, vUv).rgb;
+
+          // Sunlit continents + ocean sun glint + swirling NASA clouds
+          float diff = max(ndl, 0.0);
+          vec3 H = normalize(L + V);
+          float spec = pow(max(dot(N, H), 0.0), 34.0) * ocean * (1.0 - cloud.a * 0.85) * 0.65;
+          vec3 litDay = dayCol * (diff * 1.25 + 0.05) + vec3(0.95, 0.96, 1.0) * spec;
+          litDay = mix(litDay, vec3(0.96, 0.98, 1.0) * (diff * 1.18 + 0.06), cloud.a * 0.82);
+
+          // Dark hemisphere: REAL NASA golden city-light webs (never visible on bright day side!)
+          vec3 darkSide = dayCol * 0.025 + nightCol * vec3(1.55, 1.15, 0.62) * (1.0 - cloud.a * 0.45) * 1.65;
+
+          // Soft atmospheric blue Rayleigh Fresnel rim glow along limb!
+          float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+          vec3 atmoRim = vec3(0.26, 0.62, 1.0) * fres * (0.28 + 0.95 * dayMask);
+
+          // Subtle warm twilight hint along the terminator
+          float twi = exp(-pow(ndl * 8.5, 2.0)) * 0.045;
+          vec3 col = mix(darkSide, litDay, dayMask) + atmoRim + vec3(0.88, 0.45, 0.22) * twi;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    })
+  );
+  g.add(body);
+
+  // Silky outer Rayleigh atmospheric scatter (feathers cleanly to 0 at outer silhouette — ZERO hard ring!)
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 1.11, 64, 42),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      uniforms: { uSun: { value: sDir } },
+      vertexShader: `varying vec3 vN, vV, vWN; void main(){ vec4 wp = modelMatrix * vec4(position, 1.); vWN = normalize(mat3(modelMatrix) * normal); vN = normalize(normalMatrix * normal); vV = normalize(-(modelViewMatrix * vec4(position, 1.)).xyz); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: `uniform vec3 uSun; varying vec3 vN, vV, vWN; void main(){
+        float d = max(dot(-vN, vV), 0.0);
+        float glow = pow(d, 3.6) * 0.95;
+        float sunSide = smoothstep(-0.35, 0.55, dot(normalize(vWN), normalize(uSun)));
+        gl_FragColor = vec4(0.24, 0.60, 1.0, glow * (0.20 + 0.80 * sunSide));
+      }`,
+    })
+  );
+  g.add(halo);
+  g.userData = { body };
+  return g;
+}
+
+// ============================================================================
+// 4. BUILD ALL 4 DEDICATED 3D SETS WITH REAL PBR MATERIALS
+// ============================================================================
+
+// --- SET A: TWILIGHT BRICK ROOFTOP + DETAILED BUILDING + HAND & LASER PEN ---
+const setRooftop = new THREE.Scene();
+setRooftop.environment = envTex; setRooftop.environmentIntensity = 0.42;
+{
+  // Rich twilight sky dome
+  setRooftop.add(new THREE.Mesh(new THREE.SphereGeometry(110, 40, 28), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `varying vec3 vP; void main(){
+      float h = clamp(vP.y * 1.35 + 0.08, 0.0, 1.0);
+      vec3 c0 = vec3(0.54, 0.31, 0.21); vec3 c1 = vec3(0.14, 0.23, 0.42); vec3 c2 = vec3(0.02, 0.04, 0.11);
+      vec3 c = h < 0.30 ? mix(c0, c1, h / 0.30) : mix(c1, c2, (h - 0.30) / 0.70);
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+  })));
+  // Crisp pinpoint twilight stars in upper sky
+  const N = 1200, sp = new Float32Array(N * 3), R = rng(101);
+  for (let i = 0; i < N; i++) {
+    const th = R() * Math.PI * 2, ph = 0.24 + R() * 1.15;
+    sp[i * 3] = Math.cos(th) * Math.cos(ph) * 95; sp[i * 3 + 1] = Math.sin(ph) * 95; sp[i * 3 + 2] = Math.sin(th) * Math.cos(ph) * 95;
+  }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  setRooftop.add(new THREE.Points(sg, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_PointSize = 2.0; }`,
+    fragmentShader: `void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(0.88, 0.94, 1.0, (1.0 - d * d) * 0.75); }`,
+  })));
+
+  const sunL = new THREE.DirectionalLight(0xffc996, 2.3); sunL.position.set(16, 12, 14); sunL.castShadow = true; setRooftop.add(sunL);
+  setRooftop.add(new THREE.HemisphereLight(0x5a82c4, 0x3b261d, 0.85));
+
+  // Photo-scanned PBR Red Brick Parapet Wall + Concrete Coping
+  const bMat = new THREE.MeshStandardMaterial({ map: brickDiffTex, bumpMap: brickBumpTex, bumpScale: 0.08, roughnessMap: brickRoughTex, roughness: 0.86 });
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(16, 2.5, 0.55), bMat);
+  wall.position.set(0, 0.25, -3.5); wall.castShadow = wall.receiveShadow = true; setRooftop.add(wall);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.16, 0.68), new THREE.MeshStandardMaterial({ color: 0xa29b90, roughness: 0.82 }));
+  cap.position.set(0, 1.58, -3.5); setRooftop.add(cap);
+  // Warm Porch Sconce Lamp on parapet with volumetric glow!
+  const lampPost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.22), new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.7, roughness: 0.4 }));
+  lampPost.position.set(2.35, 1.82, -3.5); setRooftop.add(lampPost);
+  const lampBulb = new THREE.Sprite(new THREE.SpriteMaterial({ map: warmGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  lampBulb.position.set(2.35, 1.98, -3.3); lampBulb.scale.set(1.8, 1.8, 1); setRooftop.add(lampBulb);
+  const sconceLight = new THREE.PointLight(0xffb566, 4.5, 14); sconceLight.position.set(2.35, 1.98, -3.1); setRooftop.add(sconceLight);
+
+  // Detailed PBR Brick Apartment Facade behind parapet (with 3D recessed windows, stone sills, cornice & warm curtains!)
+  const facadeBrick = brickWallDiff.clone(); facadeBrick.needsUpdate = true; facadeBrick.repeat.set(5, 3);
+  const facadeBump = brickWallBump.clone(); facadeBump.needsUpdate = true; facadeBump.repeat.set(5, 3);
+  const bldg = new THREE.Mesh(
+    new THREE.BoxGeometry(24, 9.2, 4),
+    new THREE.MeshStandardMaterial({ map: facadeBrick, bumpMap: facadeBump, bumpScale: 0.06, color: 0xc29888, roughness: 0.88 })
+  );
+  bldg.position.set(0, 3.6, -11.8); setRooftop.add(bldg);
+  // Rooftop cornice trim
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(24.4, 0.45, 4.4), new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.7 }));
+  cornice.position.set(0, 8.3, -11.7); setRooftop.add(cornice);
+  const sillMat = new THREE.MeshStandardMaterial({ color: 0x8e867c, roughness: 0.85 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1b1918, roughness: 0.6 });
+  const glassDark = new THREE.MeshStandardMaterial({ color: 0x1b2330, roughness: 0.14, metalness: 0.65 });
+  const glassWarm = new THREE.MeshBasicMaterial({ color: 0xffc978 });
+  for (let row = 0; row < 2; row++) {
+    for (let col = -3; col <= 3; col++) {
+      const wx = col * 2.85, wy = 2.7 + row * 3.1;
+      const lit = (row === 0 && col === -1) || (row === 1 && col === 1);
+      const fr = new THREE.Mesh(new THREE.BoxGeometry(1.58, 2.15, 0.18), frameMat); fr.position.set(wx, wy, -9.76); setRooftop.add(fr);
+      const gl = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 1.92), lit ? glassWarm : glassDark); gl.position.set(wx, wy, -9.66); setRooftop.add(gl);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.14, 0.34), sillMat); sill.position.set(wx, wy - 1.12, -9.65); setRooftop.add(sill);
+    }
+  }
+
+  // Real NASA LRO Moon glowing crisply in twilight sky!
+  const skyMoon = new THREE.Mesh(
+    new THREE.SphereGeometry(2.35, 56, 40),
+    new THREE.MeshStandardMaterial({ map: moonAlbedoTex, bumpMap: moonAlbedoTex, bumpScale: 0.04, emissive: 0xdce6f5, emissiveMap: moonAlbedoTex, emissiveIntensity: 0.55, roughness: 0.9 })
+  );
+  skyMoon.position.set(4.2, 23.5, -34.0);
+  setRooftop.add(skyMoon);
+
+  // Articulated 3D Forearm, Hand & Sleek Brushed-Aluminum Laser Pen
+  const handRig = new THREE.Group(); handRig.position.set(-0.32, 0.92, 0.25); setRooftop.add(handRig);
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x6290bc, roughness: 0.76 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd49a74, roughness: 0.62 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, metalness: 0.9, roughness: 0.22 });
+  const ringGold = new THREE.MeshStandardMaterial({ color: 0xe6b84c, metalness: 0.92, roughness: 0.2 });
+
+  const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.165, 1.35, 24), sleeveMat);
+  forearm.position.set(-0.42, -0.58, 0.25); forearm.rotation.set(0.32, 0.1, -0.52); handRig.add(forearm);
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.145, 24, 18), skinMat);
+  palm.scale.set(1.05, 0.9, 1.15); palm.position.set(-0.02, -0.04, 0.02); handRig.add(palm);
+
+  const laserPivot = new THREE.Group(); handRig.add(laserPivot);
+  const penBody = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.050, 0.68, 28), metalMat); penBody.position.set(0, 0.18, 0); laserPivot.add(penBody);
+  const penRing = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.045, 28), ringGold); penRing.position.set(0, 0.44, 0); laserPivot.add(penRing);
+  const emitFlare = new THREE.Sprite(new THREE.SpriteMaterial({ map: greenGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  emitFlare.position.set(0, 0.54, 0); emitFlare.scale.set(0.45, 0.45, 1); laserPivot.add(emitFlare);
+
+  // Soft Gaussian Volumetric Laser Beam Shader (ZERO hard translucent cone edges!)
+  const beamGroup = new THREE.Group(); beamGroup.position.set(0, 0.53, 0); laserPivot.add(beamGroup);
+  const beamGeo = new THREE.CylinderGeometry(0.16, 0.08, 65, 24, 1, true); beamGeo.translate(0, 32.5, 0);
+  const beamMat = new THREE.ShaderMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `varying vec3 vN, vV; void main(){ vN = normalize(normalMatrix * normal); vV = normalize(-(modelViewMatrix * vec4(position, 1.)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `varying vec3 vN, vV; void main(){
+      float core = pow(abs(dot(vN, vV)), 2.6);
+      vec3 c = mix(vec3(0.0, 1.0, 0.46), vec3(0.92, 1.0, 0.96), pow(core, 2.2));
+      gl_FragColor = vec4(c * 1.45, core * 0.92);
+    }`,
+  });
+  beamGroup.add(new THREE.Mesh(beamGeo, beamMat));
+  const laserGlow = new THREE.PointLight(0x00ff80, 2.8, 5.0); laserGlow.position.set(0, 0.65, 0); laserPivot.add(laserGlow);
+  setRooftop.userData = { laserPivot, beamGroup, skyMoon };
+}
+
+// --- SET B: REAL NASA LRO CRATERED 3D LUNAR SURFACE + NASA EARTH IN SKY + TWIN LUNAR BASES ---
+const setMoon = new THREE.Scene();
+setMoon.environment = envTex; setMoon.environmentIntensity = 0.22;
+{
+  setMoon.add(createDeepSpace(135));
+  const sunM = new THREE.DirectionalLight(0xfff6e8, 2.85); sunM.position.set(28, 15, 14); sunM.castShadow = true; setMoon.add(sunM);
+  setMoon.add(new THREE.HemisphereLight(0x4b6899, 0x161820, 0.28));
+
+  // Displaced 3D Lunar Terrain with REAL NASA LRO Regolith Texture + Multi-Scale Impact Basins!
+  const terrGeo = new THREE.PlaneGeometry(86, 68, 160, 130);
+  terrGeo.rotateX(-Math.PI / 2);
+  const pos = terrGeo.attributes.position;
+  const CR = []; const R = rng(1969);
+  for (let i = 0; i < 55; i++) CR.push([(R() - 0.5) * 72, (R() - 0.5) * 50, 1.6 + Math.pow(R(), 2.1) * 6.2]);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    let y = Math.sin(x * 0.14) * Math.cos(z * 0.12) * 0.55 + Math.sin(x * 0.37 + z * 0.29) * 0.18;
+    y += Math.max(0, -z - 7) * 0.14;
+    for (const [cx, cz, rad] of CR) {
+      const d = Math.hypot(x - cx, z - cz) / rad;
+      if (d < 1.35) {
+        if (d < 0.85) y -= (1 - (d / 0.85) ** 2) * rad * 0.17;
+        else y += Math.sin((d - 0.85) / 0.5 * Math.PI) * rad * 0.08;
+      }
+    }
+    pos.setY(i, y);
+  }
+  terrGeo.computeVertexNormals();
+  const moonGround = new THREE.Mesh(
+    terrGeo,
+    new THREE.MeshStandardMaterial({ map: moonTileTex, bumpMap: moonTileTex, bumpScale: 0.38, roughness: 0.94, metalness: 0.02 })
+  );
+  moonGround.receiveShadow = true; setMoon.add(moonGround);
+
+  // Real NASA 2K Earth hanging majestically in the black lunar sky!
+  const skyEarth = createNasaEarth(5.2, new THREE.Vector3(0.75, 0.38, 0.54));
+  skyEarth.position.set(5.2, 13.8, -42);
+  setMoon.add(skyEarth);
+
+  // Blazing emerald laser spot + Gaussian sprite glow + soft incoming beam!
+  const spotGroup = new THREE.Group(); setMoon.add(spotGroup);
+  const spotSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: greenGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  spotSprite.scale.set(2.4, 2.4, 1); spotSprite.position.y = 0.28;
+  const inBeamGeo = new THREE.CylinderGeometry(0.12, 0.18, 44, 16, 1, true); inBeamGeo.translate(0, 22, 0);
+  const inBeam = new THREE.Mesh(inBeamGeo, new THREE.ShaderMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `varying vec3 vN, vV; void main(){ vN = normalize(normalMatrix * normal); vV = normalize(-(modelViewMatrix * vec4(position, 1.)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `varying vec3 vN, vV; void main(){ float c = pow(abs(dot(vN, vV)), 2.6); gl_FragColor = vec4(0.1, 1.0, 0.52, c * 0.65); }`,
+  }));
+  inBeam.rotation.set(-0.42, 0, -0.14);
+  const spotLight = new THREE.PointLight(0x00ff7b, 10.0, 14); spotLight.position.y = 0.7;
+  spotGroup.add(spotSprite, inBeam, spotLight);
+
+  // 8 Golden expanding shockwave rings
+  const velRings = [];
+  for (let i = 0; i < 8; i++) {
+    const rm = new THREE.Mesh(
+      new THREE.TorusGeometry(0.85, 0.055, 12, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffd83b, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    rm.rotation.x = Math.PI / 2; setMoon.add(rm); velRings.push(rm);
+  }
+
+  // Twin 3D Lunar Dome Outposts (Base A & Base B)
+  const basesGroup = new THREE.Group(); basesGroup.visible = false; setMoon.add(basesGroup);
+  const domeMat = new THREE.MeshStandardMaterial({ color: 0xeef3fa, roughness: 0.32, metalness: 0.28 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6b545, roughness: 0.24, metalness: 0.9 });
+  const solarMat = new THREE.MeshStandardMaterial({ color: 0x1a54a8, roughness: 0.22, metalness: 0.75 });
+  function makeBase(bx, bz, beaconCol) {
+    const b = new THREE.Group(); b.position.set(bx, 0.25, bz);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(1.15, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat); dome.castShadow = true; b.add(dome);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.28, 0.26, 28), goldMat); collar.position.y = 0.05; b.add(collar);
+    const vp = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 0.3), new THREE.MeshBasicMaterial({ color: 0x7ce6ff })); vp.position.set(0, 0.45, 1.02); b.add(vp);
+    for (const s of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 0.65), solarMat); wing.position.set(s * 1.95, 0.55, 0); wing.rotation.x = 0.28; b.add(wing);
+    }
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.3, 12), goldMat); mast.position.set(0, 1.65, 0); b.add(mast);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), new THREE.MeshBasicMaterial({ color: beaconCol })); beacon.position.set(0, 2.35, 0); b.add(beacon);
+    const bl = new THREE.PointLight(beaconCol, 3.8, 8); bl.position.set(0, 2.4, 0); b.add(bl);
+    return b;
+  }
+  basesGroup.add(makeBase(-3.4, -3.5, 0x38e8ff), makeBase(3.4, -3.5, 0xff4d5a));
+  const blockLine = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 6.8, 12), new THREE.MeshBasicMaterial({ color: 0xff3b4d, transparent: true, opacity: 0 }));
+  blockLine.rotation.z = Math.PI / 2; blockLine.position.set(0, 1.35, -3.5); basesGroup.add(blockLine);
+  setMoon.userData = { skyEarth, spotGroup, velRings, basesGroup, blockLine };
+}
+
+// --- SET C: REAL NASA 2K EARTH–MOON SPACE CORRIDOR + INDIVIDUAL PHOTON ORBS + GOLDEN RINGS ---
+const setSpace = new THREE.Scene();
+setSpace.environment = envTex; setSpace.environmentIntensity = 0.22;
+{
+  setSpace.add(createDeepSpace(155));
+  const sunVec = new THREE.Vector3(-0.78, 0.34, 0.52).normalize();
+  const sunS = new THREE.DirectionalLight(0xfff5e4, 2.8); sunS.position.copy(sunVec).multiplyScalar(30); setSpace.add(sunS);
+  setSpace.add(new THREE.HemisphereLight(0x3a5282, 0x090b12, 0.24));
+
+  const earth = createNasaEarth(3.55, sunVec);
+  earth.position.set(-2.2, -4.6, 0);
+  setSpace.add(earth);
+
+  const moon = new THREE.Mesh(
+    new THREE.SphereGeometry(1.22, 64, 48),
+    new THREE.MeshStandardMaterial({ map: moonAlbedoTex, bumpMap: moonAlbedoTex, bumpScale: 0.06, roughness: 0.92 })
+  );
+  moon.position.set(2.35, 5.2, -1.6);
+  setSpace.add(moon);
+
+  // 80 DISTINCT glowing emerald-white 3D photon packets (clearly visible as separate particles, NOT a solid stick!)
+  const photonSprites = [];
+  const pMat = new THREE.SpriteMaterial({ map: greenGlowTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+  for (let i = 0; i < 85; i++) {
+    const sp = new THREE.Sprite(pMat);
+    sp.scale.set(0.42, 0.42, 1);
+    setSpace.add(sp); photonSprites.push(sp);
+  }
+
+  // 14 Pulsing Golden Wave Rings marching at c (299,792 km/s)
+  const pulseRings = [];
+  for (let i = 0; i < 14; i++) {
+    const r = new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.036, 12, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffd63b, transparent: true, opacity: 0.92 })
+    );
+    setSpace.add(r); pulseRings.push(r);
+  }
+  setSpace.userData = { earth, moon, photonSprites, pulseRings };
+}
+
+// --- SET D: 3D SWEEPING BRASS GARDEN HOSE + REAL PBR FLOATING RED-BRICK WALL IN ZERO-G! ---
+const setHose = new THREE.Scene();
+setHose.environment = envTex; setHose.environmentIntensity = 0.55;
+{
+  setHose.add(createDeepSpace(140));
+  const sunH = new THREE.DirectionalLight(0xfff2dc, 2.65); sunH.position.set(10, 12, 12); sunH.castShadow = true; setHose.add(sunH);
+  setHose.add(new THREE.HemisphereLight(0x6488c4, 0x261a14, 0.52));
+
+  const bMatH = new THREE.MeshStandardMaterial({ map: brickWallDiff, bumpMap: brickWallBump, bumpScale: 0.12, roughnessMap: brickWallRough, roughness: 0.85 });
+  const brickWall = new THREE.Mesh(new THREE.BoxGeometry(10.8, 5.6, 0.72), bMatH);
+  brickWall.position.set(0, 1.3, -4.8); brickWall.castShadow = brickWall.receiveShadow = true; setHose.add(brickWall);
+  const coping = new THREE.Mesh(new THREE.BoxGeometry(11.1, 0.24, 0.86), new THREE.MeshStandardMaterial({ color: 0xa29c92, roughness: 0.82 }));
+  coping.position.set(0, 4.22, -4.8); setHose.add(coping);
+
+  const looseBricks = [];
+  const brickCoords = [[-6.2, 3.2, -4.2], [6.0, 2.7, -3.9], [-5.6, -0.8, -4.5], [6.3, -1.2, -4.6], [-4.2, 5.1, -5.2], [4.5, 5.0, -5.0]];
+  brickCoords.forEach(([x, y, z], idx) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.32, 0.35), bMatH);
+    b.position.set(x, y, z); b.userData = { x, y, z, idx }; setHose.add(b); looseBricks.push(b);
+  });
+
+  const nozzlePivot = new THREE.Group(); nozzlePivot.position.set(0, -3.3, 4.4); setHose.add(nozzlePivot);
+  const hoseMat = new THREE.MeshStandardMaterial({ color: 0x1d7a4c, roughness: 0.55 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9a848, metalness: 0.94, roughness: 0.20 });
+  const hoseTube = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 2.4, 24), hoseMat); hoseTube.rotation.x = Math.PI / 2; hoseTube.position.z = 1.25; nozzlePivot.add(hoseTube);
+  const brassBody = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.22, 0.72, 28), brassMat); brassBody.rotation.x = Math.PI / 2; brassBody.position.z = -0.25; nozzlePivot.add(brassBody);
+  const brassTip = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.13, 0.35, 24), brassMat); brassTip.rotation.x = Math.PI / 2; brassTip.position.z = -0.76; nozzlePivot.add(brassTip);
+
+  // 140 Glistening Distinct 3D Water Droplets
+  const dGeo = new THREE.SphereGeometry(0.115, 12, 10);
+  const dMat = new THREE.MeshPhysicalMaterial({ color: 0x5be2ff, emissive: 0x1680b8, emissiveIntensity: 0.75, roughness: 0.08, metalness: 0.1 });
+  const drops = new THREE.InstancedMesh(dGeo, dMat, 140);
+  setHose.add(drops);
+
+  const splashRing = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.068, 12, 36), new THREE.MeshBasicMaterial({ color: 0xffd83b }));
+  splashRing.position.set(0, 1.3, -4.38); setHose.add(splashRing);
+  const splashGlow = new THREE.PointLight(0x45d8ff, 6.0, 9); splashGlow.position.set(0, 1.3, -3.8); setHose.add(splashGlow);
+  setHose.userData = { nozzlePivot, drops, splashRing, splashGlow, looseBricks };
+}
+
+// ============================================================================
+// 5. KNOX-CLIPS HUD OVERLAY + CIRCULAR LIVE PiP LENS
+// ============================================================================
+const hudCanvas = document.getElementById('hud');
+const hctx = hudCanvas.getContext('2d');
+const camera = new THREE.PerspectiveCamera(42, W / H, 0.1, 220);
+const pipCam = new THREE.PerspectiveCamera(34, 1, 0.1, 120);
+const tmpV = new THREE.Vector3();
+const dummy = new THREE.Object3D();
+
+function drawHudCard(title, sub, cx, cy, borderCol, alpha = 1, leaderTo = null) {
+  if (alpha <= 0.01) return;
+  hctx.save(); hctx.globalAlpha = clamp(alpha);
+  hctx.font = '700 40px Inter'; const tw1 = hctx.measureText(title).width;
+  hctx.font = '600 22px JB'; const tw2 = sub ? hctx.measureText(sub).width : 0;
+  const bw = Math.max(270, Math.max(tw1, tw2) + 64), bh = sub ? 114 : 78;
+  const bx = clamp(cx - bw / 2, 48, W - bw - 48), by = clamp(cy - bh / 2, 150, H - bh - 340);
+
+  if (leaderTo) {
+    const [tx, ty] = leaderTo;
+    const sx = clamp(tx, bx + 36, bx + bw - 36);
+    const sy = ty > by + bh ? by + bh : by;
+    hctx.strokeStyle = borderCol; hctx.lineWidth = 4; hctx.lineCap = 'round';
+    hctx.shadowColor = borderCol; hctx.shadowBlur = 12;
+    hctx.beginPath(); hctx.moveTo(sx, sy); hctx.lineTo(tx, ty); hctx.stroke();
+    hctx.fillStyle = borderCol; hctx.beginPath(); hctx.arc(tx, ty, 8, 0, Math.PI * 2); hctx.fill();
+    hctx.shadowBlur = 0;
+  }
+  hctx.shadowColor = 'rgba(0,0,0,0.68)'; hctx.shadowBlur = 24; hctx.shadowOffsetY = 8;
+  hctx.fillStyle = 'rgba(11, 16, 28, 0.88)';
+  hctx.beginPath(); hctx.roundRect(bx, by, bw, bh, 18); hctx.fill();
+  hctx.shadowColor = borderCol; hctx.shadowBlur = 14; hctx.shadowOffsetY = 0;
+  hctx.strokeStyle = borderCol; hctx.lineWidth = 4.2;
+  hctx.beginPath(); hctx.roundRect(bx, by, bw, bh, 18); hctx.stroke();
+  hctx.shadowBlur = 0;
+
+  hctx.textAlign = 'center'; hctx.textBaseline = 'middle';
+  hctx.fillStyle = '#ffffff'; hctx.font = '700 40px Inter'; hctx.fillText(title, bx + bw / 2, by + (sub ? 42 : bh / 2));
+  if (sub) { hctx.fillStyle = borderCol; hctx.font = '600 22px JB'; hctx.fillText(sub, bx + bw / 2, by + 84); }
+  hctx.restore();
+}
+
+function renderCircularPiP(pipScene, cx, cy, radius, alpha = 1, label = '') {
+  if (alpha <= 0.02) return;
+  renderer.setRenderTarget(pipTarget); renderer.clear(); renderer.render(pipScene, pipCam);
+  renderer.readRenderTargetPixels(pipTarget, 0, 0, pipSize, pipSize, pipPixels);
+  renderer.setRenderTarget(null);
+  const d = pipImgData.data;
+  for (let y = 0; y < pipSize; y++) d.set(pipPixels.subarray((pipSize - 1 - y) * pipSize * 4, (pipSize - y) * pipSize * 4), y * pipSize * 4);
+  pipCtx.putImageData(pipImgData, 0, 0);
+
+  hctx.save(); hctx.globalAlpha = clamp(alpha);
+  hctx.shadowColor = '#78e0ff'; hctx.shadowBlur = 28;
+  hctx.beginPath(); hctx.arc(cx, cy, radius, 0, Math.PI * 2); hctx.fillStyle = '#08121e'; hctx.fill();
+  hctx.save(); hctx.beginPath(); hctx.arc(cx, cy, radius - 4, 0, Math.PI * 2); hctx.clip();
+  hctx.drawImage(pipCanvas, cx - radius, cy - radius, radius * 2, radius * 2); hctx.restore();
+  hctx.strokeStyle = '#a8ecff'; hctx.lineWidth = 7;
+  hctx.beginPath(); hctx.arc(cx, cy, radius, 0, Math.PI * 2); hctx.stroke();
+  hctx.shadowBlur = 0;
+  if (label) {
+    hctx.font = '600 20px JB'; const tw = hctx.measureText(label).width + 28;
+    hctx.fillStyle = 'rgba(10,16,28,0.9)'; hctx.beginPath(); hctx.roundRect(cx - tw / 2, cy + radius - 18, tw, 34, 10); hctx.fill();
+    hctx.strokeStyle = '#78e0ff'; hctx.lineWidth = 2; hctx.stroke();
+    hctx.fillStyle = '#d4f6ff'; hctx.textAlign = 'center'; hctx.textBaseline = 'middle'; hctx.fillText(label, cx, cy + radius - 1);
+  }
+  hctx.restore();
+}
+
+function projectToScreen(worldPos) {
+  tmpV.copy(worldPos).project(camera);
+  return [(tmpV.x + 1) * 0.5 * W, (1 - tmpV.y) * 0.5 * H];
+}
+
+// ============================================================================
+// 6. MASTER 8-SCENE CINEMA CHOREOGRAPHER
+// ============================================================================
+function renderAt(t) {
+  t = clamp(t, 0, DUR - 1e-4);
+  let si = SPANS.findIndex(([a, b]) => t >= a && t < b);
+  if (si < 0) si = SPANS.length - 1;
+  const [sStart, sEnd] = SPANS[si];
+  const sDur = Math.max(0.5, sEnd - sStart), lt = t - sStart, u = clamp(lt / sDur);
+
+  let radial = 0, flash = 0;
+  if (si > 0 && lt < 0.28) { radial = Math.pow(1 - lt / 0.28, 1.8); flash = radial * 0.22; }
+  else if (si < SPANS.length - 1 && sDur - lt < 0.22) { radial = Math.pow(1 - (sDur - lt) / 0.22, 2.0); }
+
+  hctx.clearRect(0, 0, W, H);
+  let activeScene = setRooftop, pipJob = null;
+
+  if (si === 0) {
+    activeScene = setRooftop;
+    const { laserPivot, beamGroup } = setRooftop.userData;
+    beamGroup.scale.set(1, Math.max(0.001, smooth(0.45, 0.95, lt)), 1);
+    const flick = Math.sin(smooth(4.2, sDur - 0.3, lt) * Math.PI * 0.5) * 0.16;
+    laserPivot.rotation.set(-0.62, 0, -0.14 - flick);
+    setRooftop.updateMatrixWorld(true);
+    camera.fov = 44; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-1.95, -0.75, easeInOut(u)), lerp(1.15, 1.85, easeInOut(u)), lerp(3.45, 2.65, easeInOut(u)));
+    camera.lookAt(lerp(0.4, 1.2, u), lerp(3.4, 5.8, u), -8.2); camera.updateMatrixWorld();
+    const beamWorld = new THREE.Vector3(0, 4.2, 0).applyMatrix4(laserPivot.matrixWorld);
+    const beamPt = projectToScreen(beamWorld);
+    drawHudCard('384,400 KM', 'EARTH TO MOON · LASER BEAM', 350, 410, '#ffd83b', smooth(0.9, 1.4, lt), [clamp(beamPt[0], 260, 880), clamp(beamPt[1], 560, 1280)]);
+  } else if (si === 1) {
+    activeScene = setMoon;
+    const { skyEarth, spotGroup, velRings, basesGroup } = setMoon.userData;
+    basesGroup.visible = false; velRings.forEach(r => r.material.opacity = 0);
+    skyEarth.userData.body.rotation.y = 1.6 + t * 0.05;
+    skyEarth.userData.body.material.uniforms.uCloudOff.value = t * 0.005;
+    const sweep = easeInOut(smooth(1.2, sDur - 0.6, lt));
+    const sx = lerp(-5.5, 6.2, sweep);
+    spotGroup.position.set(sx, 0.15, -3.5);
+    camera.fov = 42; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-2.0, 2.2, u), lerp(4.2, 3.3, u), lerp(9.5, 7.6, u));
+    camera.lookAt(sx * 0.55, 1.4, -5.0); camera.updateMatrixWorld();
+
+    const { laserPivot, beamGroup } = setRooftop.userData;
+    beamGroup.scale.set(1, 1, 1); laserPivot.rotation.set(-0.55, 0, -0.05 - sweep * 0.36);
+    pipCam.position.set(0.55, 1.15, 1.45); pipCam.lookAt(-0.15, 1.05, 0.1);
+    pipJob = { scene: setRooftop, cx: 265, cy: 430, r: 168, a: smooth(0.5, 1.0, lt), label: 'EARTH · 0.01s FLICK' };
+    const spotScr = projectToScreen(new THREE.Vector3(sx, 0.5, -3.5));
+    drawHudCard('SAME MOMENT?', '10 MILLISECONDS ACROSS MOON', 740, 620, '#ffd83b', smooth(0.8, 1.3, lt), [clamp(spotScr[0], 180, 920), clamp(spotScr[1], 760, 1340)]);
+  } else if (si === 2) {
+    activeScene = setMoon;
+    const { skyEarth, spotGroup, velRings, basesGroup } = setMoon.userData;
+    basesGroup.visible = false;
+    skyEarth.userData.body.rotation.y = 1.6 + t * 0.06;
+    const sx = lerp(-15.0, 15.0, u);
+    spotGroup.position.set(sx, 0.2, -3.0);
+    velRings.forEach((rm, i) => {
+      const rx = -13 + i * 3.8, age = (sx - rx) / 6.5;
+      if (age > 0 && age < 1.3) { rm.position.set(rx, 0.35, -3.0); rm.scale.set(0.5 + age * 2.2, 0.5 + age * 2.2, 1); rm.material.opacity = clamp(1 - age / 1.3) * 0.9; }
+      else rm.material.opacity = 0;
+    });
+    camera.fov = 44; camera.updateProjectionMatrix();
+    camera.position.set(sx * 0.72 - 2.4, 3.8, 9.2); camera.lookAt(sx * 0.88, 0.6, -3.0); camera.updateMatrixWorld();
+    const spd = Math.round(lerp(180000, 347400, easeOut(smooth(0.2, sDur * 0.72, lt))));
+    const spotScr = projectToScreen(new THREE.Vector3(sx, 0.4, -3.0));
+    drawHudCard(`${spd.toLocaleString()} KM/S`, `${(spd / 299792).toFixed(2)}× SPEED OF LIGHT · 3,474 KM`, 540, 410, '#00ff88', smooth(0.2, 0.6, lt), [clamp(spotScr[0], 200, 880), clamp(spotScr[1], 780, 1320)]);
+  } else if (si === 3) {
+    activeScene = setSpace;
+    const { earth, moon, photonSprites, pulseRings } = setSpace.userData;
+    earth.userData.body.rotation.y = 2.0 + t * 0.05;
+    earth.userData.body.material.uniforms.uCloudOff.value = t * 0.004;
+    moon.rotation.y = t * 0.06;
+    pulseRings.forEach(r => r.visible = false);
+
+    const origin = earth.position.clone().add(new THREE.Vector3(1.5, 2.7, 0.4));
+    const toMoon = moon.position.clone().sub(origin);
+    const baseAng = Math.atan2(toMoon.x, toMoon.y), distEM = toMoon.length();
+    for (let i = 0; i < photonSprites.length; i++) {
+      const phase = ((i / photonSprites.length) + t * 0.26) % 1;
+      const emitTime = t - phase * 2.3;
+      const ang = baseAng + Math.sin(emitTime * 1.45) * 0.34;
+      const r = phase * (distEM + 1.8);
+      photonSprites[i].position.set(origin.x + Math.sin(ang) * r, origin.y + Math.cos(ang) * r, origin.z - phase * 1.8);
+      const sc = 0.38 + Math.sin(phase * Math.PI) * 0.22;
+      photonSprites[i].scale.set(sc, sc, 1);
+    }
+    camera.fov = 42; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-1.2, 2.8, easeInOut(u)), lerp(1.0, 2.2, easeInOut(u)), lerp(17.0, 14.8, easeInOut(u)));
+    camera.lookAt(0.1, 0.4, -0.8); camera.updateMatrixWorld();
+    drawHudCard('NOT A SOLID ROD', 'SEPARATE PHOTONS IN FLIGHT', 540, 355, '#ffd83b', smooth(0.4, 0.9, lt), [540, 820]);
+  } else if (si === 4) {
+    activeScene = setHose;
+    const { nozzlePivot, drops, splashRing, splashGlow, looseBricks } = setHose.userData;
+    const sweepNow = Math.sin(lt * 1.55) * 0.46;
+    nozzlePivot.rotation.set(0.42, sweepNow, 0);
+    looseBricks.forEach(b => {
+      const { x, y, z, idx } = b.userData;
+      b.position.set(x + Math.sin(t * 0.7 + idx) * 0.25, y + Math.cos(t * 0.9 + idx) * 0.25, z);
+      b.rotation.set(t * 0.35 + idx, t * 0.42 + idx, t * 0.22);
+    });
+    const oz = 3.55, oy = -3.05;
+    for (let i = 0; i < 140; i++) {
+      const f = ((i / 140) + lt * 0.52) % 1;
+      const ang = Math.sin((lt - f * 1.25) * 1.55) * 0.46;
+      const dist = f * 8.9;
+      dummy.position.set(-Math.sin(ang) * dist, oy + f * 4.45 - Math.pow(f, 2) * 0.15, oz - Math.cos(ang) * dist);
+      dummy.scale.set(0.85, 0.85, 1.35); dummy.updateMatrix(); drops.setMatrixAt(i, dummy.matrix);
+    }
+    drops.instanceMatrix.needsUpdate = true;
+    const hitX = clamp(-Math.sin(Math.sin((lt - 1.25) * 1.55) * 0.46) * 8.6, -4.6, 4.6);
+    splashRing.position.set(hitX, 1.35, -4.38); splashRing.scale.setScalar(0.85 + Math.sin(t * 14) * 0.14);
+    splashGlow.position.set(hitX, 1.35, -3.7);
+    camera.fov = 44; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-2.2, 2.4, easeInOut(u)), lerp(2.2, 3.2, easeInOut(u)), lerp(10.8, 9.6, easeInOut(u)));
+    camera.lookAt(hitX * 0.25, 0.6, -2.5); camera.updateMatrixWorld();
+
+    pipCam.position.set(1.6, -2.1, 6.2); pipCam.lookAt(0, -3.2, 3.6);
+    pipJob = { scene: setHose, cx: 255, cy: 410, r: 160, a: smooth(0.4, 0.9, lt), label: 'SWEEPING NOZZLE' };
+    const hitScr = projectToScreen(new THREE.Vector3(hitX, 1.35, -4.38));
+    drawHudCard('EACH DROP GOES STRAIGHT', 'SPLASH RACES SIDEWAYS', 655, 620, '#38d6ff', smooth(0.7, 1.2, lt), [clamp(hitScr[0], 180, 920), clamp(hitScr[1], 760, 1250)]);
+  } else if (si === 5) {
+    activeScene = setMoon;
+    const { skyEarth, spotGroup, velRings, basesGroup, blockLine } = setMoon.userData;
+    basesGroup.visible = true; velRings.forEach(r => r.material.opacity = 0);
+    skyEarth.userData.body.rotation.y = 1.9 + t * 0.05;
+    const sweep = easeInOut(smooth(0.8, 3.8, lt));
+    spotGroup.position.set(lerp(-3.4, 3.4, sweep), 0.45, -3.5);
+    blockLine.material.opacity = smooth(3.8, 4.5, lt) * (0.72 + Math.sin(t * 16) * 0.25);
+    camera.fov = 44; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-1.2, 1.2, easeInOut(u)), lerp(4.6, 5.4, u), lerp(14.8, 13.8, u));
+    camera.lookAt(0, 1.0, -3.5); camera.updateMatrixWorld();
+    const pA = projectToScreen(new THREE.Vector3(-3.4, 2.5, -3.5));
+    const pB = projectToScreen(new THREE.Vector3(3.4, 2.5, -3.5));
+    drawHudCard('BASE A', 'CRATER WEST', clamp(pA[0], 200, 390), clamp(pA[1] - 125, 540, 840), '#38e8ff', smooth(0.2, 0.6, lt), pA);
+    drawHudCard('BASE B', 'CRATER EAST', clamp(pB[0], 690, 880), clamp(pB[1] - 125, 540, 840), '#ff4d5a', smooth(0.3, 0.7, lt), pB);
+    if (lt < 3.8) drawHudCard('CAN A MESSAGE B?', 'FASTER THAN LIGHT?', 540, 340, '#ffd83b', smooth(0.4, 0.9, lt));
+    else drawHudCard('ZERO SIGNAL PASSED', 'NO PHOTONS TRAVEL A → B', 540, 340, '#ff4d5a', smooth(3.8, 4.3, lt));
+  } else if (si === 6) {
+    activeScene = setSpace;
+    const { earth, moon, photonSprites, pulseRings } = setSpace.userData;
+    earth.userData.body.rotation.y = 2.4 + t * 0.05;
+    earth.userData.body.material.uniforms.uCloudOff.value = t * 0.004;
+    const origin = earth.position.clone().add(new THREE.Vector3(1.5, 2.7, 0.3));
+    const vec = moon.position.clone().sub(origin);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), vec.clone().normalize());
+    for (let i = 0; i < photonSprites.length; i++) {
+      const f = ((i / photonSprites.length) + t * 0.42) % 1;
+      photonSprites[i].position.copy(origin).addScaledVector(vec, f);
+      photonSprites[i].scale.set(0.36, 0.36, 1);
+    }
+    pulseRings.forEach((rm, i) => {
+      rm.visible = true;
+      const f = ((i / 14) + lt * 0.24) % 1;
+      rm.position.copy(origin).addScaledVector(vec, f); rm.quaternion.copy(quat);
+      rm.scale.setScalar(0.68 + Math.sin(f * Math.PI) * 1.1);
+      rm.material.opacity = smooth(0.0, 0.1, f) * smooth(1.0, 0.88, f);
+    });
+    camera.fov = 40; camera.updateProjectionMatrix();
+    camera.position.set(lerp(4.2, -3.5, easeInOut(u)), lerp(-1.5, 3.2, easeInOut(u)), lerp(14.2, 15.5, easeInOut(u)));
+    camera.lookAt(0.2, 0.8, -0.8); camera.updateMatrixWorld();
+    const sec = (clamp(u * 1.18, 0, 1) * 1.28).toFixed(2);
+    const midPt = projectToScreen(origin.clone().addScaledVector(vec, 0.55));
+    drawHudCard(`${sec} SECONDS`, 'LIGHT DELAY FROM EARTH · 299,792 KM/S', 540, 355, '#ffd83b', smooth(0.2, 0.6, lt), [clamp(midPt[0], 240, 840), clamp(midPt[1], 620, 1280)]);
+  } else {
+    activeScene = setSpace;
+    const { earth, moon, photonSprites, pulseRings } = setSpace.userData;
+    earth.userData.body.rotation.y = 2.7 + t * 0.06;
+    earth.userData.body.material.uniforms.uCloudOff.value = t * 0.004;
+    pulseRings.forEach(r => r.visible = false);
+    const origin = earth.position.clone().add(new THREE.Vector3(1.5, 2.7, 0.4));
+    const toMoon = moon.position.clone().sub(origin);
+    const baseAng = Math.atan2(toMoon.x, toMoon.y), distEM = toMoon.length();
+    for (let i = 0; i < photonSprites.length; i++) {
+      const phase = ((i / photonSprites.length) + t * 0.25) % 1;
+      const ang = baseAng + Math.sin((t - phase * 2.2) * 1.2) * 0.36;
+      const r = phase * (distEM + 2.0);
+      photonSprites[i].position.set(origin.x + Math.sin(ang) * r, origin.y + Math.cos(ang) * r, origin.z - phase * 1.8);
+      photonSprites[i].scale.set(0.42, 0.42, 1);
+    }
+    camera.fov = 42; camera.updateProjectionMatrix();
+    camera.position.set(lerp(-2.6, 0.4, easeInOut(u)), lerp(1.6, 0.6, easeInOut(u)), lerp(15.6, 20.8, easeInOut(u)));
+    camera.lookAt(0, 0.3, -0.8); camera.updateMatrixWorld();
+    drawHudCard('DOTS BREAK LIGHT SPEED', 'INFORMATION NEVER DOES', 540, 365, '#00ff88', smooth(0.35, 0.95, lt));
+  }
+
+  renderer.setRenderTarget(mainTarget); renderer.clear(); renderer.render(activeScene, camera);
+  postU.uRadial.value = radial; postU.uTime.value = t; postU.uFlash.value = flash;
+  renderer.setRenderTarget(null); renderer.render(postScene, postCam);
+  if (pipJob) renderCircularPiP(pipJob.scene, pipJob.cx, pipJob.cy, pipJob.r, pipJob.a, pipJob.label);
+}
+
+window.renderAt = renderAt;
+window.addEventListener('hf-seek', (e) => renderAt(e.detail.time));
+renderAt(0);
+window.__built = true;
+built(true);
+</script>
+</div>
+</body></html>

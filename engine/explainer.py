@@ -388,6 +388,7 @@ def main(argv=None):
         info["voicestudio"] = explainer_tts.voicestudio_status()
         info["kokoro"] = explainer_tts.kokoro_status()
         info["skills"] = explainer_research.installed_skills_status()
+        info["cinemaLibraries"] = explainer_anim_skills.installed_cinema_libraries()
         print(json.dumps(info, ensure_ascii=False))
         return 0
 

@@ -301,6 +301,17 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
         self.assertEqual(shots[3]["skill"], "map-route")
         self.assertEqual(shots[4]["skill"], "anthropic")
 
+        # Verify distinct visual styles enforce single-world cohesion (zero template cross-contamination!)
+        vox_shots = explainer_anim_skills.build_skill_shots_from_storyboard(
+            {**storyboard, "style": "vox-collage"}, {"scenes": storyboard["scenes"]}
+        )
+        self.assertFalse(any(s["skill"] in ("breakdown", "dan-koe") for s in vox_shots))
+
+        dk_shots = explainer_anim_skills.build_skill_shots_from_storyboard(
+            {**storyboard, "style": "dan-koe"}, {"scenes": storyboard["scenes"]}
+        )
+        self.assertFalse(any(s["skill"] in ("vox", "breakdown", "map-route") for s in dk_shots))
+
         with tempfile.TemporaryDirectory() as tmp:
             ass_path = explainer_anim_skills.build_ass_viral_captions(
                 [

@@ -133,6 +133,10 @@ def prepare_skill_shot(skill_name, spec, duration, work_dir, *, custom_template=
     (work_dir / "vendor").mkdir(parents=True, exist_ok=True)
     shutil.copy2(KIT_DIR / "vendor" / "gsap.min.js", work_dir / "vendor" / "gsap.min.js")
 
+    tex_src = TEMPLATES_DIR / "textures"
+    if custom_template and tex_src.is_dir():
+        shutil.copytree(tex_src, work_dir / "textures", dirs_exist_ok=True)
+
     if skill_name in THREE_SKILLS:
         three_src = KIT_DIR / "node_modules" / "three"
         three_dst = work_dir / "vendor" / "three"
@@ -272,7 +276,31 @@ def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir
 
 
 TEMPLATES_DIR = ENGINE_DIR / "skill_templates"
+DOORLESS_ROOT = Path.home() / ".agents" / "external" / "doorlessai-explainer-video"
+CARTOON3D_ROOT = Path.home() / ".agents" / "external" / "claude-animated-shorts"
 MULTI_SKILL_STYLES = {"vox-collage", "3d-breakdown", "editorial-reel", "kurzgesagt", "dan-koe"}
+
+
+def installed_cinema_libraries():
+    """Report all installed open-source cinematic video skill libraries (for doctor & UI)."""
+    doorless_styles = []
+    styles_dir = DOORLESS_ROOT / "styles"
+    if styles_dir.is_dir():
+        doorless_styles = sorted(p.name for p in styles_dir.iterdir() if p.is_dir())
+    return {
+        "claudeAnimationSkills": is_available(),
+        "doorlessExplainer": {
+            "installed": len(doorless_styles) > 0,
+            "path": str(DOORLESS_ROOT),
+            "styleCount": len(doorless_styles),
+            "sampleStyles": doorless_styles[:16],
+        },
+        "cartoon3dShorts": {
+            "installed": (CARTOON3D_ROOT / "SKILL.md").is_file(),
+            "path": str(CARTOON3D_ROOT),
+        },
+        "cinema3dTemplates": sorted(p.stem for p in TEMPLATES_DIR.glob("*.html")) if TEMPLATES_DIR.is_dir() else [],
+    }
 
 
 def _split_two_lines(text, max_chars=18):
@@ -325,7 +353,15 @@ def _extract_numeric_series(scene):
 
 
 def build_skill_shots_from_storyboard(storyboard, timing):
-    """Map any 2PixelHack storyboard into a fast-paced multi-skill 3D/GLSL/vector shot plan."""
+    """Map any 2PixelHack storyboard into a COHESIVE single-world shot plan matching its chosen style.
+
+    Each style locks strictly to its own cohesive visual universe instead of mixing clashing templates:
+    - `vox-collage`: Tactile warm archival Vox desk/map + ivory editorial graphs (zero dark phone boxes)
+    - `3d-breakdown`: Dark obsidian PBR exploded hardware + dark telemetry curves + GLSL horizons
+    - `kurzgesagt`: Deep-space flat-vector scale visuals + dark curves + orbital GLSL
+    - `dan-koe`: Stark obsidian/ivory generative line-art trees + hopping steps + minimal graphs
+    - `editorial-reel`: High-contrast modern documentary mix tailored cleanly per scene visualType
+    """
     style = str(storyboard.get("style") or "editorial-reel").strip()
     category = str(storyboard.get("category") or "tech").strip().lower()
     scenes = list((timing or {}).get("scenes") or storyboard.get("scenes") or [])
@@ -339,6 +375,55 @@ def build_skill_shots_from_storyboard(storyboard, timing):
         ["orbit", "moon", "mars"],
     ]
 
+    def mk_graph(sc, dark):
+        vals, labels, pref, suf = _extract_numeric_series(sc)
+        decimals = 1 if any(abs(v - round(v)) > 0.01 for v in vals) else 0
+        return {
+            "skill": "graph",
+            "template": None,
+            "spec": {
+                "label": (str(sc.get("headline") or "Key Metric"))[:38],
+                "values": vals, "labels": labels, "prefix": pref, "suffix": suf,
+                "decimals": decimals, "dark": dark,
+            },
+        }
+
+    def mk_breakdown(sc, idx):
+        bullets = [str(b).strip() for b in (sc.get("bullets") or []) if str(b).strip()]
+        sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
+        layer_labels = []
+        for li in range(6):
+            lbl = bullets[li] if li < len(bullets) else f"Layer 0{li + 1}"
+            parts = lbl.split(":", 1)
+            layer_labels.append([parts[0].strip()[:20], (parts[1].strip()[:22] if len(parts) > 1 else sub[:22] or "architecture")])
+        tmpl = TEMPLATES_DIR / "breakdown_hardware.html"
+        return {
+            "skill": "breakdown",
+            "template": tmpl if tmpl.is_file() else None,
+            "spec": {
+                "mode": breakdown_mode,
+                "title": str(sc.get("headline") or topic)[:22],
+                "subtitle": (sub or "3D Architecture")[:28],
+                "accent": accent,
+                "labels": layer_labels,
+            },
+        }
+
+    def mk_vox(sc):
+        headline = str(sc.get("headline") or topic).strip()
+        sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
+        lines = _split_two_lines(headline, 15)
+        hl = (lines[1].split()[-1] if lines[1] else lines[0].split()[-1])
+        custom_vox = TEMPLATES_DIR / "vox_custom_map.html" if category in ("ai", "tech") else None
+        spec = {
+            "title": lines, "highlight": hl,
+            "label": str(sc.get("metricValue") or sub or "Key Fact")[:18],
+            "region": category.upper(), "accent": "#ffd800", "line": "#e0261c",
+        }
+        if custom_vox and custom_vox.is_file():
+            spec.update({"popupMode": "barrier", "from": "ORIGIN", "to": "TARGET"})
+        return {"skill": "vox", "template": custom_vox if (custom_vox and custom_vox.is_file()) else None, "spec": spec}
+
     shots = []
     for idx, sc in enumerate(scenes):
         dur = max(3.2, float(sc.get("durationSec") or 4.4))
@@ -347,103 +432,61 @@ def build_skill_shots_from_storyboard(storyboard, timing):
         sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
         bullets = [str(b).strip() for b in (sc.get("bullets") or []) if str(b).strip()]
 
-        if idx == 0 and style in ("vox-collage", "editorial-reel"):
-            lines = _split_two_lines(headline, 15)
-            hl = (lines[1].split()[-1] if lines[1] else lines[0].split()[-1])
-            custom_vox = TEMPLATES_DIR / "vox_custom_map.html" if category in ("ai", "tech") else None
-            spec = {
-                "title": lines,
-                "highlight": hl,
-                "label": str(sc.get("metricValue") or sub or "Key Fact")[:18],
-                "region": category.upper(),
-                "accent": "#ffd800",
-                "line": "#e0261c",
-            }
-            if custom_vox and custom_vox.is_file():
-                spec.update({"popupMode": "barrier", "from": "ORIGIN", "to": "TARGET"})
-            shots.append({"skill": "vox", "template": custom_vox, "spec": spec, "duration": dur})
-        elif vtype in ("bar_chart", "line_chart", "stat_counter"):
-            vals, labels, pref, suf = _extract_numeric_series(sc)
-            decimals = 1 if any(abs(v - round(v)) > 0.01 for v in vals) else 0
-            shots.append({
-                "skill": "graph",
-                "template": None,
-                "spec": {
-                    "label": (headline or "Key Metric")[:38],
-                    "values": vals,
-                    "labels": labels,
-                    "prefix": pref,
-                    "suffix": suf,
-                    "decimals": decimals,
-                    "dark": (idx % 2 == 1),
-                },
-                "duration": dur,
-            })
-        elif vtype in ("comparison_split", "code_terminal", "process_flow") or (idx == 0 and style == "3d-breakdown"):
-            layer_labels = []
-            for li in range(6):
-                lbl = bullets[li] if li < len(bullets) else f"Layer 0{li + 1}"
-                parts = lbl.split(":", 1)
-                layer_labels.append([parts[0].strip()[:20], (parts[1].strip()[:22] if len(parts) > 1 else sub[:22] or "architecture")])
-            tmpl = TEMPLATES_DIR / "breakdown_hardware.html"
-            shots.append({
-                "skill": "breakdown",
-                "template": tmpl if tmpl.is_file() else None,
-                "spec": {
-                    "mode": breakdown_mode,
-                    "title": headline[:22],
-                    "subtitle": (sub or "3D Architecture")[:28],
-                    "accent": accent,
-                    "labels": layer_labels,
-                },
-                "duration": dur,
-            })
-        elif vtype in ("timeline_steps",) or (idx % 5 == 2 and style != "dan-koe"):
-            shots.append({
-                "skill": "map-route",
-                "template": None,
-                "spec": {
-                    "destination": headline[:20],
-                    "minutes": max(1, min(59, 4 + idx * 3)),
-                    "distance": round(1.8 + idx * 1.4, 1),
-                    "unit": "km",
-                    "accent": accent,
-                    "places": (bullets + ["Hub", "Core", "Relay", "Node", "Gate"])[:5],
-                    "seed": 7 + idx * 3,
-                },
-                "duration": dur,
-            })
-        elif style == "kurzgesagt" or (idx % 5 == 3 and category == "explainer"):
-            tmpl = TEMPLATES_DIR / "kurzgesagt_space_radiator.html"
-            shots.append({
-                "skill": "kurzgesagt",
-                "template": tmpl if tmpl.is_file() else None,
-                "spec": {"tag": headline[:28].upper(), "lines": ["", "", ""]},
-                "duration": dur,
-            })
-        elif idx % 4 == 1 or style == "dan-koe":
-            l1, l2 = _split_two_lines(headline, 24)
-            shots.append({
-                "skill": "dan-koe",
-                "template": None,
-                "spec": {"lines": [l1.lower() + ".", (l2 or sub or "changes the math").lower() + "."], "depth": 9, "seed": 5 + idx, "light": False},
-                "duration": dur,
-            })
-        elif idx == len(scenes) - 1 or idx % 4 == 3:
-            shots.append({
-                "skill": "anthropic",
-                "template": None,
-                "spec": {"title": headline[:24], "worlds": worlds_cycle[idx % len(worlds_cycle)]},
-                "duration": dur,
-            })
+        if style == "vox-collage":
+            # Cohesive light archival editorial world (Vox 3D map + ivory graphs + crisp light steps)
+            if idx == 0 or idx == len(scenes) - 1:
+                shot = mk_vox(sc)
+            elif vtype in ("bar_chart", "line_chart", "stat_counter"):
+                shot = mk_graph(sc, dark=False)
+            elif vtype == "timeline_steps":
+                shot = {"skill": "map-route", "template": None, "spec": {"destination": headline[:20], "minutes": max(1, 5 + idx * 3), "distance": round(2.0 + idx * 1.4, 1), "unit": "km", "accent": "#E0261C", "places": (bullets + ["Hub", "Core", "Relay", "Node", "Gate"])[:5], "seed": 7 + idx * 3}}
+            else:
+                l1, l2 = _split_two_lines(headline, 24)
+                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "the math explains why").lower() + "."], "steps": 5, "light": True}}
+        elif style == "3d-breakdown":
+            # Cohesive dark obsidian hardware cinema (3D PBR breakdown + dark graphs + GLSL horizons)
+            if vtype in ("bar_chart", "line_chart", "stat_counter"):
+                shot = mk_graph(sc, dark=True)
+            elif idx == len(scenes) - 1 or vtype == "takeaway_close":
+                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": worlds_cycle[idx % len(worlds_cycle)]}}
+            else:
+                shot = mk_breakdown(sc, idx)
+        elif style == "kurzgesagt":
+            # Cohesive deep-space flat-vector + cosmic horizon world
+            if vtype in ("bar_chart", "line_chart", "stat_counter"):
+                shot = mk_graph(sc, dark=True)
+            elif idx == len(scenes) - 1:
+                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": ["orbit", "moon", "mars"]}}
+            else:
+                tmpl = TEMPLATES_DIR / "kurzgesagt_space_radiator.html"
+                shot = {"skill": "kurzgesagt", "template": tmpl if tmpl.is_file() else None, "spec": {"tag": headline[:28].upper(), "lines": ["", "", ""]}}
+        elif style == "dan-koe":
+            # Cohesive stark obsidian/ivory minimalist line-art world
+            if vtype in ("bar_chart", "line_chart", "stat_counter"):
+                shot = mk_graph(sc, dark=True)
+            elif idx % 2 == 0:
+                l1, l2 = _split_two_lines(headline, 24)
+                shot = {"skill": "dan-koe", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "changes everything").lower() + "."], "depth": 9, "seed": 5 + idx, "light": False}}
+            else:
+                l1, l2 = _split_two_lines(headline, 24)
+                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "compounds over time").lower() + "."], "steps": 5, "light": False}}
         else:
-            l1, l2 = _split_two_lines(headline, 24)
-            shots.append({
-                "skill": "minimalistic-graphics",
-                "template": None,
-                "spec": {"lines": [l1.lower() + ".", (l2 or sub or "every single time").lower() + "."], "steps": 5, "light": (idx % 2 == 0)},
-                "duration": dur,
-            })
+            # `editorial-reel`: clean data-driven modern reel matched strictly to visualType
+            if idx == 0:
+                shot = mk_vox(sc)
+            elif vtype in ("bar_chart", "line_chart", "stat_counter"):
+                shot = mk_graph(sc, dark=(idx % 2 == 1))
+            elif vtype in ("comparison_split", "code_terminal", "process_flow"):
+                shot = mk_breakdown(sc, idx)
+            elif vtype == "timeline_steps":
+                shot = {"skill": "map-route", "template": None, "spec": {"destination": headline[:20], "minutes": max(1, min(59, 4 + idx * 3)), "distance": round(1.8 + idx * 1.4, 1), "unit": "km", "accent": accent, "places": (bullets + ["Hub", "Core", "Relay", "Node", "Gate"])[:5], "seed": 7 + idx * 3}}
+            elif idx == len(scenes) - 1 or vtype == "takeaway_close":
+                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": worlds_cycle[idx % len(worlds_cycle)]}}
+            else:
+                l1, l2 = _split_two_lines(headline, 24)
+                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "every single time").lower() + "."], "steps": 5, "light": (idx % 2 == 0)}}
+        shot["duration"] = dur
+        shots.append(shot)
     return shots
 
 
