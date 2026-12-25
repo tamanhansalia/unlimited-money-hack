@@ -591,12 +591,12 @@ def _study_command(bin_dir, stage):
 
 def tool(stage, command="", *rest):
     """`study check`, `study look 3.2,4.5`, `study props cup`, `study add jug_01`."""
-    stage = Path(stage)
+    stage = Path(stage).resolve()
     if command == "check":
         report = check(stage)
         print(f"{report['seconds']} seconds, {len(report['sounds'])} sounds, places: {', '.join(dict.fromkeys(a[2] for a in report['ambience'])) or 'none'}. Movement per beat: {', '.join(map(str, report['motion']))}")
         print("\n".join(f"- {p}" for p in report["problems"]) or "No problems found by measuring. Now look at every picture.")
-        print("Pictures: " + " ".join(str(Path(s).relative_to(stage)) for s in report["sheets"]))
+        print("Pictures: " + " ".join(str(Path(s).resolve().relative_to(stage)) for s in report["sheets"]))
     elif command == "look" and rest:
         _node("look", stage, ",".join(rest), stage / "check" / "look.jpg")
         print("Picture: check/look.jpg")
@@ -725,10 +725,11 @@ def _checked(stage, talk, rounds=2, say=print):
 def criticise(stage, provider="claude", say=print):
     """A first-time viewer's verdict on the current film."""
     say("A first-time viewer is watching")
+    stage = Path(stage).resolve()
     seen = check(stage)
     sheets = seen["sheets"]
-    prompt = CRITIC.format(seconds=round(seen["seconds"]), points=14 if seen["seconds"] > 40 else 10, sheets=", ".join(str(Path(s).relative_to(stage)) for s in sheets))
-    review = claude_agent.run(provider, prompt, cwd=Path(stage), tools="Read", schema=REVIEW, effort="high", timeout=1200)["data"]
+    prompt = CRITIC.format(seconds=round(seen["seconds"]), points=14 if seen["seconds"] > 40 else 10, sheets=", ".join(str(Path(s).resolve().relative_to(stage)) for s in sheets))
+    review = claude_agent.run(provider, prompt, cwd=stage, tools="Read", schema=REVIEW, effort="high", timeout=1200)["data"]
     if not isinstance(review, dict) or not isinstance(review.get("score"), int):
         raise RuntimeError("The viewer gave no answer.")
     say(f"Viewer: {review['score']}/10")
