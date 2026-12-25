@@ -2182,7 +2182,10 @@ async function readPublicYoutubePerformance(engineDir, videoId) {
 async function readPublicYoutubeHistory(engineDir, channelId) {
   if (!YT_CHANNEL_ID.test(channelId || '')) return [];
   const bin = findYtDlp(engineDir);
-  const { stdout } = await execFileAsync(bin, ['--flat-playlist', '-J', `https://www.youtube.com/channel/${channelId}/shorts`], {
+  const { stdout } = await execFileAsync(bin, [
+    '--flat-playlist', '--extractor-args', 'youtubetab:approximate_date', '-J',
+    `https://www.youtube.com/channel/${channelId}/shorts`
+  ], {
     timeout: 45_000, maxBuffer: 12 * 1024 * 1024, windowsHide: true
   });
   const data = JSON.parse(stdout);

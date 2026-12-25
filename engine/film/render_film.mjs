@@ -154,12 +154,13 @@ const server = http.createServer(async (req, res) => {
   } catch (error) { fail(error.code === 'ENOENT' ? 404 : 500, error.code === 'ENOENT' ? `${url.pathname} was not found` : error.message); }
 });
 
-async function open(browser, { samples, scale = 1, fps = 30 }) {
+async function open(browser, { samples, scale = 1, fps = 30, captions = '' }) {
   const page = await browser.newPage({ viewport: { width: 200, height: 200 } });
   const logs = [];
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|\[\.WebGL|Failed to load resource/.test(m.text())) logs.push(m.text().replace(/\s+/g, ' ').slice(0, flags.debug ? 3000 : 400)); });
   page.on('pageerror', (e) => logs.push(String(e.message).slice(0, 300)));
-  await page.goto(`http://127.0.0.1:${server.address().port}/?samples=${samples}&scale=${scale}&fps=${fps}`);
+  const capParam = captions ? `&captions=${encodeURIComponent(captions)}` : '';
+  await page.goto(`http://127.0.0.1:${server.address().port}/?samples=${samples}&scale=${scale}&fps=${fps}${capParam}`);
   await page.waitForFunction(() => window.api, undefined, { timeout: 20000 }).catch(() => { throw new Error(`film.js could not be loaded. ${logs.slice(0, 3).join(' | ')}`); });
   const state = await page.evaluate(() => window.api.ready);
   if (!state.ok) throw new Error(state.error + (logs.length ? `\n${[...new Set(logs)].slice(0, 4).join('\n')}` : ''));
@@ -275,6 +276,7 @@ async function check(page) {
   for (const [, mood] of info.music) if (!library.music[mood]) problems.push(`There is no music mood "${mood}". Choose ${Object.keys(library.music).join(', ')}.`);
   for (const [, , place] of info.places) if (!library.ambience[place]) problems.push(`There is no place called "${place}". Choose ${Object.keys(library.ambience).join(', ')}.`);
   if (!info.music.length) problems.push("The film has no music. Add k.music('tense') or another mood that fits.");
+  if (!info.places.length && info.duration > 10) problems.push("The film has no ambient place sound. Add k.ambience(0, T.duration, 'place') or k.place(0, T.duration, 'place').");
   if (info.sfx.length < info.shots.length * 0.5) problems.push(`Only ${info.sfx.length} sounds for ${info.shots.length} shots. Give every visible event its sound.`);
   for (const x of info.sfx) if (x.at < -0.2 || x.at > info.duration) problems.push(`The sound "${x.name}" at ${x.at.toFixed(2)}s is outside the film.`);
   const W = 1080, mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
@@ -285,7 +287,8 @@ async function check(page) {
     if (s.dur < 0.4) problems.push(`${tag} lasts only ${s.dur.toFixed(2)}s. Give every shot at least 0.5s.`);
     if (s.dur > 4.2) problems.push(`${tag} lasts ${s.dur.toFixed(2)}s. Cut to a new angle or subject within 3.5s.`);
     const frames = [], empty = new Set();
-    for (const k of [0.15, 0.5, 0.88]) {
+    const stops = i === 0 ? [0.02, 0.5, 0.88] : [0.15, 0.5, 0.88];
+    for (const k of stops) {
       const t = s.at + s.dur * k;
       const r = await page.evaluate((x) => window.api.peek(x), t);
       if (!r.ok) { problems.push(`${tag}: ${r.error}`); break; }
@@ -298,8 +301,10 @@ async function check(page) {
       for (const h of r.short) if (!empty.has(h.who + h.side)) { empty.add(h.who + h.side); problems.push(`${tag}: the ${h.side} hand of ${h.who} stops ${Math.round(h.gap * 100)} cm short of what it should touch at ${t.toFixed(2)}s. Bring the person closer, or bend the spine and knees.`); }
       for (const b of r.boxes) {
         if (b.x < 0 || b.x + b.w > W) problems.push(`${tag}: the text "${b.text}" runs off the ${b.x < 0 ? 'left' : 'right'} edge.`);
+        if (b.x + b.w > 930 && b.y + b.h > 820) problems.push(`${tag}: the text "${b.text}" sits behind the right-side Shorts buttons (x > 930). Shift left.`);
         if (b.y < 190) problems.push(`${tag}: the text "${b.text}" sits under the app's top bar. Keep y at 230 or lower on the screen.`);
         if (b.y + b.h > 1290 && b.y < 1420) problems.push(`${tag}: the text "${b.text}" covers the captions (y 1290-1420).`);
+        if (b.y + b.h >= 1420) problems.push(`${tag}: the text "${b.text}" sits under the bottom Shorts UI (y >= 1420). Keep it above 1290.`);
       }
       for (let a = 0; a < r.boxes.length; a++) for (let c = a + 1; c < r.boxes.length; c++) {
         const p = r.boxes[a], q = r.boxes[c];
@@ -396,7 +401,7 @@ try {
     if (command === 'look') result = await look(browser);
     else if (command === 'check') result = await check(await open(browser, { samples: 2, scale: 0.25 }));
     else if (command === 'sheet') result = await sheet(await open(browser, { samples: Number(flags.samples || 6), scale: 0.4 }));
-    else if (command === 'still') result = { stills: (await stills(await open(browser, { samples: Number(flags.samples || 16) }), String(flags.at || '0').split(',').map(Number), path.resolve(flags.out || path.join(dir, 'stills')))).map((s) => s.file) };
+    else if (command === 'still') result = { stills: (await stills(await open(browser, { samples: Number(flags.samples || 16), captions: String(flags.captions || '') }), String(flags.at || '0').split(',').map(Number), path.resolve(flags.out || path.join(dir, 'stills')))).map((s) => s.file) };
     else if (command === 'info') result = await (await open(browser, { samples: 1, scale: 0.1 })).evaluate(() => window.api.info());
     else if (command === 'video') result = await video(browser);
     else throw new Error(`Unknown command: ${command}`);

@@ -175,6 +175,9 @@ function checkProfile(input, presets, previous) {
   if (contentMode === 'explainer' && chosenStyle === FILM_STYLE && explainerInput.format === 'long') {
     fail('3D films are vertical shorts. Choose Short or Quick.');
   }
+  if (contentMode === 'explainer' && chosenStyle === 'visual-study' && explainerInput.format === 'long') {
+    fail('Visual studies are vertical shorts. Choose 30 seconds or 1 minute.');
+  }
   const explainer = contentMode === 'explainer' ? {
     category: ['tech', 'ai', 'finance', 'explainer'].includes(explainerInput.category) ? explainerInput.category : 'ai',
     format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'quick',
@@ -265,7 +268,7 @@ function checkProfile(input, presets, previous) {
     ...(contentMode === 'explainer' && { contentMode, explainer }),
     channels, keywords, listedChannelsOnly,
     videosPerRun: integer(input.videosPerRun, 1, MAX_VIDEOS_PER_RUN, 2, `Choose 1 to ${MAX_VIDEOS_PER_RUN} videos per run.`),
-    minMinutes, maxMinutes, ranking, creativeCommons: input.creativeCommons === true,
+    minMinutes, maxMinutes, ranking, creativeCommons: contentMode === 'explainer' ? false : input.creativeCommons === true,
     maxAgeDays: integer(input.maxAgeDays, 1, 3650, 60, 'Choose a video age of 1 to 3650 days.'),
     clips, length, subtitles: subtitleStyle, layout, language,
     provider: input.provider, seoProvider, hook: input.hook !== false,
@@ -905,7 +908,9 @@ function createAutomation({
         niche: profile.niche,
         language: expLang,
         format: exp.format || 'short',
-        theme: exp.theme || '',
+        style: exp.style || exp.theme || '',
+        theme: exp.theme || exp.style || '',
+        renderMode: exp.renderMode || '',
         voiceId: exp.voiceId || '',
         recentTitles,
         count: Math.min(8, Math.max(4, wanted + 2))

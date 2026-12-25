@@ -30,7 +30,7 @@
    "match": [
     "\\bthis (channel|guy|creator|account)\\b",
     "\\bwent from .* to\\b",
-    "\\bin (a|one|two|three|\\d+) (week|month|year)s?\\b"
+    "\\bin (a|one|two|three|four|five|six|seven|eight|nine|ten|\\d+) (week|month|year)s?\\b"
    ]
   },
   {
@@ -42,7 +42,8 @@
    "match": [
     "\\byou('re| are) (probably |still )?(doing|making)\\b",
     "\\bthe (mistake|reason) (everyone|most people|nobody)\\b",
-    "\\bstop (doing )?\\b"
+    "\\bstop (doing|making|wasting)\\b",
+    "\\bare why nobody\\b"
    ]
   },
   {
@@ -87,7 +88,7 @@
    "example": "In the next six minutes you will have a working title, thumbnail and script for your next video.",
    "fails_when": "The clock has to be true. Overrun it and the next video's hook is not believed.",
    "match": [
-    "\\bin (the next )?\\d+ (seconds|minutes|hours)\\b",
+    "\\bin (the next )?(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten) (seconds|minutes|hours)\\b",
     "\\bby the end of this video\\b",
     "\\bunder \\d+\\b"
    ]
@@ -111,7 +112,7 @@
    "example": "Why do your videos die at 30 seconds when the topic is fine?",
    "fails_when": "Must be the viewer's question, not yours. Pull it from your own comments.",
    "match": [
-    "^(why|how|what|when|should|can|do|does|is)\\b",
+    "^(why|how|what|when|should|can|does|is|do(?!\\s+not\\b))\\b",
     "\\?\\s*$"
    ]
   },
@@ -136,7 +137,7 @@
    "match": [
     "\\b(broke|break|breaking) (it )?down\\b",
     "\\bteardown\\b",
-    "\\banalys(ed|ed|is|e)\\b",
+    "\\banaly[sz](ed|es|ing|is|e)\\b",
     "\\bI pulled\\b"
    ]
   },
@@ -172,8 +173,8 @@
    "example": "Seven things I would do differently if I started a channel in 2026.",
    "fails_when": "The count must be exact and every item must be different in kind.",
    "match": [
-    "^\\d+ \\w+",
-    "\\b(here are|these are) \\d+\\b"
+    "^(?:\\d+|three|four|five|six|seven|eight|nine|ten) \\w+",
+    "\\b(here are|these are) (?:\\d+|three|four|five|six|seven|eight|nine|ten)\\b"
    ]
   },
   {

@@ -390,10 +390,11 @@ def _burn_safe_captions(scripts_dir, proj_dir, raw_mp4, audio_m4a, out_mp4, *, w
         stdin=subprocess.PIPE,
     )
     frame_bytes = width * height * 3
-    y_center = int(height * (0.785 if is_portrait else 0.885))
+    y_center = int(height * (0.70 if is_portrait else 0.885))
     y_band_top = max(0, y_center - 115)
     y_band_bot = min(height, y_center + 115)
-    base_size = 64.0 if is_portrait else 58.0
+    base_size = 62.0 if is_portrait else 58.0
+    is_clean = style == "clean"
 
     for n in range(total_frames + 12):
         buf_raw = dec.stdout.read(frame_bytes)
@@ -406,39 +407,44 @@ def _burn_safe_captions(scripts_dir, proj_dir, raw_mp4, audio_m4a, out_mp4, *, w
             with surf as cv:
                 cv.clear(skia.Color(0, 0, 0, 0))
                 size = base_size
-                w_texts = [w[0].upper() for w in active["words"]]
+                w_texts = [w[0] if is_clean else w[0].upper() for w in active["words"]]
                 gap = 20.0
                 widths = [text_width(res, wt, size, "cond", 0.03) for wt in w_texts]
                 tot_w = sum(widths) + gap * (len(w_texts) - 1)
-                max_w = width - (160 if is_portrait else 280)
+                max_w = width - (240 if is_portrait else 280)
                 if tot_w > max_w:
                     scale_f = max_w / max(1.0, tot_w)
                     size *= scale_f
                     gap *= scale_f
                     widths = [text_width(res, wt, size, "cond", 0.03) for wt in w_texts]
                     tot_w = sum(widths) + gap * (len(w_texts) - 1)
-                x0 = (width - tot_w) / 2.0
+                # Shift slightly left on portrait Shorts so captions clear the right-side action rail (x > 920).
+                center_x = (width * 0.455) if is_portrait else (width * 0.5)
+                x0 = max(64.0, center_x - tot_w / 2.0)
                 pad_x, pad_y = 26.0, 22.0
                 cv.drawRoundRect(
                     skia.Rect.MakeXYWH(x0 - pad_x, y_center - size * 0.72 - pad_y * 0.5, tot_w + pad_x * 2, size * 1.18 + pad_y),
-                    8, 8, paint((12, 10, 8), 0.88),
+                    8, 8, paint((12, 10, 8), 0.78 if is_clean else 0.88),
                 )
-                cv.drawRect(
-                    skia.Rect.MakeXYWH(x0 - pad_x, y_center + size * 0.46 + pad_y * 0.35, tot_w + pad_x * 2, 6),
-                    paint(HILITE, 0.96),
-                )
+                if not is_clean:
+                    cv.drawRect(
+                        skia.Rect.MakeXYWH(x0 - pad_x, y_center + size * 0.46 + pad_y * 0.35, tot_w + pad_x * 2, 6),
+                        paint(HILITE, 0.96),
+                    )
                 cur_x = x0
                 for (wt, ws_t, we_t), ww in zip(active["words"], widths):
+                    shown = wt if is_clean else wt.upper()
                     is_now = ws_t <= t <= we_t + 0.08
-                    if is_now:
+                    if is_now and not is_clean:
                         swipe = ease_out_cubic(ramp(t, ws_t - 0.02, 0.12))
                         cv.drawRect(
                             skia.Rect.MakeXYWH(cur_x - 8, y_center - size * 0.68, (ww + 16) * max(0.2, swipe), size * 1.05),
                             paint(HILITE, 0.96),
                         )
-                        draw_text(cv, res, wt.upper(), cur_x, y_center + size * 0.16, size, "cond", (18, 14, 11), 1.0, 0.03, "left")
+                        draw_text(cv, res, shown, cur_x, y_center + size * 0.16, size, "cond", (18, 14, 11), 1.0, 0.03, "left")
                     else:
-                        draw_text(cv, res, wt.upper(), cur_x, y_center + size * 0.16, size, "cond", (246, 242, 232), 0.96, 0.03, "left")
+                        rgb = HILITE if (is_now and is_clean) else (246, 242, 232)
+                        draw_text(cv, res, shown, cur_x, y_center + size * 0.16, size, "cond", rgb, 0.96, 0.03, "left")
                     cur_x += ww + gap
             layer = surf.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
             a = layer[y_band_top:y_band_bot, :, 3:4].astype(np.float32) * (1.0 / 255.0)
@@ -551,12 +557,13 @@ def render_cinematic_project(project_dir, storyboard, timing, output_mp4, *, cap
     else:
         shutil.copy2(raw_mp4, output_mp4)
 
-    # 3. Extract a crisp 1280x720 thumbnail frame directly from the continuous-camera board!
+    # 3. Extract a crisp cover/thumbnail matching the video's orientation (9:16 for Shorts, 16:9 for YouTube).
     if thumb_png:
         try:
+            thumb_size = "720x1280" if height > width else "1280x720"
             subprocess.run(
                 [sys.executable, str(scripts_dir / "render.py"), "--project", str(proj_dir),
-                 "--probe", "1.4", "--size", "1280x720"],
+                 "--probe", "1.4", "--size", thumb_size],
                 capture_output=True, text=True, check=True,
             )
             probes = sorted((proj_dir / "out" / "probe").glob("*.png"))

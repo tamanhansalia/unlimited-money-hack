@@ -17,6 +17,7 @@ function explain(error) {
 async function load() {
   await Promise.all([600, 700, 800, 900].map((w) => document.fonts.load(`${w} 40px "Montserrat"`)));
   const data = await (await fetch('/film/data.json')).json();
+  if (q.get('captions')) data.captions = q.get('captions');
   instance = new Film(data, { samples: Number(q.get('samples') || 12), fps: Number(q.get('fps') || 30), scale: Number(q.get('scale') || 1) });
   window.film = instance;
   const module = await import(`/film/film.js?v=${Date.now()}`);

@@ -850,7 +850,27 @@ function createPublishing({
         return {
           posts,
           async checkAccess() { await directApi.verifyYoutube(ctx.ytCreds); },
-          readPerformance: id => directApi.readYoutubeVideoPerformance(ctx.ytCreds, id),
+          async readPerformance(id) {
+            const result = await directApi.readYoutubeVideoPerformance(ctx.ytCreds, id);
+            const loc = receiptMetaByPostId.get(id);
+            if (result?.status === 'published' && loc?.receipt?.pendingFirstComment &&
+                !loc.receipt.firstCommentPostedAt && (loc.receipt.firstCommentAttempts || 0) < 2 &&
+                typeof directApi.postYoutubeFirstComment === 'function') {
+              const attempts = (loc.receipt.firstCommentAttempts || 0) + 1;
+              try {
+                await directApi.postYoutubeFirstComment(ctx.ytCreds, { videoId: id, firstComment: loc.receipt.pendingFirstComment });
+                const updated = { ...loc.receipt, firstCommentPostedAt: new Date().toISOString(), firstCommentAttempts: attempts, firstCommentError: '' };
+                delete updated.pendingFirstComment;
+                loc.receipt = updated;
+                await saveReceipt(loc.fileName, loc.destination, updated, loc.attempt).catch(() => {});
+              } catch (err) {
+                const updated = { ...loc.receipt, firstCommentAttempts: attempts, firstCommentError: String(err?.message || err).slice(0, 200) };
+                loc.receipt = updated;
+                await saveReceipt(loc.fileName, loc.destination, updated, loc.attempt).catch(() => {});
+              }
+            }
+            return result;
+          },
           readRetention: videoId => directApi.readYoutubeRetention(ctx.ytCreds, videoId)
         };
       }
@@ -1177,7 +1197,12 @@ function createPublishing({
             const yt = youtubePayload(details, durationSec);
             if (service === DIRECT_API) {
               if (!resolved.apiCreds?.youtube) throw new Error('YouTube Direct API is not connected on this profile.');
-              post = await directApi.publishYoutube(resolved.apiCreds.youtube, { file, ...yt, scheduleDate });
+              let thumbnailFile = '';
+              if (details?.layout === 'long') {
+                const candidate = path.join(path.dirname(file), `${id}_thumb.png`);
+                try { if ((await fs.stat(candidate)).isFile()) thumbnailFile = candidate; } catch {}
+              }
+              post = await directApi.publishYoutube(resolved.apiCreds.youtube, { file, ...yt, scheduleDate, ...(thumbnailFile && { thumbnailFile }) });
             } else {
               post = await directBrowser.publishYoutubeViaBrowser({
                 browser: resolved.browserConfig.browser,
@@ -1206,7 +1231,7 @@ function createPublishing({
           }
           if (post.lockedPrivate) lockedPrivateNotice = true;
           checkedPosts.delete(post.id);
-          const pendingFirstComment = platform === 'youtube' && service === DIRECT_BROWSER && scheduleDate &&
+          const pendingFirstComment = platform === 'youtube' && (service === DIRECT_BROWSER || service === DIRECT_API) && scheduleDate &&
             !post.commentPosted && String(details?.firstComment || '').trim()
             ? String(details.firstComment).trim().slice(0, 500)
             : '';

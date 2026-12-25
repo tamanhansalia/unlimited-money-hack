@@ -38,6 +38,10 @@ const MIME = {
   '.jpg': 'image/jpeg',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.wasm': 'application/wasm',
 };
 
 const server = http.createServer((req, res) => {
@@ -162,10 +166,22 @@ function walk({ step }) {
     // The hero area only: captions and headline change anyway.
     for (const layer of layers) g.drawImage(layer, 60, 530, 960, 730, 0, 0, 90, 64);
     const now = g.getImageData(0, 0, 90, 64).data;
-    let moved = 0;
-    if (before) for (let i = 0; i < now.length; i += 4) if (Math.abs(now[i] - before[i]) + Math.abs(now[i + 1] - before[i + 1]) + Math.abs(now[i + 2] - before[i + 2]) > 18) moved++;
+    let moved = 0, lumaSum = 0, darkCount = 0;
+    const nPx = 90 * 64;
+    const lumas = new Float32Array(nPx);
+    for (let i = 0, px = 0; i < now.length; i += 4, px++) {
+      const lum = 0.2126 * now[i] + 0.7152 * now[i + 1] + 0.0722 * now[i + 2];
+      lumas[px] = lum;
+      lumaSum += lum;
+      if (lum < 9) darkCount++;
+      if (before && Math.abs(now[i] - before[i]) + Math.abs(now[i + 1] - before[i + 1]) + Math.abs(now[i + 2] - before[i + 2]) > 18) moved++;
+    }
+    const avgLuma = lumaSum / nPx;
+    let varSum = 0;
+    for (let px = 0; px < nPx; px++) varSum += (lumas[px] - avgLuma) ** 2;
+    const spread = Math.sqrt(varSum / nPx);
     before = now;
-    samples.push({ t: +t.toFixed(2), beat: Math.max(0, shots.findLastIndex((s) => s.startSec <= t)), moved: moved / (90 * 64), texts });
+    samples.push({ t: +t.toFixed(2), beat: Math.max(0, shots.findLastIndex((s) => s.startSec <= t)), moved: moved / nPx, avgLuma: +avgLuma.toFixed(1), darkPct: +(darkCount / nPx).toFixed(3), spread: +spread.toFixed(1), texts });
   }
   return { samples, end, film: window.film || {}, beats: shots.map((s) => ({ start: s.startSec, length: s.durationSec, headline: s.headline })) };
 }
@@ -200,8 +216,10 @@ function judge({ samples, beats }) {
   // A label that pops in is small for a moment; what counts is the size it reaches in its beat.
   const largest = new Map(), id = (beat, text) => `${beat} ${text}`;
   for (const { beat, texts } of samples) for (const a of texts) largest.set(id(beat, a.text), Math.max(a.size, largest.get(id(beat, a.text)) || 0));
-  for (const { t, beat, texts } of samples) {
+  for (const { t, beat, texts, avgLuma, darkPct, spread } of samples) {
     const n = beat + 1;
+    if (avgLuma !== undefined && avgLuma < 8 && darkPct > 0.96) add(`black ${n}`, n, t, `the hero area is almost completely black (brightness ${avgLuma}/255). Check lights, camera and visibility.`);
+    if (spread !== undefined && spread < 3.5 && avgLuma >= 8) add(`blank ${n}`, n, t, `the hero area looks empty and flat (contrast ${spread}). Make sure the object stands out clearly from the backdrop.`);
     let words = 0;
     for (const a of texts) {
       const name = `"${a.text}"`, letters = /\p{L}{2,}/u.test(a.text);
@@ -216,6 +234,7 @@ function judge({ samples, beats }) {
       }
       if (a.squeeze < 0.86) add(`squeezed ${n} ${a.text}`, n, t, `${name} is squeezed to ${Math.round(a.squeeze * 100)}% of its width. Shorten it or use fit().`);
       if (a.x0 < 50 || a.x1 > 1010) add(`side ${n} ${a.text}`, n, t, `${name} runs from x ${Math.round(a.x0)} to ${Math.round(a.x1)}; keep words between 75 and 980.`);
+      if (a.y0 < 210) add(`top ${n} ${a.text}`, n, t, `${name} sits under the top app bar (y ${Math.round(a.y0)}); stay below 225.`);
       if (a.y1 > 1285 && a.y0 < 1430) add(`caption ${n} ${a.text}`, n, t, `${name} sits in the caption band (y ${Math.round(a.y0)} to ${Math.round(a.y1)}); stay above 1265.`);
       else if (a.y0 >= 1430) add(`low ${n} ${a.text}`, n, t, `${name} is at y ${Math.round(a.y0)}, where the app covers the picture; stay above 1265.`);
     }
@@ -313,12 +332,16 @@ if (mode === 'storyboard') {
   const chunkSize = Math.ceil(totalFrames / workers);
   const T0 = Date.now();
 
+  // Launch ONE shared Chromium browser across workers instead of spawning separate browser processes per worker.
+  const sharedBrowser = await chromium.launch(launchOpts);
+
   async function renderWorker(wi) {
     const f0 = wi * chunkSize;
     const f1 = Math.min(totalFrames, f0 + chunkSize);
     if (f0 >= f1) return null;
     const partMp4 = path.join(tmpDir, `part_${wi}.mp4`);
-    await withPage(async page => {
+    const { page, assertReady } = await openReadyPage(sharedBrowser, baseUrl);
+    try {
       const ff = spawn('ffmpeg', [
         '-y', '-v', 'error',
         '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
@@ -344,7 +367,10 @@ if (mode === 'storyboard') {
         const code = await done;
         if (code !== 0) throw new Error(`ffmpeg exit ${code}`);
       }
-    });
+      assertReady();
+    } finally {
+      await page.close().catch(() => {});
+    }
     return partMp4;
   }
 
@@ -357,6 +383,7 @@ if (mode === 'storyboard') {
     fs.writeFileSync(concatTxt, parts.map(p => `file '${p.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
     await runCmd('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', concatTxt, '-c', 'copy', outMp4]);
   } finally {
+    await sharedBrowser.close().catch(() => {});
     fs.rmSync(tmpDir, { recursive: true, force: true });
     server.close();
   }

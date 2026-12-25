@@ -187,7 +187,9 @@ function checkedExplainerOptions(engineDir, raw) {
   }
   const renderMode = ['study', 'film', 'director'].includes(raw.renderMode)
     ? raw.renderMode
-    : rawStyle === 'visual-study' ? 'study' : 'fast';
+    : rawStyle === 'visual-study' ? 'study'
+    : rawStyle === presets.film?.id ? 'film'
+    : 'fast';
   const style = renderMode === 'study' ? 'visual-study' : renderMode === 'film' ? presets.film.id : rawStyle;
   const theme = style;
   if (renderMode === 'film' && format === 'long') throw new Error('3D films are vertical shorts. Choose Short or Quick.');

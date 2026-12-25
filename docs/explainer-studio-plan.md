@@ -15,7 +15,7 @@
 | Animation | The director plans the object and one change per line in `plan.md` and writes `film.js` with the helpers of `stage.js`. | `direct_study_stage`, `skill_templates/studies/GUIDE.md` |
 | Measuring | `study check` plays the film and reports text that is too small, covered or outside the frame, too many words, and moments where nothing moves. | `render_skill_reel.mjs audit` |
 | Review | Somebody who has never seen it says what each beat shows and scores it. **Draft** has no review, **Standard** one, **Best** two. | `explainer_study.criticise` |
-| Sound | The writer says what is to be heard in every beat. The director names the places (`ambience`) and the effects, each with a side and a volume, and the check names holes: no place, long stretches without an effect, the same sound too often. | `film_sound.py`, `skill_templates/studies/GUIDE.md` |
+| Sound | The writer says what is to be heard in every beat. The director names the places (`ambience`) and the effects, each with a side and a volume, and the check names holes: no place, long stretches without an effect, the same sound too often. Custom `--music` files loop cleanly via crossfade inside `film_sound.py`. | `film_sound.py`, `skill_templates/studies/GUIDE.md` |
 | Picture and mix | Chrome renders 1080 × 1920 at 30 fps. Voice, places, effects and music are mixed to -14 LUFS. | `render_study`, `place_sounds` |
 
 ### The sound
@@ -55,7 +55,7 @@ cd engine
 | Topic | Shorts that beat their own channel's median, plus 30 days of news and discussion, become ideas. Claude checks each one on the web. | `explainer_ai.research_topics`, `explainer_research.proven_shorts` |
 | Script | A writer researches and writes 205 to 260 words. An editor who has not seen the draft checks the facts and rewrites weak lines. | `explainer_film.write_script` |
 | Voice | Each line is recorded with Caramel-2, compared with what Whisper hears and retaken when a word is wrong. Numbers are spoken as words and shown as digits. | `studio_voice.py` |
-| Direction | Claude plans every shot in `shots.md`, writes `film.js` with the film kit, looks at contact sheets of its own film and fixes them. | `explainer_film.direct`, `film/GUIDE.md` |
+| Direction | Claude plans every shot in `shots.md`, writes `film.js` with the film kit (bounded by `FILM_MAX_TURNS` / `STUDY_MAX_TURNS`, using `k.place` for HDRI worlds and `k.ambience` for room tone), looks at contact sheets of its own film and fixes them. | `explainer_film.direct`, `film/GUIDE.md` |
 | Review | A viewer who has never seen the film scores the contact sheets and lists problems. The director fixes them. **Draft** has no review, **Standard** one, **Best** two. | `explainer_film.criticise` |
 | Picture and sound | Chrome renders 1080 × 1920 at 30 fps with real motion blur. Effects, music and voice are mixed to -14 LUFS. | `film/render_film.mjs`, `film_sound.py` |
 
@@ -136,5 +136,5 @@ The three examples have purpose-built geometry and seven scripted beats apiece. 
 - **Humanizer (`blader/humanizer`)**: `humanizer` skill
 - **HyperFrames (`heygen-com/hyperframes`, Apache 2.0)**: `hyperframes`, `hyperframes-cli`, `hyperframes-registry`, `media-use`, `reverse-any-video`, `style-sampling`, `slideshow`, `figma`, `remotion-to-hyperframes`, `agent-wrapped`
 - **Remotion (`remotion-dev/skills`)**: 16 official Remotion skills
-- **YouTube Agent Skills**: `yt-viral`, `yt-plan`, `yt-script`, `yt-package`, `yt-seo`, `yt-chapters`, `yt-edit`, `yt-shorts`, `yt-comment`, `yt-audit`, `yt-retention`
+- **YouTube Agent Skills**: `yt-viral`, `yt-plan`, `yt-script`, `yt-package`, `yt-seo`, `yt-chapters`, `yt-edit`, `yt-shorts`, `yt-comment`, `yt-audit`, `yt-retention` (synced across `~/.claude/skills`, `~/.agents/skills`, and `~/.gemini/config/skills`, with `~/.claude/youtube/voice.md` channel voice profile; `explainer.py --doctor` verifies all 11)
 - **Python Libraries (`engine/.venv`)**: `kokoro-onnx`, `soundfile`, `youtube-comment-downloader`, `edge-tts`, `faster-whisper`, `yt-dlp`

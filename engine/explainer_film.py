@@ -406,11 +406,23 @@ Answer with JSON only: {{"title": "", "titleOptions": ["", ""], "description": "
         raise ValueError("The packaging answer had no title.")
     base = explainer_ai.fallback_package(storyboard)
     title, searches = line("title", 100), listed("searchOptions", 96, 3)
+    hook_text = line("hookText", 40)
+    scored_main = skills.title_score(title, hook_text or None)
+    alts = [t for t in listed("titleOptions", 100, 6) if t != title]
     sources = [s for s in (storyboard.get("researchDossier") or {}).get("sources") or [] if str(s).startswith("https://")][:3]
     text = str(raw.get("description") or "").strip()[:900]
+    first_comment = line("firstComment", 180)
+    from playbook import sanitize_first_comment
+    sanitized = sanitize_first_comment(
+        {"title": title, "hookText": hook_text, "description": text, "firstComment": first_comment},
+        source={"channel": "2PixelHack Explainer", "title": storyboard.get("topic") or title, "spokenLanguage": storyboard.get("language", "en")},
+        speech=speech,
+        recent_comments=recent_comments,
+    )
     return {**base, "title": title, "description": text + ("\n\nSources:\n" + "\n".join(sources) if sources else ""), "tags": listed("tags", 40, 10) or base["tags"],
-            "hookText": line("hookText", 40), "xPost": line("xPost", 260), "firstComment": line("firstComment", 180), "searchQuery": searches[0] if searches else title, "searchOptions": searches,
-            "packaging": {"titleScore": skills.title_score(title)["score"], "titleIssues": [], "formula": explainer_ai.classify(title), "alternatives": [{"title": t, "score": skills.title_score(t)["score"]} for t in listed("titleOptions", 100, 6) if t != title], "reviewIssues": []}}
+            "hookText": hook_text, "xPost": line("xPost", 260), "firstComment": sanitized.get("firstComment", first_comment), "searchQuery": searches[0] if searches else title, "searchOptions": searches,
+            "packaging": {"titleScore": scored_main["score"], "titleIssues": [msg for _, msg in scored_main["issues"]], "formula": explainer_ai.classify(title),
+                          "alternatives": [{"title": t, "score": skills.title_score(t, hook_text or None)["score"]} for t in alts], "reviewIssues": []}}
 
 
 # ---- direction ---------------------------------------------------------------------------
@@ -506,7 +518,8 @@ class _Director(claude_agent.Crew):
         bin_dir = Path(folder).parent / "bin"
         _film_command(bin_dir)
         _set_folder(Path(folder))
-        super().__init__(folder, provider, allow=("Bash(film *)",), bin_dir=bin_dir, on_event=_watch_director(say))
+        cap = int(os.environ.get("FILM_MAX_TURNS") or 80)
+        super().__init__(folder, provider, allow=("Bash(film *)",), bin_dir=bin_dir, on_event=_watch_director(say), max_turns=cap)
 
 
 def _checked(folder, talk, rounds=3, say=print):
@@ -555,15 +568,20 @@ def direct(provider, folder, *, rounds=1, say=print):
         if review is None:
             if len(reviews) >= rounds:
                 break
-            review = criticise(folder, say=say, provider=provider)
+            try:
+                review = criticise(folder, say=say, provider=provider)
+            except RuntimeError as error:
+                say(f"No second opinion this time ({error})")
+                break
             if review["problems"] and review["score"] < 9:
                 review["open"] = True
             reviews = [*reviews, review]
             director.save(reviews=reviews)
             if not review.get("open"):
                 break
-        say(f"Fixing {len(review['problems'])} points from the viewer")
-        director.talk(FIX.format(score=review["score"], verdict=review["verdict"], problems="\n".join(f"- Shot {p['shot']}: {p['problem']} Fix: {p['fix']}" for p in review["problems"])))
+        top_problems = review["problems"][:6]
+        say(f"Fixing {len(top_problems)} highest-impact points from the viewer")
+        director.talk(FIX.format(score=review["score"], verdict=review["verdict"], problems="\n".join(f"- Shot {p['shot']}: {p['problem']} Fix: {p['fix']}" for p in top_problems)))
         review.pop("open")
         director.save(reviews=reviews)
         report = _checked(folder, director.talk, say=say)
@@ -639,7 +657,11 @@ def finish(folder, out_mp4, thumb_png=None, *, quality="looks", sound_design="st
         made = film("video", folder, "--out", picture, "--quality", quality, "--workers", workers, timeout=3600, on_line=say)
         info = made["info"]
         say("Mixing voice, effects and music")
-        mixed = film_sound.mix(folder / "voice.wav", sound, duration=data["duration"], cues=info["sfx"], music=info.get("music") or [(0, "tense")], quiet=info.get("quiet") or [], places=info.get("places") or [], peak=next((b for _, b in info.get("quiet") or []), None), sound_design=sound_design, music_path=music_path)
+        quiet_spans = info.get("quiet") or []
+        peak_at = next((b for _, b in quiet_spans), None)
+        if peak_at is None and float(data.get("duration") or 0) > 8:
+            peak_at = round(float(data["duration"]) * 0.78, 2)
+        mixed = film_sound.mix(folder / "voice.wav", sound, duration=data["duration"], cues=info["sfx"], music=info.get("music") or [(0, "tense")], quiet=quiet_spans, places=info.get("places") or [], peak=peak_at, sound_design=sound_design, music_path=music_path)
         say("Joining picture and sound")
         crf = {"draft": "23", "looks": "18", "delivery": "16"}.get(quality, "18")
         done = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(picture), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast" if quality == "draft" else "medium", "-crf", crf,
@@ -649,7 +671,7 @@ def finish(folder, out_mp4, thumb_png=None, *, quality="looks", sound_design="st
             raise RuntimeError(f"Joining picture and sound failed: {done.stderr.strip()[-300:]}")
         if thumb_png:
             cover = info.get("cover") if isinstance(info.get("cover"), (int, float)) else min(1.0, data["duration"] / 3)
-            still = film("still", folder, "--at", f"{cover:.2f}", "--out", temp)["stills"][0]
+            still = film("still", folder, "--at", f"{cover:.2f}", "--captions", "off", "--out", temp)["stills"][0]
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", still, "-vf", "scale=720:1280", str(thumb_png)], capture_output=True, check=True)
     return {"renderSec": made["seconds"], "frames": made["frames"], "samples": made["samples"], "shots": len(info["shots"]), "worlds": len({s["world"] for s in info["shots"]}), "sound": {k: mixed[k] for k in ("loudness", "peak")}, "effects": len(mixed["effects"])}
 
@@ -696,10 +718,10 @@ def main():
     if args.command == "script":
         return
     if args.command == "review":
-        print(json.dumps(criticise(folder, say=say), indent=1, ensure_ascii=False))
+        print(json.dumps(criticise(folder, say=say, provider=args.provider), indent=1, ensure_ascii=False))
         return
     if args.command == "revise":
-        revise(folder, args.notes, say=say)
+        revise(folder, args.notes, say=say, provider=args.provider)
     if args.command in ("make", "direct"):
         story = json.loads(board.read_text(encoding="utf-8"))
         timing = record(story, project, say=say)

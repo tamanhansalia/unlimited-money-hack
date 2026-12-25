@@ -43,7 +43,7 @@ const FALLBACK_PRESETS = {
   categories: [
     { id: 'ai', label: 'AI & Agents', hint: 'LLMs, agents, workflows', defaultStyle: 'stick-figure', niche: 'AI and machine learning explainers' },
     { id: 'tech', label: 'Tech & Software', hint: 'Systems, code, developer tools', defaultStyle: 'fireship-tech', niche: 'Tech and software engineering explainers' },
-    { id: 'finance', label: 'Finance & Markets', hint: 'Markets, investing, compounding', defaultStyle: 'cinematic-board', niche: 'Finance, investing and economics explainers' },
+    { id: 'finance', label: 'Finance & Markets', hint: 'Markets, investing, compounding', defaultStyle: 'vox-collage', niche: 'Finance, investing and economics explainers' },
     { id: 'explainer', label: 'General Explainer', hint: 'Science, business, how things work', defaultStyle: 'stick-figure', niche: 'Visual educational explainers' }
   ],
   formats: {
@@ -70,7 +70,6 @@ const FALLBACK_PRESETS = {
   ],
   presenters: [
     { id: 'explainer-guy', label: 'Full-Stage Character' },
-    { id: 'orb-bot', label: 'Studio Bot Mascot' },
     { id: 'none', label: 'Pure Visuals' }
   ],
   soundDesigns: [
@@ -86,7 +85,9 @@ const FALLBACK_PRESETS = {
     { id: 'kokoro:am_fenrir', label: 'Fenrir · Deep Documentary (Local Neural)', language: 'en' },
     { id: 'kokoro:am_adam', label: 'Adam · Viral Shorts Host (Local Neural)', language: 'en' },
     { id: 'kokoro:bm_george', label: 'George · British Editorial (Local Neural)', language: 'en' },
-    { id: 'kokoro:hm_omega', label: 'Omega · Hindi / Hinglish Male (Local Neural)', language: 'hi' }
+    { id: 'kokoro:hm_omega', label: 'Omega · Hindi / Hinglish Male (Local Neural)', language: 'hi' },
+    { id: 'en-in-prabhat', label: 'Prabhat · Indian English Male (Edge)', language: 'en' },
+    { id: 'hi-in-madhur', label: 'Madhur · Hindi / Hinglish Male (Edge)', language: 'hi' }
   ],
   captions: [
     { id: 'kinetic', label: 'Kinetic word highlighting' },
@@ -1323,7 +1324,7 @@ export function createExplainerView() {
     styleGallery.hidden = fixed;
     renderModeGroup.parentElement.hidden = fixed || isFilm() || study;
     const native = isFilm() || study || usesPortraitKit() || (form.renderMode === 'fast' && form.style === 'cinematic-board');
-    presenterSelect.parentElement.hidden = fixed || native;
+    presenterSelect.parentElement.hidden = fixed || native || form.style !== 'stick-figure';
     step3Pane.querySelector('.exp-direction-note').textContent = fixed
       ? 'This project uses seven linked animations. Edit the narration and headlines in Script & Voice.'
       : study
@@ -1350,12 +1351,13 @@ export function createExplainerView() {
     otherLooks.open = open;
     styleGallery.replaceChildren(...[studyCard && look(studyCard, true), look(filmPreset(), true), otherLooks].filter(Boolean));
 
-    const modes = presets.renderModes || FALLBACK_PRESETS.renderModes;
+    const modes = (presets.renderModes || FALLBACK_PRESETS.renderModes).filter(m => m.id !== 'study');
     renderModeGroup.replaceChildren(...modes.map(m => h('button', {
       type: 'button',
       class: `exp-mode-card ${form.renderMode === m.id ? 'is-selected' : ''}`,
       'aria-pressed': String(form.renderMode === m.id),
       onClick: () => {
+        if (m.id === 'study') return chooseStyle('visual-study');
         form.renderMode = m.id;
         if (storyboard) storyboard.renderMode = m.id;
         paintStep3();

@@ -155,7 +155,7 @@ The narration is captioned automatically. Graphics carry numbers and names only:
 
 ## Sound
 
-`k.place(from, to, 'storm', volume)`, set outside the shots, is the sound of where we are, in film seconds. Cover the whole film and change it at the cut when the story goes somewhere else. Effects get the echo of their place by themselves.
+`k.ambience(from, to, 'storm', volume)` (or `k.place(from, to, 'storm', volume)`), set outside the shots, is the sound of where we are, in film seconds. Cover the whole film and change it at the cut when the story goes somewhere else. Effects get the echo of their place by themselves.
 
 `sfx: [[name, seconds into the shot, volume, side]]`, side from -1 (left) to 1 (right). Sound every visible event at the exact frame it happens: footsteps, impacts, switches, liquids, machines, money, graphics that pop in. Most shots have one or two. A sound's loudest moment lands on your time (a riser ends there). Whips and zooms already whoosh.
 

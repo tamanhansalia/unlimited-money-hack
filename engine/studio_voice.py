@@ -154,12 +154,22 @@ def _decimal(whole, part):
     return number_words(whole) + (" point " + " ".join(ONES[int(d)] for d in part) if part else "")
 
 
-NUMBER = re.compile(r"^([-−]?)([$€£₹]?)(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?([A-Za-z°%²³/]*)$")
+NUMBER = re.compile(r"^([-−]?)([$€£₹]?)(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?([A-Za-z°%²³×/]*)$")
+FRACTIONS = {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}
+MILLION_NOUNS = {"views", "dollars", "euros", "pounds", "rupees", "people", "users", "subscribers", "followers", "downloads", "copies", "years", "times"}
+QUANTITY_NOUNS = {
+    "meters", "metres", "feet", "miles", "inches", "yards", "km", "pounds", "kilograms", "grams", "tons", "tonnes",
+    "liters", "litres", "gallons", "dollars", "euros", "rupees", "years", "months", "weeks", "days", "hours",
+    "minutes", "seconds", "people", "users", "views", "times", "degrees", "volts", "watts", "bytes", "pixels",
+    "frames", "steps", "floors", "stories", "rpm", "psi", "mph", "kph", "gb", "mb", "tb", "percent",
+}
 
 
 def _say_token(core, after):
     """Spoken words for one written token, or None to leave it as it is. `after` is the next written word."""
-    if re.fullmatch(r"\d+(\.\d+)?[–-]\d+(\.\d+)?%?", core):
+    if core in FRACTIONS:
+        return FRACTIONS[core]
+    if re.fullmatch(r"\d[\d,]*(?:\.\d+)?[–-]\d[\d,]*(?:\.\d+)?%?", core):
         a, b = re.split(r"[–-]", core)
         return f"{_say_token(a, '')} to {_say_token(b, after)}"
     if "-" in core[1:] and re.match(r"^\d", core):
@@ -194,15 +204,20 @@ def _say_token(core, after):
         return " ".join(words)
     if low == "%":
         return f"{lead}{_decimal(whole, part)} percent"
-    if low == "x":
+    if low in ("x", "×"):
         return f"{_decimal(whole, part)} times"
+    if low in ("am", "pm") and not part and 1 <= whole <= 12:
+        return f"{number_words(whole)} {'A M' if low == 'am' else 'P M'}"
+    if low == "m" and after.lower() in MILLION_NOUNS:
+        return f"{lead}{_decimal(whole, part)} million"
     if low in ("k", "bn"):
         return f"{lead}{_decimal(whole, part)} {SHORT[low]}"
     if low in UNITS:
         return f"{lead}{_decimal(whole, part)} {UNITS[low]}"
     if low:
         return None
-    if not part and "," not in digits and len(digits) == 4 and 1100 <= whole < 2100:
+    after_low = after.lower()
+    if not part and "," not in digits and len(digits) == 4 and 1100 <= whole < 2100 and after_low not in QUANTITY_NOUNS and after_low not in UNITS:
         return _year(whole)
     return lead + _decimal(whole, part)
 
@@ -217,8 +232,9 @@ def spoken(text, language="en"):
         words = None
         if language != "hi" and core:
             words = _say_token(core, after)
-            before = re.sub(r"[^\d.]", "", tokens[i - 1]) if i else ""
-            if words is None and before and core.lower() in UNITS and core == core.lower().replace("°c", "°C"):
+            prev_clean = re.sub(r"[^\w.]", "", tokens[i - 1]) if i else ""
+            before_is_num = bool(re.search(r"\d", prev_clean)) or prev_clean.lower() in BIG
+            if words is None and before_is_num and core.lower() in UNITS and (len(core) >= 2 or core in ("m", "g", "l", "L", "V", "W", "°")):
                 words = UNITS[core.lower()]
             if words is not None and core[0] in MONEY and after.lower() in BIG:
                 money = MONEY[core[0]][1]
@@ -266,11 +282,12 @@ def listen(wave, language="en"):
 
 
 def _plain(words, language="en"):
-    """Comparable form: numbers as words, no punctuation, one spelling."""
-    flat = [w for _, group in spoken(" ".join(words), language) for w in group]
+    """Comparable form: numbers as words, no punctuation (preserving Devanagari/Unicode combining marks), one spelling."""
+    joined = words if isinstance(words, str) else " ".join(words)
+    flat = [w for _, group in spoken(joined, language) for w in group]
     text = unicodedata.normalize("NFKC", " ".join(flat)).lower().replace("’", "'").replace("-", " ")
     text = re.sub(r"\b(kilo|centi|milli)?metre", r"\1meter", text)
-    text = re.sub(r"[^\w\s]", "", text)
+    text = "".join(ch for ch in text if ch.isspace() or unicodedata.category(ch)[0] in ("L", "M", "N"))
     return [w for w in text.split() if w not in ("and", "uh", "um")]
 
 
@@ -407,7 +424,7 @@ def narrate(lines, out_path, *, voice_id="kokoro:af_heart", language="en", rate=
             try:
                 # Record ahead on the GPU while Whisper checks the previous line on the CPU.
                 with ThreadPoolExecutor(1) as studio:
-                    queue = [studio.submit(model.takes, text, voice_id, folder, tone=tone, seed=697 + 7 * i) for i, text in enumerate(speech)]
+                    queue = [studio.submit(model.takes, text, voice_id, folder, tone=str(lines[i].get("tone") or tone), seed=697 + 7 * i) for i, text in enumerate(speech)]
                     for i, job in enumerate(queue):
                         results[i] = _best(job.result(), wants[i], language)
                         say(i + 1, len(lines))
@@ -416,7 +433,7 @@ def narrate(lines, out_path, *, voice_id="kokoro:af_heart", language="en", rate=
                         if not poor:
                             break
                         retakes += len(poor)
-                        for i, job in [(i, studio.submit(model.takes, speech[i], voice_id, folder, tone=tone, seed=5000 * attempt + 7 * i, steps=12)) for i in poor]:
+                        for i, job in [(i, studio.submit(model.takes, speech[i], voice_id, folder, tone=str(lines[i].get("tone") or tone), seed=5000 * attempt + 7 * i, steps=12)) for i in poor]:
                             results[i] = max(results[i], _best(job.result(), wants[i], language), key=lambda t: t["score"])
             finally:
                 model.close()

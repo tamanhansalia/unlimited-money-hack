@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -208,28 +209,32 @@ def _get_kokoro():
 
 
 def _get_whisper_aligner(language="en"):
-    """Load an already-cached local faster-whisper model without triggering downloads."""
-    model_name = "tiny.en" if language == "en" else "small"
-    if model_name in _whisper_models:
-        return _whisper_models[model_name]
-    try:
-        from faster_whisper import WhisperModel
-        model = WhisperModel(model_name, device="cpu", compute_type="int8", local_files_only=True)
-        _whisper_models[model_name] = model
-        return model
-    except Exception:
-        _whisper_models[model_name] = None
-        return None
+    """Load an already-cached local faster-whisper model without triggering downloads (prefers small.en then tiny.en)."""
+    candidates = ("small.en", "tiny.en") if language == "en" else ("small",)
+    for model_name in candidates:
+        if model_name in _whisper_models:
+            if _whisper_models[model_name] is not None:
+                return _whisper_models[model_name]
+            continue
+        try:
+            from faster_whisper import WhisperModel
+            model = WhisperModel(model_name, device="cpu", compute_type="int8", local_files_only=True)
+            _whisper_models[model_name] = model
+            return model
+        except Exception:
+            _whisper_models[model_name] = None
+    return None
 
 
 def _align_script_tokens(tokens, heard):
     """Anchor matching words, then divide only the mismatched intervals.
 
     Speech recognition often contracts numbers (twenty five dollars -> $25).
-    Preserve script spelling and don't move the words after the number.
+    Preserve script spelling and Devanagari combining marks without shifting words after numbers.
     """
     def norm(word):
-        return re.sub(r"[^\w]", "", word.casefold()) or word
+        cleaned = "".join(ch for ch in unicodedata.normalize("NFKC", word).casefold() if unicodedata.category(ch)[0] in ("L", "M", "N"))
+        return cleaned or word
 
     heard = [dict(w) for w in heard]
     matcher = difflib.SequenceMatcher(None, [norm(w) for w in tokens],
@@ -687,13 +692,21 @@ def synthesize_voice_preview(text, *, voice_id="kokoro:af_heart", language="en",
     }
 
 
-VOICE_CHAIN = "highpass=f=75,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=90,loudnorm=I=-14:TP=-1.0:LRA=11"
+VOICE_PREP = "highpass=f=75,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=90"
+VOICE_CHAIN = f"{VOICE_PREP},loudnorm=I=-14:TP=-1.0:LRA=11"
 
 
 def mix_voiceover(voice_wav, effects_wav, out_mp3, *, effects_gain=0.88):
-    """Level the narration to -14 LUFS and lay the effects track, if there is one, under it."""
+    """Mix voice and effects, then master the combined stereo output to -14 LUFS / -1.0 dBTP."""
     effects = effects_wav and Path(effects_wav).is_file()
-    chain = f"[0:a]{VOICE_CHAIN}[v];[1:a]volume={effects_gain}[s];[v][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]" if effects else f"[0:a]{VOICE_CHAIN}[a]"
+    if effects:
+        chain = (
+            f"[0:a]{VOICE_PREP},loudnorm=I=-15:TP=-1.5:LRA=11[v];"
+            f"[1:a]volume={effects_gain}[s];"
+            f"[v][s]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.0:LRA=11[a]"
+        )
+    else:
+        chain = f"[0:a]{VOICE_CHAIN}[a]"
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(voice_wav), *(["-i", str(effects_wav)] if effects else []),
          "-filter_complex", chain, "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(out_mp3)],
@@ -703,7 +716,7 @@ def mix_voiceover(voice_wav, effects_wav, out_mp3, *, effects_gain=0.88):
 
 def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="kokoro:af_heart", language="en", speech_rate="+5%",
                                 music_path="", sound_design="studio", max_duration_sec=0.0,
-                                force_offline=False, on_progress=None):
+                                force_offline=False, on_progress=None, skip_sfx_bed=False):
     """Synthesize every scene's narration, align exact Whisper word timings, mix studio SFX, and master to -14 LUFS."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -744,7 +757,9 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="kokoro:af_heart", 
         )
         speech_dur = ffprobe_duration(scene_wav) or result["durationSec"]
         trailing_pause = FINAL_TAIL_PAUSE if idx == len(scenes) - 1 else INTER_SCENE_PAUSE
-        slot_dur = max(MIN_SCENE_DURATION, round(speech_dur + trailing_pause, 3))
+        # Visual Study beats can intentionally be punchy 3-4 word drops (e.g. Beat 10); avoid padding dead air to 2.4s.
+        min_slot = 1.1 if scene.get("visualType") == "study" else MIN_SCENE_DURATION
+        slot_dur = max(min_slot, round(speech_dur + trailing_pause, 3))
         pad_dur = max(0.05, round(slot_dur - speech_dur, 3))
         pad_wav = parts_dir / f"pad_{idx + 1:02d}.wav"
         _write_silence_wav(pad_wav, pad_dur)
@@ -803,7 +818,7 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="kokoro:af_heart", 
     master_mp3 = out_dir / "voiceover.mp3"
 
     sfx_wav = None
-    if sound_design in ("studio", "sfx-only") and not (music_path and Path(music_path).is_file()):
+    if not skip_sfx_bed and sound_design in ("studio", "sfx-only") and not (music_path and Path(music_path).is_file()):
         sfx_wav = explainer_sfx.build_sound_design_track(
             timed_scenes, cursor, parts_dir / "sfx_bed.wav", mode=sound_design
         )
@@ -836,6 +851,8 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="kokoro:af_heart", 
 
     timing_payload = {
         "voiceId": voice_spec["id"],
+        "language": "hi" if language == "hi" else "en",
+        "speechRate": speech_rate,
         "edgeVoice": voice_spec.get("edgeVoice", ""),
         "engines": sorted(engines_used),
         "soundDesign": sound_design,

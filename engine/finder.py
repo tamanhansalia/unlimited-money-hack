@@ -137,8 +137,8 @@ def median_views(videos):
     return statistics.median(views) if len(views) >= MIN_MEDIAN_VIDEOS else None
 
 
-def channel_uploads(page, recent):
-    info = extract(page + "/videos", {**LISTING_OPTIONS, "playlistend": recent})
+def channel_uploads(page, recent, tab="videos"):
+    info = extract(f"{page}/{tab}", {**LISTING_OPTIONS, "playlistend": recent})
     videos = [{
         "id": entry["id"], "title": entry.get("title") or "", "views": count(entry.get("view_count")),
         "duration": count(entry.get("duration")), "timestamp": count(entry.get("timestamp")),
@@ -514,8 +514,17 @@ def find_videos(options, now=None, progress=lambda message: None):
     aliases = {}
 
     def read_channel(page):
+        preferred = "shorts" if settings["maxDuration"] <= 180 else "videos"
         try:
-            return channel_uploads(page, settings["recent"])
+            loaded = channel_uploads(page, settings["recent"], tab=preferred)
+            if preferred == "shorts" and not loaded["median"]:
+                try:
+                    fallback = channel_uploads(page, settings["recent"], tab="videos")
+                    if fallback["median"]:
+                        return fallback
+                except Exception:
+                    pass
+            return loaded
         except Exception as error:  # yt-dlp raises many types; one bad channel must not stop the run.
             return f"Could not read {page.rsplit('/', 1)[-1]}: {short_error(error)}"
 

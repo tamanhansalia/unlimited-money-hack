@@ -150,7 +150,7 @@ export class Person {
     for (let b = 0; b < nb; b++) {
       const bone = this.bones[bones[b]];
       if (!bone || (part === 'upper' && !UPPER.test(bones[b])) || (part === 'lower' && UPPER.test(bones[b]))) continue;
-      q1.fromArray(turns, a0 + b * 4); q2.fromArray(turns, a1 + b * 4);
+      q1.fromArray(turns, a0 + b * 4).normalize(); q2.fromArray(turns, a1 + b * 4).normalize();
       q1.slerp(q2, k).normalize();
       if (weight >= 1) bone.quaternion.copy(q1); else bone.quaternion.slerp(q1, weight);
     }

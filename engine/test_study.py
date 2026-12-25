@@ -337,6 +337,68 @@ export function frame(t, i, p, u, s) { backdrop(); header(s, p); label('PEAK LEV
         with self.assertRaisesRegex(RuntimeError, 'does not say "cheese".*The plate turns'):
             self.check("import { cue } from './stage.js';\nexport function frame(t, i, p, u, s) { cue(s, 'cheese'); }")
 
+    def test_early_guessed_ending_penalizes_story_acceptance(self):
+        not_guessed = {"score": 9, "stop": 9, "pull": [9] * 7, "lost": [], "hard_words": [], "dull": [], "guessed": 0}
+        spoiled_early = dict(not_guessed, guessed=2)
+        self.assertTrue(study._heard_well(not_guessed))
+        self.assertFalse(study._heard_well(spoiled_early))
+        self.assertGreater(study._worth(not_guessed), study._worth(spoiled_early))
+
+    def test_clean_story_preserves_openings_and_picks_strongest_hook(self):
+        lines = [
+            "Hey guys today we talk about why your microwave food stays cold inside the bowl.",
+            "Inside the metal box, microwaves bounce off every wall and crash back into themselves constantly.",
+            "At the dead zones where two waves cancel out, your food receives almost zero heating energy.",
+            "Just two inches away where the crests double up, the sauce starts boiling in seconds flat.",
+            "Without motion one bite burns your tongue while the middle of your dinner stays frozen solid.",
+            "So engineers wired a tiny motor underneath to spin the glass turntable across every hot band.",
+            "Now every corner slides through the peaks until the entire plate finishes evenly heated.",
+        ]
+        cleaned = study._clean_story({
+            "question": "Why does a microwave plate spin?",
+            "answer": "Standing waves leave cold spots.",
+            "object": "microwave",
+            "title": "Why Microwave Plates Spin",
+            "kicker": "PHYSICS",
+            "look": "dark",
+            "music": "tense",
+            "musicEnd": "still",
+            "who": "a hungry student",
+            "stake": "frozen dinner",
+            "secret": "standing wave dead zones",
+            "openings": [
+                "Hey guys today we talk about microwaves.",
+                "Why is your food still freezing cold after 2 minutes in a 1000W microwave?",
+            ],
+            "scenes": [
+                {"narration": line, "headline": f"Step {i+1}", "visual": "plate spins", "hear": "hum"}
+                for i, line in enumerate(lines)
+            ],
+            "facts": [{"claim": "Standing waves have cold nodes.", "source": "Physics"}],
+        }, "Why does a microwave plate spin?")
+        self.assertEqual(len(cleaned["openings"]), 2)
+        self.assertIn("1000W", cleaned["openings"][1])
+
+    def test_place_sounds_loops_custom_music_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            voice_dir = project / "assets" / "voice_parts"
+            voice_dir.mkdir(parents=True)
+            voice = voice_dir / "master_raw.wav"
+            music = project / "custom.wav"
+            out = project / "voiceover.mp3"
+            import numpy as np
+            import soundfile as sf
+            sr = 48000
+            sf.write(str(voice), np.zeros((sr * 5, 1), dtype=np.float32), sr)
+            # 1-second tone must loop cleanly to cover 5-second voice track
+            tone = (0.1 * np.sin(2 * np.pi * 220 * np.arange(sr) / sr)).astype(np.float32)
+            sf.write(str(music), tone, sr)
+            timing = {"totalDurationSec": 5.0, "audioFile": str(out), "scenes": [{"startSec": 0.0}, {"startSec": 3.0}]}
+            study.place_sounds(project, timing, [], music_path=str(music))
+            self.assertTrue(out.is_file())
+            self.assertGreater(out.stat().st_size, 10000)
+
 
 if __name__ == "__main__":
     unittest.main()

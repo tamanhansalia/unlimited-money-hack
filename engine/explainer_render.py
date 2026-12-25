@@ -33,7 +33,7 @@ PRESETS = json.loads(Path(__file__).with_name("explainer-presets.json").read_tex
 FORMATS = PRESETS["formats"]
 THEMES = PRESETS["themes"]
 STYLES = {item["id"]: item for item in PRESETS.get("styles", [])}
-HYPERFRAMES_PIN = "0.10.58"
+HYPERFRAMES_PIN = "0.10.70"
 
 LEGACY_STYLE_MAP = {
     "studio-cream": "stick-figure",
@@ -339,9 +339,9 @@ def _build_stick_figure_scene(sid, scene, index, total, theme, fmt_spec, caption
   .sf-canvas {{ position: absolute; inset: 0; width: {w}px; height: {h}px; display: block; }}
   .sf-header {{
     position: absolute;
-    top: {118 if is_short else 54}px;
+    top: {230 if is_short else 54}px;
     left: {68 if is_short else 84}px;
-    right: {116 if is_short else 84}px;
+    right: {165 if is_short else 84}px;
     z-index: 4; display: flex; flex-direction: column; gap: {12 if is_short else 10}px;
   }}
   .sf-kicker {{
@@ -364,8 +364,8 @@ def _build_stick_figure_scene(sid, scene, index, total, theme, fmt_spec, caption
     color: #3F3F46; max-width: {880 if is_short else 1180}px;
   }}
   .cap-layer.cap-stick-figure {{
-    position: absolute; left: {60 if is_short else 160}px; right: {110 if is_short else 160}px;
-    bottom: {240 if is_short else 52}px; height: 130px; z-index: 8;
+    position: absolute; left: {64 if is_short else 160}px; right: {165 if is_short else 160}px;
+    bottom: {530 if is_short else 52}px; height: 130px; z-index: 8;
     display: flex; align-items: center; justify-content: center; pointer-events: none;
   }}
   .cap-stick-figure .cap-line {{
@@ -1257,8 +1257,8 @@ def _build_vox_collage_scene(sid, scene, index, total, theme, fmt_spec, caption_
   .vox-step-slip strong {{ display: block; font-family: 'Playfair Display', serif; font-size: 34px; margin-bottom: 4px; }}
   .vox-step-slip p {{ margin: 0; font-size: 24px; color: #4A5568; font-weight: 600; }}
   .cap-layer.cap-vox-collage {{
-    position: absolute; left: {64 if is_short else 180}px; right: {110 if is_short else 180}px;
-    bottom: {228 if is_short else 44}px; height: 110px; z-index: 8;
+    position: absolute; left: {64 if is_short else 180}px; right: {165 if is_short else 180}px;
+    bottom: {530 if is_short else 44}px; height: 110px; z-index: 8;
     display: flex; align-items: center; justify-content: center;
   }}
   .cap-vox-collage .cap-line {{
@@ -1561,8 +1561,8 @@ def _build_cinematic_board_scene(sid, scene, index, total, theme, fmt_spec, capt
   .cb-string-card strong {{ font-family: 'Bebas Neue', sans-serif; font-size: 44px; letter-spacing: 0.03em; }}
   .cb-string-card p {{ margin: 0; font-size: 24px; font-weight: 600; color: #3E352E; }}
   .cap-layer.cap-cinematic-board {{
-    position: absolute; left: {60 if is_short else 160}px; right: {106 if is_short else 160}px;
-    bottom: {232 if is_short else 48}px; height: 110px; z-index: 8;
+    position: absolute; left: {64 if is_short else 160}px; right: {165 if is_short else 160}px;
+    bottom: {530 if is_short else 48}px; height: 110px; z-index: 8;
     display: flex; align-items: center; justify-content: center;
   }}
   .cap-cinematic-board .cap-line {{
@@ -1780,8 +1780,8 @@ def _build_kurzgesagt_scene(sid, scene, index, total, theme, fmt_spec, caption_s
   .kz-node-txt strong {{ display: block; font-family: 'Outfit', sans-serif; font-size: 38px; margin-bottom: 4px; }}
   .kz-node-txt span {{ font-size: 25px; color: #C7D2FE; font-weight: 600; }}
   .cap-layer.cap-kurzgesagt {{
-    position: absolute; left: {60 if is_short else 160}px; right: {100 if is_short else 160}px;
-    bottom: {230 if is_short else 48}px; height: 110px; z-index: 8;
+    position: absolute; left: {64 if is_short else 160}px; right: {165 if is_short else 160}px;
+    bottom: {530 if is_short else 48}px; height: 110px; z-index: 8;
     display: flex; align-items: center; justify-content: center;
   }}
   .cap-kurzgesagt .cap-line {{ position: absolute; display: inline-flex; gap: 14px; }}
@@ -1851,8 +1851,8 @@ def _build_dan_koe_scene(sid, scene, index, total, theme, fmt_spec, caption_styl
   }}
   .dk-canvas {{ position: absolute; inset: 0; width: {w}px; height: {h}px; display: block; }}
   .dk-header {{
-    position: absolute; top: {150 if is_short else 72}px; left: {76 if is_short else 120}px;
-    right: {110 if is_short else 120}px; z-index: 4; text-align: center;
+    position: absolute; top: {230 if is_short else 72}px; left: {76 if is_short else 120}px;
+    right: {165 if is_short else 120}px; z-index: 4; text-align: center;
   }}
   .dk-index {{
     font-family: 'JetBrains Mono', monospace; font-size: 18px; letter-spacing: 0.24em;
@@ -1868,7 +1868,7 @@ def _build_dan_koe_scene(sid, scene, index, total, theme, fmt_spec, caption_styl
     color: rgba(245,243,238,0.62); max-width: 780px;
   }}
   .cap-layer.cap-dan-koe {{
-    position: absolute; left: 80px; right: 100px; bottom: {240 if is_short else 58}px;
+    position: absolute; left: 72px; right: {165 if is_short else 100}px; bottom: {530 if is_short else 58}px;
     height: 90px; z-index: 8; display: flex; align-items: center; justify-content: center;
   }}
   .cap-dan-koe .cap-line {{ position: absolute; display: inline-flex; gap: 12px; }}
@@ -2226,8 +2226,8 @@ def _build_fireship_tech_scene(sid, scene, index, total, theme, fmt_spec, captio
   .fs-step strong {{ display: block; font-size: 36px; font-family: 'Bricolage Grotesque', sans-serif; }}
   .fs-step p {{ margin: 4px 0 0; font-size: 24px; color: #94A3B8; }}
   .cap-layer.cap-fireship-tech {{
-    position: absolute; left: {60 if is_short else 160}px; right: {106 if is_short else 160}px;
-    bottom: {236 if is_short else 48}px; height: 120px; z-index: 8;
+    position: absolute; left: {64 if is_short else 160}px; right: {165 if is_short else 160}px;
+    bottom: {530 if is_short else 48}px; height: 120px; z-index: 8;
     display: flex; align-items: center; justify-content: center;
   }}
   .cap-fireship-tech .cap-line {{ position: absolute; display: inline-flex; gap: 26px; }}
@@ -2415,8 +2415,8 @@ def _build_3d_breakdown_scene(sid, scene, index, total, theme, fmt_spec, caption
   .iso-meta strong {{ display: block; font-family: 'JetBrains Mono', monospace; font-size: 26px; font-weight: 800; }}
   .iso-meta span {{ display: block; font-size: 22px; color: #CBD5E1; margin-top: 2px; }}
   .cap-layer.cap-3d-breakdown {{
-    position: absolute; left: {60 if is_short else 160}px; right: {106 if is_short else 160}px;
-    bottom: {230 if is_short else 48}px; height: 110px; z-index: 8;
+    position: absolute; left: {64 if is_short else 160}px; right: {165 if is_short else 160}px;
+    bottom: {530 if is_short else 48}px; height: 110px; z-index: 8;
     display: flex; align-items: center; justify-content: center;
   }}
   .cap-3d-breakdown .cap-line {{ position: absolute; display: inline-flex; gap: 14px; }}
@@ -2477,10 +2477,15 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
 
     is_dark = vtype in ("hook_hero", "code_terminal", "process_flow", "takeaway_close")
     bg_hex = "#0D0E12" if is_dark else "#E4DFD3"
+    accent_hex = theme.get("accent") or "#F06A00"
+    is_custom_dark = theme.get("mode") == "dark"
+    if is_custom_dark:
+        is_dark = True
+        bg_hex = theme.get("bg") or "#0B1020"
     fg_hex = "#F5F3EE" if is_dark else "#17191E"
     muted_hex = "rgba(245,243,238,0.68)" if is_dark else "rgba(23,25,30,0.62)"
 
-    # Build clean full-bleed center stage with ZERO header pills or step boxes
+    # Build clean full-bleed center stage honoring structured scene data
     if vtype == "quote_callout":
         quote_txt = _esc(data.get("quote") or scene.get("narration") or headline)
         hl_txt = _esc(data.get("highlight") or headline)
@@ -2506,12 +2511,22 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
             circum = 2 * math.pi * 210
             dash_len = circum * float(match[1]) / 100
             ring = f"""
-    <svg class="er-pie-svg" viewBox="0 0 640 640" width="{620 if is_short else 520}" height="{620 if is_short else 520}">
+    <svg class="er-pie-svg" viewBox="0 0 640 640" width="{540 if is_short else 480}" height="{540 if is_short else 480}">
       <circle cx="320" cy="320" r="210" fill="none" stroke="#1D2430" stroke-width="195"/>
-      <circle id="{sid}-slice" cx="320" cy="320" r="210" fill="none" stroke="#F06A00" stroke-width="195"
+      <circle id="{sid}-slice" cx="320" cy="320" r="210" fill="none" stroke="{accent_hex}" stroke-width="195"
               stroke-dasharray="{dash_len:.1f} {circum:.1f}" stroke-dashoffset="{dash_len:.1f}" transform="rotate(-90 320 320)"/>
     </svg>
 """
+        elif vtype in ("bar_chart", "line_chart") and len(rows) >= 2:
+            max_v = max((abs(float(r.get("value") or 0)) for r in rows), default=1.0) or 1.0
+            bar_items = []
+            for r in rows[:5]:
+                pct = max(8, min(100, round(abs(float(r.get("value") or 0)) / max_v * 100)))
+                lbl = _esc(r.get("label") or "")
+                disp = _esc(r.get("display") or r.get("value") or "")
+                hi = " is-hi" if r.get("highlight") else ""
+                bar_items.append(f'<div class="er-bar-row{hi}"><span class="er-bar-lbl">{lbl}</span><div class="er-bar-track"><div class="er-bar-fill" style="width:{pct}%"></div></div><strong class="er-bar-val">{disp}</strong></div>')
+            ring = f'<div class="er-bars">{"".join(bar_items)}</div>'
         stage_html = f"""
   <div class="er-pie-stage" id="{sid}-stage">
     {ring}
@@ -2521,8 +2536,32 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
       {f'<div class="er-big-sub">{subtext}</div>' if subtext else ''}
     </div>
   </div>"""
+    elif vtype == "comparison_split" and data.get("left") and data.get("right"):
+        left, right = data["left"], data["right"]
+        l_pts = "".join(f"<li>{_esc(pt)}</li>" for pt in (left.get("points") or [])[:3])
+        r_pts = "".join(f"<li>{_esc(pt)}</li>" for pt in (right.get("points") or [])[:3])
+        stage_html = f"""
+  <div class="er-list-stage" id="{sid}-stage">
+    <div class="er-big-lbl">{headline}</div>
+    <div class="er-split-grid">
+      <div class="er-split-card er-split-bad"><strong>{_esc(left.get('title') or 'Before')}</strong><ul>{l_pts}</ul></div>
+      <div class="er-split-card er-split-good"><strong>{_esc(right.get('title') or 'After')}</strong><ul>{r_pts}</ul></div>
+    </div>
+  </div>"""
+    elif vtype in ("process_flow", "timeline_steps") and (data.get("steps") or data.get("events")):
+        items = (data.get("events") if vtype == "timeline_steps" else data.get("steps")) or []
+        cards = "".join(
+            f'<div class="er-flow-row"><span class="er-flow-tag">{_esc(it.get("date") or it.get("tag") or f"0{i+1}")}</span>'
+            f'<div><strong>{_esc(it.get("title") or "")}</strong>{f"<p>{_esc(it.get("detail"))}</p>" if it.get("detail") else ""}</div></div>'
+            for i, it in enumerate(items[:4])
+        )
+        stage_html = f"""
+  <div class="er-list-stage" id="{sid}-stage">
+    <div class="er-big-lbl">{headline}</div>
+    <div class="er-flow-list">{cards}</div>
+  </div>"""
     else:
-        # Stepped bold Swiss typography around an animated orange/electric geometric focal emblem
+        # Stepped bold Swiss typography around an animated focal emblem using the active theme accent
         words_h = (scene.get("headline") or "THE SHIFT").split()
         mid = max(1, len(words_h) // 2)
         top_line = _esc(" ".join(words_h[:mid]))
@@ -2531,8 +2570,8 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
   <div class="er-step-stage" id="{sid}-stage">
     <div class="er-step-top">{top_line}</div>
     <div class="er-emblem" id="{sid}-emblem">
-      <svg viewBox="0 0 180 180" width="170" height="170">
-        <defs><linearGradient id="{sid}-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F06A00"/><stop offset="100%" stop-color="#FF9A3D"/></linearGradient></defs>
+      <svg viewBox="0 0 180 180" width="160" height="160">
+        <defs><linearGradient id="{sid}-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="{accent_hex}"/><stop offset="100%" stop-color="{theme.get('secondary') or '#FF9A3D'}"/></linearGradient></defs>
         <rect x="24" y="24" width="132" height="132" rx="34" fill="url(#{sid}-g)"/>
         <path d="M58 96 L84 62 L94 86 L122 86 L96 120 L86 96 Z" fill="#FFFFFF"/>
       </svg>
@@ -2555,46 +2594,67 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
   }}
   .er-bg {{
     position: absolute; inset: 0;
-    background: {"radial-gradient(circle at 50% 44%, rgba(240,106,0,0.16) 0%, rgba(13,14,18,0) 64%)" if is_dark else "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.45) 0%, rgba(228,223,211,0) 68%)"};
+    background: {"radial-gradient(circle at 50% 42%, rgba(56,189,248,0.18) 0%, rgba(11,16,32,0) 64%)" if is_custom_dark else ("radial-gradient(circle at 50% 44%, rgba(240,106,0,0.16) 0%, rgba(13,14,18,0) 64%)" if is_dark else "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.45) 0%, rgba(228,223,211,0) 68%)")};
   }}
   .er-paper {{
-    position: absolute; inset: {240 if is_short else 120}px {84 if is_short else 180}px {320 if is_short else 160}px;
-    background: #F6F3EC; color: #16181D; padding: 64px 58px; border-radius: 10px;
-    box-shadow: 0 36px 90px rgba(0,0,0,0.18); display: flex; flex-direction: column; justify-content: center; gap: 28px;
+    position: absolute; inset: {240 if is_short else 120}px {165 if is_short else 180}px {660 if is_short else 160}px {76 if is_short else 180}px;
+    background: #F6F3EC; color: #16181D; padding: 54px 48px; border-radius: 10px;
+    box-shadow: 0 36px 90px rgba(0,0,0,0.18); display: flex; flex-direction: column; justify-content: center; gap: 24px;
   }}
-  .er-paper-meta {{ font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #F06A00; }}
-  .er-paper-head {{ margin: 0; font-size: {64 if is_short else 56}px; font-weight: 900; line-height: 1.04; letter-spacing: -0.03em; }}
-  .er-paper-copy {{ margin: 0 0 24px; font-size: {32 if is_short else 28}px; line-height: 1.44; color: #363B45; font-weight: 500; }}
+  .er-paper-meta {{ font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: {accent_hex}; }}
+  .er-paper-head {{ margin: 0; font-size: {56 if is_short else 52}px; font-weight: 900; line-height: 1.04; letter-spacing: -0.03em; }}
+  .er-paper-copy {{ margin: 0 0 20px; font-size: {30 if is_short else 28}px; line-height: 1.42; color: #363B45; font-weight: 500; }}
   .er-hl-wrap {{ position: relative; display: inline-block; padding: 10px 18px; align-self: flex-start; }}
-  .er-hl-bar {{ position: absolute; inset: 0; background: #F06A00; transform-origin: left center; transform: scaleX(0); border-radius: 4px; }}
-  .er-hl-txt {{ position: relative; z-index: 2; color: #FFFFFF; font-size: {38 if is_short else 32}px; font-weight: 800; letter-spacing: -0.02em; }}
+  .er-hl-bar {{ position: absolute; inset: 0; background: {accent_hex}; transform-origin: left center; transform: scaleX(0); border-radius: 4px; }}
+  .er-hl-txt {{ position: relative; z-index: 2; color: #FFFFFF; font-size: {34 if is_short else 32}px; font-weight: 800; letter-spacing: -0.02em; }}
   .er-pie-stage {{
-    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 44px; padding: 120px 72px 240px;
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; padding: {230 if is_short else 110}px {165 if is_short else 72}px {660 if is_short else 180}px {72 if is_short else 72}px;
   }}
-  .er-pie-caption {{ text-align: center; display: flex; flex-direction: column; gap: 14px; max-width: 880px; }}
-  .er-big-num {{ font-size: {116 if is_short else 96}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.95; color: #F06A00; }}
-  .er-big-lbl {{ font-size: {56 if is_short else 48}px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.08; color: {fg_hex}; }}
-  .er-big-sub {{ font-size: {30 if is_short else 26}px; font-weight: 600; color: {muted_hex}; }}
+  .er-bars {{ width: 100%; max-width: 780px; display: flex; flex-direction: column; gap: 18px; }}
+  .er-bar-row {{ display: grid; grid-template-columns: 160px 1fr 110px; align-items: center; gap: 14px; font-size: 24px; font-weight: 700; }}
+  .er-bar-track {{ height: 28px; border-radius: 999px; background: rgba(128,128,140,0.22); overflow: hidden; }}
+  .er-bar-fill {{ height: 100%; border-radius: 999px; background: {accent_hex}; }}
+  .er-bar-row.is-hi .er-bar-fill {{ background: {theme.get('secondary') or accent_hex}; }}
+  .er-bar-val {{ text-align: right; color: {accent_hex}; }}
+  .er-list-stage {{
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px;
+    padding: {230 if is_short else 110}px {165 if is_short else 120}px {660 if is_short else 180}px {76 if is_short else 120}px;
+  }}
+  .er-split-grid {{ width: 100%; display: grid; grid-template-columns: { '1fr' if is_short else '1fr 1fr' }; gap: 20px; }}
+  .er-split-card {{ padding: 26px 28px; border-radius: 14px; background: rgba(255,255,255,0.08); border: 2px solid rgba(128,128,140,0.28); text-align: left; }}
+  .er-split-card strong {{ display: block; font-size: 32px; margin-bottom: 10px; color: {accent_hex}; }}
+  .er-split-card ul {{ margin: 0; padding-left: 22px; font-size: 25px; line-height: 1.45; }}
+  .er-flow-list {{ width: 100%; display: flex; flex-direction: column; gap: 18px; }}
+  .er-flow-row {{ display: flex; align-items: flex-start; gap: 18px; padding: 20px 24px; border-radius: 12px; background: rgba(255,255,255,0.08); border-left: 5px solid {accent_hex}; text-align: left; }}
+  .er-flow-tag {{ font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 800; color: {accent_hex}; min-width: 72px; }}
+  .er-flow-row strong {{ display: block; font-size: 30px; }}
+  .er-flow-row p {{ margin: 4px 0 0; font-size: 23px; color: {muted_hex}; }}
+  .er-pie-caption {{ text-align: center; display: flex; flex-direction: column; gap: 14px; max-width: 820px; }}
+  .er-big-num {{ font-size: {104 if is_short else 92}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.95; color: {accent_hex}; }}
+  .er-big-lbl {{ font-size: {50 if is_short else 46}px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.08; color: {fg_hex}; text-align: center; }}
+  .er-big-sub {{ font-size: {28 if is_short else 26}px; font-weight: 600; color: {muted_hex}; }}
   .er-step-stage {{
-    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; padding: 120px 84px 240px; text-align: center;
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 32px;
+    padding: {230 if is_short else 120}px {165 if is_short else 84}px {660 if is_short else 200}px {76 if is_short else 84}px; text-align: center;
   }}
   .er-step-top, .er-step-bot {{
-    font-size: {92 if is_short else 84}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.98; color: {fg_hex};
+    font-size: {82 if is_short else 78}px; font-weight: 900; letter-spacing: -0.04em; line-height: 0.98; color: {fg_hex};
   }}
-  .er-step-sub {{ font-size: {32 if is_short else 28}px; font-weight: 600; color: {muted_hex}; max-width: 820px; }}
-  .er-emblem {{ filter: drop-shadow(0 22px 44px rgba(240,106,0,0.34)); }}
+  .er-step-sub {{ font-size: {30 if is_short else 28}px; font-weight: 600; color: {muted_hex}; max-width: 780px; }}
+  .er-emblem {{ filter: drop-shadow(0 22px 44px rgba(0,0,0,0.34)); }}
   .cap-layer.cap-editorial-reel {{
-    position: absolute; left: 72px; right: 72px; bottom: {170 if is_short else 54}px;
+    position: absolute; left: {64 if is_short else 72}px; right: {165 if is_short else 72}px; bottom: {530 if is_short else 54}px;
     display: flex; justify-content: center; pointer-events: none; z-index: 12;
   }}
   .cap-layer.cap-editorial-reel .cap-line {{
     position: absolute; bottom: 0; display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 9px;
-    padding: 10px 22px; border-radius: 8px; background: rgba(20,22,26,0.68); backdrop-filter: blur(8px);
+    padding: 10px 22px; border-radius: 8px; background: rgba(20,22,26,0.74); backdrop-filter: blur(8px);
     font-size: {30 if is_short else 26}px; font-weight: 600; letter-spacing: -0.01em; color: rgba(255,255,255,0.92);
   }}
   .cap-layer.cap-editorial-reel .cap-word {{ display: inline-block; }}
 </style>
 <script>
+(() => {{
   const root = document.currentScript.closest('[data-composition-id]');
   const tl = gsap.timeline({{ paused: true }});
   const stage = root.querySelector('#{sid}-stage');
@@ -2609,18 +2669,19 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
   if (slice) tl.to(slice, {{ attr: {{ 'stroke-dashoffset': 0 }}, duration: 1.05, ease: 'power3.out' }}, 0.18);
   if (emblem) tl.fromTo(emblem, {{ scale: 0.5, rotation: -14 }}, {{ scale: 1, rotation: 0, duration: 0.58, ease: 'back.out(1.7)' }}, 0.14);
   {cap_js}
+  window.__timelines = window.__timelines || {{}};
   window.__timelines["{sid}"] = tl;
   tl.seek(0);
+}})();
 </script>
 </template>"""
 
 
 def _build_zach_3d_scene(sid, scene, index, total, theme, fmt_spec, caption_style, presenter):
     """3D What-If studio canvas preview style (vibrant blue/space backdrop, bold 3D shaded emblem, clean outlined captions)."""
-    # Reuse the clean full-bleed stage with vibrant 3D studio palette & iconic white-outlined captions
     return _build_editorial_reel_scene(
         sid, scene, index, total,
-        {**theme, "bg": "#0B1020", "accent": "#38BDF8"},
+        {**theme, "mode": "dark", "bg": "#0B1020", "accent": "#38BDF8", "secondary": "#EF4444"},
         fmt_spec, caption_style, presenter,
     )
 
@@ -2691,6 +2752,14 @@ def compile_hyperframes_project(project_dir, storyboard, timing, *, caption_styl
         {"id": "style", "type": "string", "label": "Style", "default": style_id},
         {"id": "presenter", "type": "string", "label": "Presenter", "default": presenter},
     ], ensure_ascii=False)
+    # Prefer locally bundled GSAP from animation kit when available so renders work offline.
+    gsap_src = "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"
+    local_gsap = Path.home() / ".agents/external/claude-animation-skills/kit/node_modules/gsap/dist/gsap.min.js"
+    if local_gsap.is_file():
+        vendor_dir = project_dir / "vendor"
+        vendor_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(local_gsap, vendor_dir / "gsap.min.js")
+        gsap_src = "vendor/gsap.min.js"
     blur_attr = ' data-motion-blur="on"' if use_motion_blur else ""
     index_html = f"""<!doctype html>
 <html lang="{_esc(storyboard.get('language', 'en'))}" data-composition-variables='{_esc(variables)}'>
@@ -2701,7 +2770,7 @@ def compile_hyperframes_project(project_dir, storyboard, timing, *, caption_styl
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Bricolage+Grotesque:wght@700;800&family=IBM+Plex+Mono:wght@600;700&family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&family=Outfit:wght@700;800;900&family=Playfair+Display:wght@500;700;800;900&display=swap" rel="stylesheet" />
-    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <script src="{gsap_src}"></script>
     <style>
       * {{ margin: 0; padding: 0; box-sizing: border-box; }}
       html, body {{ width: {width}px; height: {height}px; overflow: hidden; background: {theme['bg']}; }}

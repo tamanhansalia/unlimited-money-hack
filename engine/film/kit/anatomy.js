@@ -233,7 +233,7 @@ export function skeleton(film, person, { color = '#dccfb4', glow = 0.2 } = {}) {
       root.position.set(0, 0, 0); root.quaternion.identity(); person.body.position.set(0, 0, 0); person.body.quaternion.identity(); root.updateWorldMatrix(true, true);
       const o = new THREE.Group(), [joint, x, y, z, k] = spec;
       if (name === 'brain') { o.add(organ(film, 'brain')); o.scale.setScalar(0.83 * u); o.position.set(0, eye.y + 0.05 * u, eye.z - 0.079 * u); }
-      else if (name === 'kidneys') for (const q of [1, -1]) { const m = organ(film, 'kidney'); m.scale.x = q; m.material.side = THREE.DoubleSide; m.position.set(q * -0 + q * x, 0, 0); m.rotation.y = q > 0 ? PI : 0; m.scale.x = 1; o.add(m); }
+      else if (name === 'kidneys') for (const q of [1, -1]) { const m = organ(film, 'kidney'); m.material.side = THREE.DoubleSide; m.position.set(q * x, 0, 0); m.rotation.y = q > 0 ? PI : 0; o.add(m); }
       else o.add(name === 'intestine' ? intestine(film) : organ(film, name));
       if (name !== 'brain') { const h = J.Pelvis.y + y * b; o.scale.setScalar(k * b); o.position.set(name === 'kidneys' ? 0 : x * b, h, rigZ(h) + z * b); }
       hang(o, joint); o.userData.at = [o.position.clone(), o.quaternion.clone(), o.scale.clone()]; o.userData.shown = true; o.visible = true; o.traverse((m) => { if (m.isMesh) { m.frustumCulled = false; m.userData.inner = true; } });

@@ -479,5 +479,81 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
             self.assertIn(r"\c&H0047E0FF&", ass_text)
 
 
+class AuditRegressionTests(unittest.TestCase):
+    def test_title_score_handles_acronyms_and_devanagari(self):
+        acro = skills.title_score("How NASA Built an AI! API for LLM in 2026", "New chip inside")
+        self.assertFalse(any(k == "shouting" for k, _ in acro["issues"]))
+        hi = skills.title_score("भारत में 5 पैसे बचाने के नियम", "भारत पैसे")
+        self.assertTrue(any(k == "duplicate" for k, _ in hi["issues"]))
+        too_many = skills.title_score("Why 5 bridges fell", "one two three four five")
+        msg = dict(too_many["issues"]).get("thumb-length", "")
+        self.assertIn("four is the ceiling", msg)
+
+    def test_hook_score_concrete_currency_duration_and_proper_nouns(self):
+        rich = skills.hook_score("You lose $2B in 20 seconds when 50% drops — why?")
+        self.assertGreaterEqual(rich["properties"]["SPECIFICITY"], 90)
+        shouting = skills.hook_score("stop now. Here I go THIS IS LOUD")
+        self.assertEqual(shouting["properties"]["SPECIFICITY"], 34)
+
+    def test_build_chapters_guards_bad_start_and_zero_duration(self):
+        res = skills.build_chapters([
+            {"title": "Start", "startSec": 0},
+            {"title": "Broken", "startSec": "not-a-number"},
+            {"title": "Middle", "startSec": 25},
+            {"title": "End", "startSec": 60},
+        ], total_duration=0)
+        self.assertTrue(res["valid"])
+        self.assertEqual(len(res["chapters"]), 3)
+
+        bad_offset = skills.build_chapters([
+            {"title": "Late Start", "startSec": 20},
+            {"title": "Middle", "startSec": 45},
+            {"title": "End", "startSec": 70},
+        ], total_duration=100)
+        self.assertFalse(bad_offset["valid"])
+
+    def test_studio_voice_spoken_units_ranges_and_devanagari(self):
+        import studio_voice
+        say = lambda text: " ".join(w for _, ws in studio_voice.spoken(text) for w in ws)
+        self.assertIn("miles an hour", say("671 million mph"))
+        self.assertIn("gigabytes", say("500 GB"))
+        self.assertIn("megawatts", say("100 MW"))
+        self.assertIn("to", say("1,000-2,000"))
+        self.assertIn("two thousand fifty meters", say("2050 meters"))
+        self.assertIn("forty times", say("40×"))
+        self.assertIn("five p m", say("5pm").lower())
+        self.assertIn("one half", say("1/2"))
+        self.assertEqual(studio_voice._plain(["भारत", "में", "पैसा"]), ["भारत", "में", "पैसा"])
+
+    def test_claude_agent_antigravity_sandboxes_tools_and_forwards_effort(self):
+        import claude_agent
+        deny_all = json.loads(claude_agent._agy_settings(""))
+        self.assertIn("command(*)", deny_all["permissions"]["deny"])
+        self.assertIn("read_file(*)", deny_all["permissions"]["deny"])
+        self.assertIn("write_file(*)", deny_all["permissions"]["deny"])
+        read_only = json.loads(claude_agent._agy_settings("Read"))
+        self.assertNotIn("read_file(*)", read_only["permissions"]["deny"])
+        self.assertIn("write_file(*)", read_only["permissions"]["deny"])
+        self.assertIn("command(*)", read_only["permissions"]["deny"])
+        self.assertEqual(claude_agent._agy_settings("Read,Edit,Write,Bash"), "")
+
+    def test_explainer_research_detects_yt_skills_and_blocks_private_ips(self):
+        status = explainer_research.installed_skills_status()
+        self.assertEqual(status["ytSkillsCount"], 11)
+        for blocked in ("http://127.0.0.1/secret", "https://127.0.0.1/secret", "https://169.254.169.254/latest/meta-data/"):
+            with self.assertRaises(ValueError):
+                explainer_research.fetch_reference_url(blocked)
+
+    def test_finder_scans_shorts_tab_for_short_max_duration(self):
+        import finder
+        seen_tabs = []
+        def fake_uploads(url, recent, tab="videos"):
+            seen_tabs.append(tab)
+            return {"name": "Demo", "channelId": None, "url": url, "followers": 0, "videos": [], "median": 0}
+        with mock.patch.object(finder, "channel_uploads", side_effect=fake_uploads):
+            finder.find_videos({"channels": ["@Demo"], "minDuration": 15, "maxDuration": 120})
+        self.assertEqual(seen_tabs, ["shorts", "videos"])
+
+
 if __name__ == "__main__":
     unittest.main()

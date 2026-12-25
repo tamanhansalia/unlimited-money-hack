@@ -333,7 +333,7 @@ def produce_explainer(
             print("Explainer stage: compile", flush=True)
             folder, study_info = explainer_study.direct_study_stage(
                 provider, project_dir, storyboard, timing, captions=captions, quality=quality,
-                sound_design="voice-only" if music_path else storyboard["soundDesign"], say=status,  # own music is already under the voice
+                sound_design=storyboard["soundDesign"], music_path=music_path, say=status,
             )
             print("Explainer stage: render", flush=True)
             status("Drawing every frame")
@@ -481,6 +481,7 @@ def produce_explainer(
                 **({"visualStudy": study_info} if study_info else {}),
                 "presenter": storyboard.get("presenter", presenter),
                 "soundDesign": storyboard.get("soundDesign", sound_design),
+                **({"musicPath": str(music_path)} if music_path and Path(music_path).is_file() else {}),
                 "voiceId": storyboard["voiceId"],
                 "voiceEngines": timing.get("engines") or [],
                 "quality": quality,
@@ -502,6 +503,8 @@ def produce_explainer(
         print(f"Saved 1 explainer clip to {final_mp4.name}", flush=True)
         return {"clipId": clip_id, "video": str(final_mp4), "meta": str(final_meta), "thumbnail": str(final_thumb) if thumb_name else "", "projectDir": str(project_dir), "metadata": meta}
     finally:
+        if hasattr(status, "stop"):
+            status.stop()
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
@@ -545,6 +548,7 @@ def revise_film(meta_file, notes, *, job_id="", quality=""):
     print("Explainer stage: render", flush=True)
     work = meta_file.parent / f".render-{job_id or uuid.uuid4().hex}-{meta['id']}"
     work.mkdir(parents=True, exist_ok=True)
+    saved_music = str(info.get("musicPath") or "")
     try:
         video, cover = work / meta["video"], work / f"{meta['id']}_thumb.png"
         if study:
@@ -553,11 +557,11 @@ def revise_film(meta_file, notes, *, job_id="", quality=""):
             story = json.loads(board.read_text(encoding="utf-8")) if board.is_file() else {}
             question = story.get("workingTitle") or ""
             explainer_study.place_sounds(project, timing, report["sounds"], info.get("soundDesign") or "studio", story.get("studyMusic") or "",
-                                         ambience=report["ambience"], music_end=story.get("studyMusicEnd") or "")
+                                         ambience=report["ambience"], music_end=story.get("studyMusicEnd") or "", music_path=saved_music)
             explainer_anim_skills.render_study(project / "stage", timing, video, cover, quality=quality, cover=explainer_study._cover(report), title=question or meta.get("title") or "")
             made = {"notes": report["problems"], "motion": report["motion"], "sounds": len(report["sounds"])}
         else:
-            made = explainer_film.finish(project / "film", video, cover, quality=quality, sound_design=info.get("soundDesign") or "studio", say=status)
+            made = explainer_film.finish(project / "film", video, cover, quality=quality, sound_design=info.get("soundDesign") or "studio", music_path=saved_music, say=status)
         length = explainer_tts.ffprobe_duration(video)
         meta.update(durationSec=round(length, 2), duration=f"{length:.1f}s", fileSize=format_size(video.stat().st_size), sourceEndSec=round(length, 2), thumbnail=f"{meta['id']}_thumb.png",
                     revisedAt=datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"))
@@ -568,6 +572,8 @@ def revise_film(meta_file, notes, *, job_id="", quality=""):
         for file in (cover, video, fresh):  # same disk, so each one swaps in a single step
             file.replace(meta_file.parent / file.name)
     finally:
+        if hasattr(status, "stop"):
+            status.stop()
         shutil.rmtree(work, ignore_errors=True)
     print("Saved 1 explainer clip", flush=True)
 
@@ -629,7 +635,7 @@ def main(argv=None):
         info["skills"] = explainer_research.installed_skills_status()
         info["cinemaLibraries"] = explainer_anim_skills.installed_cinema_libraries()
         ready, reason = explainer_film.availability()
-        info["film"] = {"ready": ready, "reason": reason, "model": explainer_film.ANTIGRAVITY_MODEL}
+        info["film"] = {"ready": ready, "reason": reason, "model": explainer_film.ANTIGRAVITY_MODEL, "claudeModel": explainer_film.MODEL}
         info["studioVoice"] = studio_voice.status()
         print(json.dumps(info, ensure_ascii=False))
         return 0

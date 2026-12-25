@@ -219,3 +219,20 @@ test('Autopilot finishes a stopped film before it looks for a new topic', async 
     fs.rmSync(storage, { recursive: true, force: true });
   }
 });
+
+test('explainer checkProfile rejects visual-study + long, forces creativeCommons false, and forwards style/renderMode', () => {
+  assert.throws(
+    () => checkProfile({
+      name: 'Invalid Study', contentMode: 'explainer', niche: 'AI', provider: 'claude',
+      explainer: { category: 'ai', style: 'visual-study', format: 'long', renderMode: 'study' }
+    }, presets),
+    /Visual studies are vertical shorts/
+  );
+  const clean = checkProfile({
+    name: 'Valid Study', contentMode: 'explainer', niche: 'AI', provider: 'claude', creativeCommons: true,
+    explainer: { category: 'ai', style: 'visual-study', format: 'short', renderMode: 'study' }
+  }, presets);
+  assert.equal(clean.creativeCommons, false);
+  assert.equal(clean.explainer.style, 'visual-study');
+  assert.equal(clean.explainer.renderMode, 'study');
+});

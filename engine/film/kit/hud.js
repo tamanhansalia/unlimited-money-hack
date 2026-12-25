@@ -68,7 +68,9 @@ export class Hud {
       this.font(size * 0.62, 600);
       const wSub = sub ? ctx.measureText(sub).width : 0;
       const w = Math.max(wText, wSub) + 56, h = size * (sub ? 2.15 : 1.5);
-      let x = clamp(p.x + dx - (dx < 0 ? w : 0), 40, W - 40 - w), y = clamp(p.y + dy - h / 2, 230, 1240 - h);
+      const y = clamp(p.y + dy - h / 2, 230, 1240 - h);
+      const maxX = y + h > 800 ? 920 - w : W - 40 - w;
+      const x = clamp(p.x + dx - (dx < 0 ? w : 0), 40, Math.max(40, maxX));
       const ax = clamp(p.x, x + 26, x + w - 26), ay = p.y < y ? y : p.y > y + h ? y + h : y + h / 2;
       ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.strokeStyle = c;
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + (ax - p.x) * k.ease, p.y + (ay - p.y) * k.ease); ctx.stroke();
@@ -217,13 +219,18 @@ export function drawCaptions(ctx, groups, time, style = 'bold') {
   const words = g.words.map((w) => ({ ...w, text: style === 'clean' ? w.text : w.text.toUpperCase() }));
   const gap = size * 0.27;
   let total = words.reduce((s, w) => s + ctx.measureText(w.text).width, 0) + gap * (words.length - 1);
-  const fit = Math.min(1, 930 / total);
-  ctx.translate(W / 2, y); ctx.scale(pop * fit, pop * fit); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const fit = Math.min(1, 840 / total);
+  ctx.translate(495, y); ctx.scale(pop * fit, pop * fit); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   let x = -total / 2;
   const hud = new Hud(ctx);
-  for (const w of words) {
-    const live = time >= w.start - 0.02;
-    hud.outlined(ctx, w.text, x, 0, size, w.key && style !== 'clean' ? INK.yellow : live || style === 'clean' ? '#ffffff' : 'rgba(255,255,255,0.96)', 900, 0.13);
+  const currentIdx = words.findLastIndex((w) => time >= w.start - 0.02);
+  for (const [idx, w] of words.entries()) {
+    const active = idx === currentIdx;
+    const spoken = idx <= currentIdx;
+    const fill = style === 'clean'
+      ? (active ? INK.cyan : spoken ? '#ffffff' : 'rgba(255,255,255,0.72)')
+      : (active || w.key ? INK.yellow : spoken ? '#ffffff' : 'rgba(255,255,255,0.72)');
+    hud.outlined(ctx, w.text, x, 0, size, fill, 900, 0.13);
     ctx.font = `900 ${size}px ${FONT}`;
     x += ctx.measureText(w.text).width + gap;
   }

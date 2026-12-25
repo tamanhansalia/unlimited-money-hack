@@ -21,7 +21,7 @@ import clip_ai
 import explainer_research
 import explainer_tts
 import finder
-from playbook import AUTOPILOT_PACKAGING_RULES, pick_title, sanitize_first_comment
+from playbook import AUTOPILOT_PACKAGING_RULES, EXPLAINER_PACKAGING_RULES, pick_title, sanitize_first_comment
 from skills import FORMULAS, build_chapters, classify, hook_score, pick_best_hook
 
 PRESETS = json.loads(Path(__file__).with_name("explainer-presets.json").read_text(encoding="utf-8"))
@@ -74,6 +74,8 @@ HUMANIZER_RULES = (
 
 _AI_SLOP_REPLACEMENTS = (
     (re.compile(r"^\s*(?:hey guys|welcome back|in today['’]s fast[- ]paced world|let['’]s dive (?:right )?in)[,:.!\s—-]*", re.I), ""),
+    (re.compile(r"\b(?:here['’]s the (?:thing|crazy part|kicker)|but it gets worse|let that sink in|you won['’]t believe(?: what happens next)?|buckle up)[,:.!\s—-]*", re.I), ""),
+    (re.compile(r"\blittle did (?:he|she|they) know[,:\s—-]*", re.I), ""),
     (re.compile(r"\bdelve(?:s|d|ing)? into\b", re.I), "look at"),
     (re.compile(r"\bunlock the (?:true )?power of\b", re.I), "use"),
     (re.compile(r"\bgame[- ]changer\b", re.I), "major shift"),
@@ -153,12 +155,12 @@ def _formula_menu():
 
 def extract_topic_keywords(topic):
     """Return meaningful lowercase content keywords from a topic title for alignment verification."""
-    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]{1,}", str(topic or ""))
+    tokens = re.findall(r"[A-Za-z0-9]+(?:[.'+-][A-Za-z0-9]+)*", str(topic or ""))
     keys = []
     seen = set()
     for tok in tokens:
-        low = tok.lower()
-        if low in STOPWORDS or len(low) < 3:
+        low = tok.strip(".,!?:;\"'()").lower()
+        if not low or low in STOPWORDS or len(low) < 3 or low.isdigit():
             continue
         if low not in seen:
             seen.add(low)
@@ -234,14 +236,13 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
             proven = []
         try:
             portrait = fmt_spec["id"] in ("quick", "short")
+            search_kw = _clean_text(f"{topic_niche} explained" + (" shorts" if portrait else ""), 78)
             found = finder.find_videos({
-                "niche": topic_niche,
-                "keywords": [f"{topic_niche} explained" + (" shorts" if portrait else "")],
+                "keywords": [search_kw],
                 "minDuration": 10 if portrait else 60,
                 "maxDuration": 60 if fmt_spec["id"] == "quick" else 120 if portrait else 1800,
                 "maxAgeDays": 30,
-                "selectionMode": "ranked",
-                "limit": 8,
+                "searchLimit": 8,
             }) if own_niche or not proven else {}
             raw_yt_videos = (found.get("videos") or [])[:6]
             shared_pattern = found.get("pattern")
@@ -258,8 +259,9 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
     }
     if use_last30days:
         try:
+            comment_targets = raw_yt_videos or proven[:3]
             social_signals = explainer_research.gather_last30days_signals(
-                category=cat["id"], niche=topic_niche, query=own_niche, youtube_videos=raw_yt_videos,
+                category=cat["id"], niche=topic_niche, query=own_niche, youtube_videos=comment_targets,
                 include_comments=use_youtube, include_last30days_cli=True,
             )
         except Exception:
@@ -271,8 +273,13 @@ def research_topics(provider, *, category="ai", niche="", language="en", fmt="sh
                 "pattern": None, "sourcesUsed": [], "audienceQuestions": [], "outliers": [], "topics": []}
 
     shorts = "\n".join(f"- {item['views'] or 0:,} views, {item['ratio'] or 1}x the channel's usual, @{item['channel']}: {item['title']}" for item in evidence)
-    news = {"last30days": social_signals.get("last30daysBrief", "")[:2000], "hackerNews": [i["title"] for i in social_signals.get("hackerNews", [])],
-            "reddit": [i.get("title") for i in social_signals.get("reddit", [])], "viewerQuestions": [q["question"] for q in social_signals.get("audienceQuestions", [])]}
+    news = {
+        "last30days": social_signals.get("last30daysBrief", "")[:2000],
+        "hackerNews": [i["title"] for i in social_signals.get("hackerNews", [])],
+        "github": [i["title"] for i in social_signals.get("github", [])],
+        "reddit": [i.get("title") for i in social_signals.get("reddit", [])],
+        "viewerQuestions": [q["question"] for q in social_signals.get("audienceQuestions", [])],
+    }
     prompt = f"""You choose the subjects for a channel of vertical explainer shorts that wants to reach as many people as possible. The subject decides more than any edit whether a stranger stops scrolling.
 
 AREA: {cat['label']} ({cat['hint']}){f". The owner's own focus: {own_niche}" if own_niche else ""}. Read the area through the eyes of the general public, not the trade.
@@ -333,7 +340,7 @@ For each one return:
         # in the hook rated openings with 30 million views as weak, so it is no longer used here.
         # A subject that needs a lesson first loses the viewer in the middle, so every further thing to explain costs.
         lessons = [step for step in (entry.get("mustExplain") or []) if str(step).strip()]
-        pull = max(0, min(100, int(_clean_number(entry.get("pull"), 50))) - 8 * max(0, len(lessons) - 1))
+        pull = max(0, min(100, int(_clean_number(entry.get("pull"), 50)) - 8 * max(0, len(lessons) - 1)))
         suggestions.append({
             "topic": topic_text,
             "angle": angle,
@@ -552,7 +559,10 @@ def normalize_storyboard(raw, *, topic, category="ai", fmt="short", theme="", st
         if not narration:
             continue
         if idx == 0 and winning_hook and raw.get("applyWinningHook", True) and not user_edited:
-            narration = winning_hook["hook"]
+            # Only replace Scene 0's narration when a hook candidate clearly beats Scene 0 without being weaker.
+            scene0_score = hook_score(narration)["verdict"]
+            if winning_hook["verdict"] >= scene0_score + 6:
+                narration = winning_hook["hook"]
         if not user_edited and fmt_spec["id"] in ("short", "quick"):
             narration = _trim_narration_words(narration, max_words_per_scene)
 
@@ -788,18 +798,21 @@ def fallback_package(storyboard, *, timed_scenes=None, total_duration=0.0):
     desc = f"{opening} {scenes[-1].get('narration', '') if len(scenes) > 1 else ''}".strip()
     if chapter_info["valid"] and storyboard.get("format") == "long":
         desc = (desc + "\n\nChapters:\n" + chapter_info["block"]).strip()
+    from skills import title_score
+    clean_title = _clean_text(storyboard.get("workingTitle") or topic, 96)
+    scored_fb = title_score(clean_title, hook_overlay or None)
     words = [w.strip(".,!?:;\"'()").lower() for w in re.findall(r"[A-Za-z0-9+#-]{3,}", topic)]
     tags = list(dict.fromkeys([*words[:5], storyboard.get("category", "ai"), "explainer"]))[:8]
     return {
-        "title": _clean_text(topic, 96),
+        "title": clean_title,
         "description": desc[:1800],
         "xPost": _clean_text(opening, 240),
         "tags": tags,
         "hookText": hook_overlay,
         "searchQuery": _clean_text(f"{topic} explained", 96),
         "searchOptions": [_clean_text(topic, 96)],
-        "firstComment": f"What part of {topic[:60]} surprised you most?",
-        "packaging": {"titleScore": 72, "titleIssues": [], "formula": classify(topic), "alternatives": [], "reviewIssues": []},
+        "firstComment": _clean_text(f"Would you have guessed how {topic[:45]} really ends?", 140),
+        "packaging": {"titleScore": scored_fb["score"], "titleIssues": [msg for _, msg in scored_fb["issues"]], "formula": classify(clean_title), "alternatives": [], "reviewIssues": []},
         "thumbnail": {
             "headline": hook_overlay or _clean_text(topic, 30),
             "subtext": _clean_text(topic, 52),
@@ -825,8 +838,10 @@ def package_explainer(provider, storyboard, *, timed_scenes=None, total_duration
     prompt = (
         "You are a YouTube packaging & SEO director applying yt-package, yt-seo, Humanizer, and yt-comment to an original "
         f"{storyboard['niche']} explainer video.\n\n"
-        f"{AUTOPILOT_PACKAGING_RULES}\n"
+        f"{EXPLAINER_PACKAGING_RULES}\n"
         f"{HUMANIZER_RULES}\n"
+        "Preserve anonymization: if the narration intentionally leaves a private person unnamed (e.g. 'a man', 'a thief'), "
+        "do NOT insert real private names into the title, description, tags, or firstComment.\n"
         "Also generate a `thumbnail` object for a crisp high-CTR 1280×720 thumbnail with 2–4 punchy words that "
         "COMPLEMENT (never repeat) the title, plus a bold `metric` pill (like '10×', '$0 → $1M', '3 STEPS') and `badge`.\n"
         f"{_language_rule(storyboard['language'])}\n\n"
@@ -838,9 +853,9 @@ def package_explainer(provider, storyboard, *, timed_scenes=None, total_duration
         '"tags": ["up to 8 specific grounded tags"], "xPost": "tight human X/Twitter post <= 240 chars", '
         '"firstComment": "specific engaging question <= 20 words", '
         '"thumbnail": {"headline": "2-4 bold words", "subtext": "short 3-6 word contrast", "badge": "EXPLAINED", "metric": "key number"}}\n\n'
-        f"DATA:\n{json.dumps({'topic': storyboard['topic'], 'niche': storyboard['niche'], 'format': storyboard['format'], 'opening': opening, 'script': full_speech[:3500], 'recentTitles': list(recent_titles)[:12]}, ensure_ascii=False)}"
+        f"DATA:\n{json.dumps({'topic': storyboard['topic'], 'workingTitle': storyboard.get('workingTitle') or '', 'niche': storyboard['niche'], 'format': storyboard['format'], 'opening': opening, 'script': full_speech[:3500], 'recentTitles': list(recent_titles)[:12]}, ensure_ascii=False)}"
     )
-    raw = clip_ai.ask(provider, prompt, timeout=420, effort="high")
+    raw = clip_ai.ask(provider, prompt, timeout=420, effort="medium")
     if not isinstance(raw, dict):
         raise ValueError("SEO CLI returned invalid packaging JSON.")
 
@@ -867,6 +882,9 @@ def package_explainer(provider, storyboard, *, timed_scenes=None, total_duration
 
     if chapter_info["valid"] and storyboard["format"] == "long":
         chosen["description"] = (chosen["description"].rstrip() + "\n\nChapters:\n" + chapter_info["block"]).strip()
+    sources = [s for s in (storyboard.get("researchDossier") or {}).get("sources") or [] if str(s).startswith("https://")][:3]
+    if sources and "Sources:" not in chosen["description"]:
+        chosen["description"] = (chosen["description"].rstrip() + "\n\nSources:\n" + "\n".join(sources)).strip()
 
     thumb_raw = raw.get("thumbnail") if isinstance(raw.get("thumbnail"), dict) else {}
     chosen["thumbnail"] = {

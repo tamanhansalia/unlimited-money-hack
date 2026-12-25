@@ -11,6 +11,7 @@ Integrates:
 
 import datetime
 import html as html_lib
+import ipaddress
 import json
 import math
 import re
@@ -68,11 +69,15 @@ def _find_last30days_script():
 
 
 def installed_skills_status():
-    """Detect installed agent skills (`last30days`, `humanizer`, `hyperframes`, `remotion`, animation & motion packs)."""
-    roots = [Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills"]
+    """Detect installed agent skills (YouTube skills, last30days, humanizer, hyperframes, remotion & motion packs)."""
+    roots = [
+        Path.home() / ".agents" / "skills",
+        Path.home() / ".claude" / "skills",
+        Path.home() / ".gemini" / "config" / "skills",
+    ]
 
     def has_skill(name):
-        return any((root / name / "SKILL.md").exists() or (root / name).exists() for root in roots)
+        return any((root / name / "SKILL.md").is_file() for root in roots)
 
     has_yt_comments = False
     try:
@@ -80,6 +85,14 @@ def installed_skills_status():
         has_yt_comments = True
     except Exception:
         has_yt_comments = False
+
+    yt_skills = [
+        name for name in (
+            "yt-viral", "yt-plan", "yt-script", "yt-package", "yt-seo",
+            "yt-chapters", "yt-edit", "yt-shorts", "yt-comment", "yt-audit", "yt-retention",
+        )
+        if has_skill(name)
+    ]
 
     motion_packs = [
         name for name in (
@@ -96,6 +109,8 @@ def installed_skills_status():
         "cinematicFilm": has_skill("cinematic-film"),
         "remotion": has_skill("remotion-best-practices") or has_skill("remotion-create"),
         "youtubeComments": has_yt_comments,
+        "ytSkills": yt_skills,
+        "ytSkillsCount": len(yt_skills),
         "motionSkills": motion_packs,
         "motionSkillsCount": len(motion_packs),
     }
@@ -111,7 +126,7 @@ def run_last30days_cli(query, *, timeout=26):
         proc = subprocess.run(
             [
                 sys.executable, str(script), clean_q,
-                "--search", "hackernews,github",
+                "--search", "youtube,podcasts,devto,hackernews",
                 "--quick", "--emit", "compact", "--auto-resolve", "--save-dir=",
                 "--no-browser-cookies", "--no-verify-freshness",
                 "--max-per-source", "4",
@@ -328,9 +343,16 @@ def fetch_reference_url(url):
     if parsed.username or parsed.password:
         raise ValueError("Reference URL must not contain credentials.")
 
-    host = parsed.hostname.lower() if parsed.hostname else ""
-    if host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host.startswith(("10.", "192.168.", "169.254.")):
+    host = (parsed.hostname or "").lower().strip("[]")
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
         raise ValueError("Only public https:// URLs can be analyzed.")
+    try:
+        addr = ipaddress.ip_address(host)
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+            raise ValueError("Only public https:// URLs can be analyzed.")
+    except ValueError as err:
+        if "Only public" in str(err):
+            raise
 
     x_match = re.match(r"^/([^/]+)/status/(\d+)", parsed.path)
     if host in ("x.com", "www.x.com", "twitter.com", "www.twitter.com") and x_match:

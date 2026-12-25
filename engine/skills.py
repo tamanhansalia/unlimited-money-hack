@@ -22,6 +22,12 @@ FORMULAS = json.loads(FORMULA_FILE.read_text(encoding="utf-8"))["hooks"]
 UNCLASSIFIED = "Unclassified"
 
 DESKTOP, MOBILE, HARD = 60, 40, 100
+ACRONYMS = {
+    "AI", "API", "LLM", "LLMS", "GPU", "GPUS", "CPU", "AWS", "UPI", "SIP",
+    "CEO", "CTO", "CFO", "SEO", "CTR", "RPM", "CPM", "GDP", "USD", "INR",
+    "NASA", "FBI", "CIA", "DIY", "PDF", "SQL", "CSS", "HTML", "JSON", "MCP",
+    "ETF", "EMI", "IPO", "ROI", "AGI", "RTX", "RAM", "SSD", "USB", "VPN",
+}
 VAGUE = {"amazing", "incredible", "insane", "crazy", "huge", "massive", "ultimate", "best", "powerful",
          "secret", "revolutionary", "mindblowing", "epic", "perfect", "complete", "everything"}
 STOP = {"the", "a", "an", "of", "for", "to", "in", "on", "and", "or", "is", "are", "with", "your", "you", "my", "i",
@@ -38,7 +44,7 @@ FILLER_ONLY = re.compile(
 
 
 def words(text):
-    return re.findall(r"[a-z0-9']+", text.lower())
+    return re.findall(r"(?:[^\W_]|[\u0900-\u097f])+(?:'(?:[^\W_]|[\u0900-\u097f])+)*", (text or "").lower())
 
 
 def title_score(title, hook=None):
@@ -55,7 +61,11 @@ def title_score(title, hook=None):
     if n > MOBILE:
         head = t[:MOBILE].rsplit(" ", 1)[0]
         issues.append(("mobile", f'a mobile feed shows about "{head}..." - check the subject survives'))
-    caps = [w for w in t.split() if len(w) > 2 and w.isupper()]
+    caps = []
+    for raw_w in t.split():
+        alpha = re.sub(r"[^A-Za-z]", "", raw_w)
+        if len(alpha) > 2 and alpha.isupper() and alpha not in ACRONYMS:
+            caps.append(alpha)
     if len(caps) > 2:
         issues.append(("shouting", f"{len(caps)} all-caps words - two is the ceiling before it reads as spam"))
     elif caps:
@@ -80,7 +90,7 @@ def title_score(title, hook=None):
         else:
             good.append("thumbnail and title carry different words")
         if len(words(hook)) > 4:
-            issues.append(("thumb-length", f"{len(words(hook))} words on the thumbnail - three is the ceiling at feed size"))
+            issues.append(("thumb-length", f"{len(words(hook))} words on the thumbnail - four is the ceiling at feed size"))
     score = max(0, min(100, 100 - 14 * len(issues) + 4 * len(good)))
     return {"title": t, "chars": n, "score": score, "issues": issues, "good": good}
 
@@ -126,12 +136,16 @@ HOOK_VAGUE = {
     "powerful", "ultimate", "best", "revolutionary", "mind", "blowing", "unbelievable",
 }
 HOOK_CONCRETE = re.compile(
-    r"\b(\d[\d,.]*\s?(%|k|m|b|t|x|s|h)?|\$\d[\d,.]*|₹\d[\d,.]*|\d+\s?(second|minute|hour|day|week|month|year)s?)\b",
+    r"(?:[$₹€£]\s*\d[\d,.]*(?:\s*(?:k|m|b|t|thousand|million|billion|trillion|lakh|crore)\b)?"
+    r"|\b\d[\d,.]*\s*(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b"
+    r"|\b\d[\d,.]*\s*%"
+    r"|\b\d[\d,.]*\s*(?:k|m|b|t|x|s|h)\b"
+    r"|\b\d[\d,.]*\b)",
     re.I,
 )
 HOOK_YOU = re.compile(r"\b(you|your|you're|youre|yourself|aap|aapka|aapke|tum|tumhara)\b", re.I)
 HOOK_STAKE = re.compile(
-    r"\b(lose|lost|wasting|waste|quit|fail|broke|cost|costs|risk|before|stop|never|die|dying|dead|"
+    r"\b(lose|losing|lost|wasting|waste|quit|fail|broke|cost|costs|risk|before|stop|never|die|dying|dead|"
     r"trap|crash|mistake|wrong|burn|burning|miss|missing|nuksaan|galat|barbaad)\b",
     re.I,
 )
@@ -149,7 +163,22 @@ HOOK_FIX = {
 
 
 def _hook_words(text):
-    return re.findall(r"[a-z0-9'%$.₹]+", (text or "").lower())
+    return re.findall(r"(?:[^\W_]|[\u0900-\u097f]|['%$.₹€£])+", (text or "").lower())
+
+
+def _proper_noun_count(text):
+    tokens = (text or "").split()
+    count = 0
+    for idx in range(1, len(tokens)):
+        prev = tokens[idx - 1]
+        if prev.endswith((".", "!", "?", "।", "—", "-")):
+            continue
+        clean = re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", tokens[idx])
+        if not clean or clean == "I":
+            continue
+        if (clean[0].isupper() and not clean.isupper()) or clean in ACRONYMS:
+            count += 1
+    return count
 
 
 def _hook_specificity(text):
@@ -160,7 +189,7 @@ def _hook_specificity(text):
     vague = sum(1 for w in tokens if w in HOOK_VAGUE)
     filler = sum(1 for w in tokens if w in HOOK_FILLER)
     score = 34 + nums * 22 - vague * 16 - filler * 5
-    score += min(18, 6 * sum(1 for w in text.split()[1:] if w[:1].isupper()))
+    score += min(18, 6 * _proper_noun_count(text))
     return max(0, min(100, score))
 
 
@@ -240,13 +269,19 @@ def format_timestamp(seconds):
 def build_chapters(sections, total_duration):
     """Validate and format YouTube chapters (must start at 0:00, >=3 entries, each >=10s)."""
     min_len = 10.0
-    total = max(0.0, float(total_duration or 0.0))
+    try:
+        total = max(0.0, float(total_duration or 0.0))
+    except (TypeError, ValueError):
+        total = 0.0
     raw = []
     for item in sections or []:
         if not isinstance(item, dict):
             continue
         title = " ".join(str(item.get("title") or item.get("chapter") or "").split())[:64]
-        start = float(item.get("startSec", item.get("start", 0.0)) or 0.0)
+        try:
+            start = float(item.get("startSec", item.get("start", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            continue
         if not title:
             continue
         raw.append({"start": max(0.0, round(start, 2)), "title": title})
@@ -254,8 +289,9 @@ def build_chapters(sections, total_duration):
         return {"valid": False, "chapters": [], "block": "", "reason": "No chapters provided."}
 
     raw.sort(key=lambda row: row["start"])
-    # Ensure first entry starts at 0.0 and collapse consecutive entries with the same title or <10s spacing.
-    raw[0]["start"] = 0.0
+    # Snap a tiny intro drift (<=5s) to 0.0; larger offsets stay flagged as invalid per YouTube's 0:00 rule.
+    if raw[0]["start"] <= 5.0:
+        raw[0]["start"] = 0.0
     merged = [raw[0]]
     for entry in raw[1:]:
         prev = merged[-1]
@@ -277,10 +313,11 @@ def build_chapters(sections, total_duration):
             "seconds": round(max(0.0, end - entry["start"]), 2),
         })
 
+    checked_durations = chapters if total > 0 else chapters[:-1]
     valid = (
         len(chapters) >= 3
         and chapters[0]["start"] == 0.0
-        and all(ch["seconds"] >= min_len for ch in chapters)
+        and all(ch["seconds"] >= min_len for ch in checked_durations)
     )
     block = "\n".join(f"{ch['label']} {ch['title']}" for ch in chapters) if valid else ""
     reason = "" if valid else "YouTube requires 3+ chapters starting at 0:00, each at least 10 seconds long."

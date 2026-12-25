@@ -59,6 +59,22 @@ AUTOPILOT_PACKAGING_RULES = (
     "Write as a third-party narrator and keep creator credit factual. "
 )
 
+EXPLAINER_PACKAGING_RULES = (
+    "Treat the title and on-screen hookText as one pairing for an original educational explainer video. "
+    "Write nine additional distinct titleOptions and four additional hookOptions using different opening angles "
+    "(a concrete question, a surprising contrast, a specific number, or the core stakes). "
+    "title: at most 60 characters, concrete premise up front, at most two all-caps words, zero hype words "
+    "(no insane, crazy, best, secret, ultimate), never spoil the ending, and never invent or reveal private names "
+    "that the narration deliberately anonymized. "
+    "hookText: 2 to 4 punchy words complementing the title without repeating its subject words or copying the spoken opening. "
+    "Write three distinct viewer searches: searchQuery plus two searchOptions covering different real queries "
+    "someone would type to learn this exact topic. Support the primary search in the title and the other two in the "
+    "title or first two description sentences. "
+    "Use grounded, topic-specific tags backed by the narration, title, or opening description (omit 'viral', 'trending', 'shorts'). "
+    "Write a unique, topic-specific firstComment (under 20 words, no generic comment bait, no ending spoilers, "
+    "never repeat a recent comment). "
+)
+
 TITLE_DESKTOP = 60
 # yt-package's title.py flags on-screen text over four words: at feed size a fifth word is a grey smear.
 HOOK_WORDS = (2, 4)

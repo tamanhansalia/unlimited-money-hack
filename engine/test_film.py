@@ -651,5 +651,28 @@ class TopicTests(unittest.TestCase):
         self.assertEqual(cut("one two three four five six seven", 16), "one two three\u2026")
 
 
+class FilmAuditRegressionTests(unittest.TestCase):
+    def test_film_place_supports_both_hdri_and_ambience_without_overwrite(self):
+        film_js = (Path(__file__).resolve().parent / "film" / "kit" / "film.js").read_text(encoding="utf-8")
+        self.assertIn("ambience(from, to, name, volume = 1)", film_js)
+        self.assertIn("if (typeof nameOrFrom === 'number')", film_js)
+        self.assertEqual(film_js.count("async place("), 1)
+        self.assertEqual(film_js.count("\n  place("), 0)
+
+    def test_film_package_sanitizes_comment_and_scores_with_hook_text(self):
+        answer = {
+            "title": "Why 90% of Plane Doors Cannot Open Mid-Flight",
+            "description": "Cabin air pressure seals the plug door tighter than ten cars.",
+            "tags": ["aviation", "planes"],
+            "firstComment": "Comment YES below if you knew this!!",
+            "hookText": "Ten tons of air",
+        }
+        with mock.patch.object(clip_ai, "ask", return_value=answer):
+            pkg = films.package("claude", board())
+        self.assertNotIn("comment yes", pkg["firstComment"].lower())
+        self.assertEqual(pkg["hookText"], "Ten tons of air")
+        self.assertIsInstance(pkg["packaging"]["titleIssues"], list)
+
+
 if __name__ == "__main__":
     unittest.main()

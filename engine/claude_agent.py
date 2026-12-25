@@ -57,22 +57,44 @@ def _parse_json_fallback(text):
     return None
 
 
-def antigravity(prompt, *, cwd, tools="", allow=(), schema=None, effort="high", timeout=1800, session="", resume=False, on_event=None, bin_dir=None, model=""):
-    """Run one tool-using Antigravity CLI (Gemini Neon · High) job and return {text, data, session, cost, turns}."""
+def _agy_settings(tools):
+    """Build strict Antigravity tool permissions matching the requested Claude tool scope."""
+    if isinstance(tools, (list, tuple, set)):
+        raw_items = [str(t).strip() for t in tools]
+    else:
+        raw_items = [t.strip() for t in str(tools or "").split(",")]
+    tool_set = {t for t in raw_items if t}
+    if not tool_set:
+        deny = [f"{a}(*)" for a in ("command", "read_file", "write_file", "read_url", "execute_url", "mcp")]
+        return json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
+    if tool_set <= {"Read"}:
+        deny = [f"{a}(*)" for a in ("command", "write_file", "read_url", "execute_url", "mcp")]
+        return json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
+    if tool_set <= {"WebSearch", "WebFetch"}:
+        deny = [f"{a}(*)" for a in ("command", "write_file", "mcp")]
+        return json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})
+    return ""
+
+
+def antigravity(prompt, *, cwd, tools="", allow=(), schema=None, effort="", timeout=1800, session="", resume=False, on_event=None, bin_dir=None, model="", max_turns=0):
+    """Run one tool-using Antigravity CLI job with scoped permissions and return {text, data, session, cost, turns}."""
     command = clip_ai.command_for("antigravity")
     if not command:
         raise RuntimeError("Antigravity CLI was not found. Install it, sign in, then retry.")
     agy_model = model or os.environ.get("ANTIGRAVITY_MODEL", "").strip() or clip_ai.DEFAULT_ANTIGRAVITY_MODEL
-    agy_effort = os.environ.get("ANTIGRAVITY_EFFORT", "").strip() or clip_ai.DEFAULT_ANTIGRAVITY_EFFORT
+    agy_effort = effort or os.environ.get("ANTIGRAVITY_EFFORT", "").strip() or clip_ai.DEFAULT_ANTIGRAVITY_EFFORT
+    settings = _agy_settings(tools)
     args = [
         "--input-format", "stream-json",
         "--output-format", "stream-json",
         "--model", agy_model,
         "--effort", agy_effort,
-        "--mode", "auto",
-        "--dangerously-skip-permissions",
         "--disable-slash-commands",
     ]
+    if settings:
+        args += ["--settings", settings]
+    else:
+        args += ["--mode", "auto", "--dangerously-skip-permissions"]
     if schema:
         args += ["--json-schema", json.dumps(schema)]
     if resume and session:
@@ -144,13 +166,15 @@ def antigravity(prompt, *, cwd, tools="", allow=(), schema=None, effort="high", 
     }
 
 
-def claude(prompt, *, cwd, tools="", allow=(), schema=None, effort="high", timeout=1800, session="", resume=False, on_event=None, bin_dir=None, model=""):
+def claude(prompt, *, cwd, tools="", allow=(), schema=None, effort="high", timeout=1800, session="", resume=False, on_event=None, bin_dir=None, model="", max_turns=0):
     """Run one Claude job and return {text, data, session, cost, turns}. Progress events go to on_event."""
     command = clip_ai.command_for("claude")
     if not command:
         raise RuntimeError("Claude Code was not found. Install it, sign in, then retry.")
     args = ["-p", "--model", model or MODEL, "--effort", effort, "--output-format", "stream-json", "--verbose", "--tools", tools,
             "--restricted", "--safe-mode", "--strict-mcp-config", "--no-chrome", "--permission-prompts", "none"]
+    if max_turns and int(max_turns) > 0:
+        args += ["--max-turns", str(int(max_turns))]
     if allow:
         args += ["--allowedTools", *allow]
     if "Write" in tools:
@@ -233,7 +257,7 @@ class Crew:
                 return self._send(text, True, timeout)
             except SessionLost:
                 text = f"{self.take_over}\n\n{text}"
-        elif self.notes.get("started"):
+        elif self.notes.get("started") and not text.startswith(self.take_over):
             text = f"{self.take_over}\n\n{text}"
         self.save(session="" if self.provider == "antigravity" else str(uuid.uuid4()), started=True, provider=self.provider)
         return self._send(text, False, timeout)

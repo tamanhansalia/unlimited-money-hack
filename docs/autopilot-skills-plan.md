@@ -7,27 +7,27 @@ Autopilot runs the [YouTube agent skills](https://github.com/jakeschincariol/you
 1. **Evidence from your own channel.** Hours, titles and clip styles are judged against the channel's own median, as `yt-viral` judges videos. Raw view counts are never compared directly.
 2. **Keep your settings until the evidence is clear.** A learned change needs a minimum sample and a clear margin. Every change is logged with its numbers and reverts when you edit the setting.
 3. **One fix at a time.** `yt-audit` names one fix. It never names twenty.
-4. **The skill tools, unchanged.** `title.py`, the 21 hook formulas, `swipe.py`'s formula match and `deadair.py`'s filler rule are ported into `engine/skills.py`. The title scores are checked against the installed `yt-package/title.py`.
+4. **The skill tools, synced.** `title.py`, `hookscore.py`, the 21 hook formulas, `swipe.py`'s formula match, `chapters.py`'s validation rules, and `deadair.py`'s filler rule are ported into `engine/skills.py`. Both title scores and hook scores are tested against the installed `~/.claude/skills/yt-*` tools.
 
 ## The pipeline
 
 | # | Stage | Skill | What happens automatically | Status |
 |---|---|---|---|---|
-| 1 | Find sources | `yt-viral` | Searches the niche when channels and queries are blank. Ranks uploads by their own channel's median, drops matching long titles even when upload IDs differ, and identifies the formula shared by breakout titles. | Automatic |
-| 2 | Choose posting times | `yt-plan`, `yt-audit` | Reads the channel's last 90 days of YouTube posts in Zernio, then moves the weakest posting time to an hour that clearly earns more. Times stay at least 2 hours apart. | New |
+| 1 | Find sources | `yt-viral` | Searches the niche when channels and queries are blank (using `/shorts` tab when `maxDuration <= 180`). Ranks uploads by their own channel's median, drops matching long titles even when upload IDs differ, and identifies the formula shared by breakout titles. | Automatic |
+| 2 | Choose posting times | `yt-plan`, `yt-audit` | Reads the channel's last 90 days of YouTube posts via Zernio, Direct API, or public browser history, then moves the weakest posting time to an hour that clearly earns more. Times stay at least 2 hours apart. | Automatic |
 | 3 | Cut clips | `yt-shorts` | Ranks complete moments, then reviews their boundaries even when a fixed clip count is set. Autopilot treats that count as a maximum and keeps strong moments that stand on their own. | Automatic |
 | 4 | Tighten the edit | `yt-edit` | Trims filler at the edges and shortens interior gaps only when the transcript and audio both indicate silence. Keeps a breath on either side and respects the configured minimum length. | Automatic |
-| 5 | Write the package | `yt-package`, `yt-script` | The CLI proposes ten titles and five opening overlays. Autopilot scores pairs, checks the overlay against the spoken opening, and retains the best pair. | Automatic |
-| 6 | Use what works in the niche | `yt-viral` → `yt-package` | When at least two breakout titles share a formula, its shape goes into the prompt. The titles themselves go in as reference data and are never copied. | New |
+| 5 | Write the package | `yt-package`, `yt-script` | Proposes multiple titles and opening overlays, scores pairs via `title_score`, checks spoken hooks via `hook_score` / `pick_best_hook` (Explainer Studio & Visual Study), and retains the strongest non-duplicate pair. | Automatic |
+| 6 | Use what works in the niche | `yt-viral` → `yt-package` | When at least two breakout titles share a formula, its shape goes into the prompt. The titles themselves go in as reference data and are never copied. | Automatic |
 | 7 | Search text | `yt-seo` | Tests three searches against the title and first two sentences. Clips with unresolved publishing checks go to the Library for review. | Automatic |
-| 8 | On-screen hook | `yt-package`, `yt-shorts` | 2–4 words, different from the title, shown for the first 2.5 seconds. | Existed |
-| 9 | Schedule | — | Books the next free learned slot in Zernio. | Existed. Now uses learned times. |
-| 10 | Measure | — | Records 1-day and 7-day YouTube views, likes and comments. | Existed |
-| 11 | Audit | `yt-audit` | **Insights** tab: one fix, up to three things that work, and what not to change yet. | New |
+| 8 | On-screen hook | `yt-package`, `yt-shorts` | 2–4 words, different from the title, shown for the first 2.5 seconds inside the Shorts safe zone. | Automatic |
+| 9 | Schedule | — | Books the next free learned slot via Zernio, YouTube Direct API (with long-form custom thumbnail upload and deferred first comment), or Direct Browser. | Automatic |
+| 10 | Measure | — | Records 1-day and 7-day YouTube views, likes and comments. | Automatic |
+| 11 | Audit | `yt-audit` | **Insights** tab: one fix, up to three things that work, and what not to change yet. | Automatic |
 | 12 | Retention | `yt-retention` | Reads Zernio retention curves for confirmed campaign Shorts. Recurring opening or pacing problems inform the next run's highlight selection. | Requires YouTube Analytics access |
-| — | Hook scoring | `yt-script` | The 21 formulas drive steps 1 and 6. `hookscore.py` is not used: it is calibrated for 9–24-word spoken English hooks, and Autopilot cannot re-record a clip's opening. | Partial, by design |
-| — | Chapters | `yt-chapters` | Not applicable. Shorts do not show chapters. | N/A |
-| — | Comments | `yt-comment` | Not automated. The skill never posts replies, and identical automatic replies read as automated. | Phase 3, as drafts |
+| 13 | Hook scoring | `yt-script` | The 21 formulas drive steps 1 and 6, and `hook_score` / `pick_best_hook` rank candidate spoken hooks in Explainer Studio (`explainer_ai`, `explainer_study`). Clip Autopilot does not re-score source speech because it cannot re-record a clip's opening. | Automatic (Explainers) |
+| 14 | Chapters | `yt-chapters` | `build_chapters()` validates and formats `0:00` description chapters (3+ entries, >=10s each) for landscape/long-form explainer videos. Omitted on Shorts. | Automatic (Long Explainers) |
+| — | Comments | `yt-comment` | Explainer packaging generates a sanitized, non-bait `firstComment` posted on publish (or queued until scheduled Direct API videos go live). Reply automation remains out of scope without approval. | First comment only |
 
 ## Posting times (`desktop/src/main/timing.js`)
 

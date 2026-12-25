@@ -265,13 +265,32 @@ let loader;
 /** A real, textured object from the prop library (`study add <name>` first). Load it at the top of film.js: const mug = await prop('jug_01', { size: 4 }).
  *  It is centred on its middle, `size` is its longest side, and it returns a group you can move, turn and hide. */
 export async function prop(name, { size = 3, parent = scene } = {}) {
-  loader ??= new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader();
-  const { scene: model } = await loader.loadAsync(`props/${name}/${name}.gltf`);
+  if (!loader) {
+    const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+    loader = new GLTFLoader();
+    try {
+      const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
+      const draco = new DRACOLoader();
+      draco.setDecoderPath('vendor/three/addons/libs/draco/gltf/');
+      loader.setDRACOLoader(draco);
+    } catch {}
+    try {
+      const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
+      loader.setMeshoptDecoder(MeshoptDecoder);
+    } catch {}
+  }
+  let loaded;
+  try {
+    loaded = await loader.loadAsync(`props/${name}/${name}.glb`);
+  } catch {
+    loaded = await loader.loadAsync(`props/${name}/${name}.gltf`);
+  }
+  const { scene: model } = loaded;
   const bounds = new T.Box3().setFromObject(model), span = bounds.getSize(new T.Vector3());
   model.position.sub(bounds.getCenter(new T.Vector3()));
   const inner = group(null), outer = group(parent);
   inner.add(model);
-  inner.scale.setScalar(size / Math.max(span.x, span.y, span.z));
+  inner.scale.setScalar(size / Math.max(span.x, span.y, span.z, 1e-6));
   outer.add(inner);
   outer.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   return outer;

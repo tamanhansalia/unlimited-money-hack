@@ -45,7 +45,7 @@ async function setup(t, extras = {}) {
 
 function fakeDirectApis(t, { lockedPrivate = false, failFacebookFinish = false } = {}) {
   const log = {
-    ytInit: [], ytUploads: 0, ytPlaylists: [], ytComments: [], ytUpdates: [], ytDeletes: [],
+    ytInit: [], ytUploads: 0, ytThumbnails: [], ytPlaylists: [], ytComments: [], ytUpdates: [], ytDeletes: [],
     fbStarts: [], fbUploads: 0, fbFinishes: [], fbDeletes: []
   };
 
@@ -89,6 +89,11 @@ function fakeDirectApis(t, { lockedPrivate = false, failFacebookFinish = false }
         const lastInit = log.ytInit.at(-1);
         const privacy = lockedPrivate ? 'private' : lastInit.status.privacyStatus;
         return Response.json({ id: 'dQw4w9WgXcQ', status: { privacyStatus: privacy } });
+      }
+
+      if (url.pathname === '/upload/youtube/v3/thumbnails/set' && init.method === 'POST') {
+        log.ytThumbnails.push({ videoId: url.searchParams.get('videoId'), contentType: init.headers['Content-Type'] });
+        return Response.json({ items: [{ default: { url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg' } }] });
       }
 
       if (url.pathname === '/youtube/v3/playlistItems' && init.method === 'POST') {
@@ -1110,4 +1115,40 @@ test('A hidden page keeps drawing, and each frame runs once', async () => {
   window.cancelAnimationFrame(window.requestAnimationFrame(() => { dropped++; }));
   await new Promise(done => setTimeout(done, 90));
   assert.deepEqual([drawn, dropped], [1, 0]);
+});
+
+test('Direct API uploads custom thumbnails for long-form YouTube videos and defers firstComment until live', async t => {
+  const { root, open } = await setup(t);
+  const log = fakeDirectApis(t);
+  const thumbFile = path.join(root, 'clip_01_thumb.png');
+  await fs.writeFile(thumbFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
+
+  // Direct API: long-form upload attaches custom thumbnail and defers firstComment when scheduled
+  const creds = {
+    clientId: YT_CLIENT_ID, clientSecret: YT_CLIENT_SECRET,
+    refreshToken: YT_REFRESH_TOKEN, channelId: YT_CHANNEL_ID
+  };
+  const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+  const scheduled = await directApi.publishYoutube(creds, {
+    file: path.join(root, 'clip_01.mp4'),
+    thumbnailFile: thumbFile,
+    title: 'How Jet Engines Work',
+    description: 'Deep dive.',
+    firstComment: 'Which engine stage surprised you most?',
+    scheduleDate: futureIso
+  });
+  assert.equal(scheduled.status, 'scheduled');
+  assert.equal(log.ytThumbnails.length, 1);
+  assert.equal(log.ytThumbnails[0].videoId, 'dQw4w9WgXcQ');
+  assert.equal(log.ytComments.length, 0, 'scheduled private video must defer firstComment');
+  assert.equal(scheduled.commentPosted, false);
+
+  // Once live, postYoutubeFirstComment posts it cleanly
+  const posted = await directApi.postYoutubeFirstComment(creds, {
+    videoId: scheduled.videoId,
+    firstComment: 'Which engine stage surprised you most?'
+  });
+  assert.equal(posted, true);
+  assert.equal(log.ytComments.length, 1);
+  assert.equal(log.ytComments[0].snippet.topLevelComment.snippet.textOriginal, 'Which engine stage surprised you most?');
 });

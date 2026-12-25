@@ -375,11 +375,6 @@
       "hint": "Animated character acting inside the scene (full-body Stick Figure / expressive style mascot)"
     },
     {
-      "id": "orb-bot",
-      "label": "Studio Bot Mascot",
-      "hint": "Minimal expressive floating orb mascot with blinking eyes & voice equalizer"
-    },
-    {
       "id": "none",
       "label": "Pure Visuals (No Character)",
       "hint": "Full-bleed editorial motion graphics, diagrams & kinetic typography without a host"

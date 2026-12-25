@@ -108,7 +108,8 @@ export class Film {
   music(mood, at = 0) { this.score.push([at, mood]); }
   // Drops the music out, so that what follows hits harder.
   quiet(from, to) { this.silence.push([from, to]); }
-  place(from, to, name, volume = 1) { this.places.push([from, to, name, volume]); }
+  // Ambient sound bed for a span of film seconds, with matching spatial echo on effects.
+  ambience(from, to, name, volume = 1) { this.places.push([from, to, name, volume]); }
   // The frame shown before the video plays.
   cover(at) { this.coverAt = at; }
 
@@ -118,9 +119,16 @@ export class Film {
     return w;
   }
 
-  // A real location, photographed all around. People and props stand on its floor.
-  // turn (degrees) spins the location; eye and radius fit the photo to the scene's scale.
-  async place(name, { turn = 0, eye = 1.65, radius = 14, power = 1, dim = 1, floor = true, shadows = 9 } = {}) {
+  // Dual-mode helper:
+  // - k.place(from, to, 'storm', volume) schedules ambient sound & room reverb (as documented in GUIDE.md)
+  // - await k.place('urban_street_01', { turn, ... }) builds a photographed HDRI location world
+  async place(nameOrFrom, optionsOrTo = {}, placeName, volume = 1) {
+    if (typeof nameOrFrom === 'number') {
+      this.ambience(nameOrFrom, optionsOrTo, placeName, volume);
+      return this;
+    }
+    const name = nameOrFrom;
+    const { turn = 0, eye = 1.65, radius = 14, power = 1, dim = 1, floor = true, shadows = 9 } = optionsOrTo || {};
     const [texture, photo] = await Promise.all([assets.hdr(name), assets.placePhoto(name)]);
     const w = this.world(name);
     w.useHdr(texture, { photo: await photo.thumb(), turn, power });

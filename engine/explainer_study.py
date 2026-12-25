@@ -310,9 +310,14 @@ def _clean_story(raw, topic, length="quick"):
     if not low - 12 <= words <= high + 15:
         raise ValueError(f"The story has {words} words; it needs {low} to {high}.")
     text = lambda key, length: " ".join(str(raw.get(key) or "").split())[:length]
+    openings = list(dict.fromkeys(
+        explainer_ai.humanize_spoken_text(str(item or ""))
+        for item in (raw.get("openings") or [])
+        if str(item or "").strip()
+    ))[:5]
     return {
         "title": text("title", 90) or topic, "kicker": kicker, "look": study_look(raw.get("look")), "question": text("question", 200), "answer": text("answer", 300),
-        "object": text("object", 600), "who": text("who", 200), "stake": text("stake", 240), "secret": text("secret", 300), "music": raw.get("music") if raw.get("music") in MUSIC else "suspense", "musicEnd": raw.get("musicEnd") if raw.get("musicEnd") in ENDINGS else "same", "scenes": scenes, "words": words,
+        "object": text("object", 600), "who": text("who", 200), "stake": text("stake", 240), "secret": text("secret", 300), "openings": openings, "music": raw.get("music") if raw.get("music") in MUSIC else "suspense", "musicEnd": raw.get("musicEnd") if raw.get("musicEnd") in ENDINGS else "same", "scenes": scenes, "words": words,
         "facts": [{"claim": str(f.get("claim") or "")[:280], "source": str(f.get("source") or "")[:280]} for f in raw.get("facts") or [] if isinstance(f, dict) and str(f.get("claim") or "").strip()][:12],
     }
 
@@ -334,18 +339,20 @@ def listen(provider, story):
     score = grade(heard["score"], 1)
     pull = [grade(value, score) for value in (heard.get("pull") if isinstance(heard.get("pull"), list) else [])][:beats]
     return {"score": score, "stop": grade(heard.get("stop"), score), "pull": pull + [score] * (beats - len(pull)), "guessed": heard["guessed"] if heard.get("guessed") in range(1, beats) else 0,
-            "retold": str(heard.get("retold") or "")[:500], "lost": lost[:7],
-            "hard_words": [str(w)[:60] for w in heard.get("hard_words") or []][:10], "dull": [b for b in heard.get("dull") or [] if isinstance(b, int)][:7], "advice": str(heard.get("advice") or "")[:500]}
+            "retold": str(heard.get("retold") or "")[:500], "lost": lost[:beats],
+            "hard_words": [str(w)[:60] for w in heard.get("hard_words") or []][:10], "dull": [b for b in heard.get("dull") or [] if isinstance(b, int)][:beats], "advice": str(heard.get("advice") or "")[:500]}
 
 
 def _heard_well(heard):
-    """Followed from the first word to the last, and never wanted to leave."""
-    return heard["score"] >= 8 and heard["stop"] >= 8 and min(heard["pull"]) >= 7 and not heard["lost"] and len(heard["hard_words"]) <= 1
+    """Followed from the first word to the last, never wanted to leave, and didn't guess the ending early."""
+    guessed_early = 0 < heard.get("guessed", 0) < len(heard["pull"]) - 1
+    return heard["score"] >= 8 and heard["stop"] >= 8 and min(heard["pull"]) >= 7 and not heard["lost"] and not guessed_early and len(heard["hard_words"]) <= 1
 
 
 def _worth(heard):
+    guessed_early = 1 if 0 < heard.get("guessed", 0) < len(heard["pull"]) - 1 else 0
     return (heard["score"] + 0.6 * heard["stop"] + 0.6 * sum(heard["pull"]) / len(heard["pull"]) + 0.4 * min(heard["pull"])
-            - 1.5 * len(heard["lost"]) - 0.5 * len(heard["hard_words"]) - 0.5 * len(heard["dull"]))
+            - 1.5 * len(heard["lost"]) - 0.5 * len(heard["hard_words"]) - 0.5 * len(heard["dull"]) - 0.8 * guessed_early)
 
 
 LAST_CUT = """This is the last version, the one that gets recorded. Lay all your versions side by side and take the strongest telling of every beat. Bring back any fact that made it hurt more and got lost on the way, as long as it can be followed. Put the cause where it is seen before the hit, never as an explanation in the middle of the danger. Then read it aloud from the first word to the last, as one breathless story, and smooth every place where it stumbles or sounds like a list. """
@@ -408,11 +415,16 @@ def write_story(provider, topic, *, length="quick", category="tech", language="e
             writer = claude_agent.Crew(desk, provider, tools="WebSearch,WebFetch", allow=("WebSearch", "WebFetch"), schema=_story_schema(spec["beats"]), effort="high", on_event=progress)
             return _story_rounds(provider, topic, prompt, lambda text: writer.talk(text, timeout=1200)["data"], say, length)
     schema_hint = '\n\nReply with JSON only: {"who", "stake", "secret", "openings": [5 first lines], "question", "answer", "object", "title", "kicker", "look", "music", "musicEnd", "scenes": [{"narration", "headline", "subhead", "visual", "hear"}], "facts": [{"claim", "source"}]}'
-    last = {"text": ""}
+    history = []
 
-    def ask(text):  # these tools have no memory, so every round carries the story so far
-        answer = clip_ai.ask(provider, (text if text == prompt else f"{prompt}\n\nYOUR STORY SO FAR\n{last['text']}\n\n{text}") + schema_hint, timeout=600, effort="high")
-        last["text"] = json.dumps(answer, ensure_ascii=False)
+    def ask(text):  # stateless CLIs have no memory, so carry recent drafts so LAST_CUT can compare versions
+        if text == prompt:
+            full = text + schema_hint
+        else:
+            prior = "\n\n".join(f"--- Draft {idx + 1} ---\n{draft}" for idx, draft in enumerate(history[-3:]))
+            full = f"{prompt}\n\nYOUR STORY SO FAR\n{prior}\n\n{text}{schema_hint}"
+        answer = clip_ai.ask(provider, full, timeout=600, effort="high")
+        history.append(json.dumps(answer, ensure_ascii=False))
         return answer
     return _story_rounds(provider, topic, prompt, ask, say, length)
 
@@ -435,7 +447,8 @@ def _story_rounds(provider, topic, prompt, ask, say, length="quick"):
         try:
             say("A first-time listener hears it")
             heard = listen(provider, story)
-        except Exception:
+        except Exception as err:
+            say(f"Listener unavailable ({err}); keeping draft")
             return best or {**story, "heard": None}
         story["heard"] = heard
         if best is None or _worth(heard) > _worth(best["heard"]):
@@ -454,12 +467,13 @@ def generate_study_storyboard(provider, topic, *, length="quick", category="tech
     clean_topic = " ".join(str(topic or "").split())[:200]
     cat = explainer_ai.CATEGORIES.get(category, explainer_ai.CATEGORIES["tech"])
     story = write_story(provider, clean_topic, length=length, category=cat["id"], language=language, notes=notes, source_url=source_url, research_context=research_context, say=say)
-    hook = skills.pick_best_hook([story["scenes"][0]["narration"]])
+    hook_pool = [story["scenes"][0]["narration"], *(story.get("openings") or [])]
+    hook = skills.pick_best_hook(hook_pool)
     given = (research_context or {}).get("sources") if isinstance(research_context, dict) else None
     sources = [url for f in story["facts"] for url in re.findall(r"https?://[^\s;,<>\"']+", f["source"])] + [s if isinstance(s, str) else s.get("url", "") for s in given or [] if s]
     return {
         "topic": clean_topic, "workingTitle": story["title"], "category": cat["id"], "niche": niche or cat["niche"], "format": length, "style": STYLE, "theme": STYLE, "renderMode": "study",
-        "studyLook": story["look"], "studyKicker": story["kicker"], "studyObject": story["object"], "studyQuestion": story["question"], "studyAnswer": story["answer"], "studyWho": story["who"], "studyStake": story["stake"], "studySecret": story["secret"], "studyMusic": story["music"], "studyMusicEnd": story["musicEnd"], "listener": story.get("heard"),
+        "studyLook": story["look"], "studyKicker": story["kicker"], "studyObject": story["object"], "studyQuestion": story["question"], "studyAnswer": story["answer"], "studyWho": story["who"], "studyStake": story["stake"], "studySecret": story["secret"], "studyOpenings": story.get("openings") or [], "studyMusic": story["music"], "studyMusicEnd": story["musicEnd"], "listener": story.get("heard"),
         "presenter": "none", "soundDesign": sound_design, "language": "hi" if language == "hi" else "en", "voiceId": explainer_tts.normalize_voice_id(voice_id, language),
         "hookScore": hook["winner"], "hookCandidates": hook["ranked"][:5], "topicAlignment": explainer_ai.verify_topic_alignment(clean_topic, story["scenes"]),
         "estimatedDurationSec": round(story["words"] / 3.3, 1), "wordCount": story["words"], "scenes": story["scenes"], "facts": story["facts"],
@@ -472,9 +486,15 @@ def record(storyboard, project_dir, **options):
     saved = Path(project_dir) / "assets" / "voiceover_timing.json"
     if saved.is_file():
         old = json.loads(saved.read_text(encoding="utf-8"))
-        if old.get("voiceId") == storyboard["voiceId"] and Path(old["audioFile"]).is_file() and [s["narration"] for s in old["scenes"]] == [s["narration"] for s in storyboard["scenes"]]:
+        same_voice = old.get("voiceId") == storyboard["voiceId"] and Path(old["audioFile"]).is_file()
+        same_lines = [s["narration"] for s in old["scenes"]] == [s["narration"] for s in storyboard["scenes"]]
+        same_sound = ("soundDesign" not in old) or (options.get("sound_design") is None) or (old.get("soundDesign") == options.get("sound_design"))
+        same_lang = ("language" not in old) or (old.get("language") == storyboard.get("language"))
+        same_rate = ("speechRate" not in old) or (options.get("speech_rate") is None) or (old.get("speechRate") == options.get("speech_rate"))
+        if same_voice and same_lines and same_sound and same_lang and same_rate:
             return {**old, "scenes": [{**heard, **scene} for heard, scene in zip(old["scenes"], storyboard["scenes"])]}
-    return explainer_tts.synthesize_storyboard_audio(storyboard["scenes"], Path(project_dir) / "assets", voice_id=storyboard["voiceId"], language=storyboard["language"], **options)
+    # Visual Study mixes its real film_sound track in place_sounds(), so skip building the unused procedural sfx_bed.
+    return explainer_tts.synthesize_storyboard_audio(storyboard["scenes"], Path(project_dir) / "assets", voice_id=storyboard["voiceId"], language=storyboard["language"], skip_sfx_bed=True, **options)
 
 
 # ---- stage and tools ---------------------------------------------------------------------
@@ -494,7 +514,16 @@ def prepare_stage(project_dir, storyboard, timing, captions="kinetic"):
     shutil.copy2(STUDIES_TPL / "stage.js", stage / "stage.js")
     loaders = stage / "vendor" / "three" / "addons" / "loaders"
     loaders.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(explainer_anim_skills.KIT_DIR / "node_modules/three/examples/jsm/loaders/GLTFLoader.js", loaders / "GLTFLoader.js")
+    kit_jsm = explainer_anim_skills.KIT_DIR / "node_modules/three/examples/jsm"
+    shutil.copy2(kit_jsm / "loaders/GLTFLoader.js", loaders / "GLTFLoader.js")
+    if (kit_jsm / "loaders/DRACOLoader.js").is_file():
+        shutil.copy2(kit_jsm / "loaders/DRACOLoader.js", loaders / "DRACOLoader.js")
+    libs_dst = stage / "vendor" / "three" / "addons" / "libs"
+    if (kit_jsm / "libs/draco/gltf").is_dir():
+        shutil.copytree(kit_jsm / "libs/draco/gltf", libs_dst / "draco/gltf", dirs_exist_ok=True)
+    if (kit_jsm / "libs/meshopt_decoder.module.js").is_file():
+        libs_dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(kit_jsm / "libs/meshopt_decoder.module.js", libs_dst / "meshopt_decoder.module.js")
     reference = stage / "reference"
     shutil.copytree(STUDIES_TPL / "reference", reference, dirs_exist_ok=True)
     for name in ("night-sight.js", "pixel-runs.js"):
@@ -575,7 +604,10 @@ def add_prop(stage, name):
     cache = Path.home() / ".cache/2pixelhack/film/props" / name
     if not cache.is_dir():
         raise RuntimeError(f"Could not fetch {name}.")
-    shutil.copytree(cache, Path(stage) / "props" / name, dirs_exist_ok=True)
+    target = Path(stage) / "props" / name
+    shutil.copytree(cache, target, dirs_exist_ok=True)
+    if (target / f"{name}.glb").is_file():
+        return f"props/{name}/{name}.glb"
     return f"props/{name}/{name}.gltf"
 
 
@@ -696,8 +728,9 @@ class _Director(claude_agent.Crew):
 
     def __init__(self, stage, provider="claude", say=print, patience=2700):
         self.patience = patience
+        cap = int(os.environ.get("STUDY_MAX_TURNS") or 60)
         super().__init__(stage, provider, allow=("Bash(study *)",), bin_dir=_study_command(Path(stage).parent / "bin", stage), on_event=_watch(say),
-                         effort="high")
+                         effort="high", max_turns=cap)
 
     def talk(self, text, timeout=0):
         return super().talk(text, timeout=timeout or self.patience)
@@ -736,7 +769,7 @@ def criticise(stage, provider="claude", say=print):
     return review
 
 
-def direct_study_stage(provider, project_dir, storyboard, timing, *, captions="kinetic", quality="looks", sound_design="studio", say=print):
+def direct_study_stage(provider, project_dir, storyboard, timing, *, captions="kinetic", quality="looks", sound_design="studio", music_path="", say=print):
     """Have the study animated, reviewed and its sound placed. Returns (stage folder, what happened)."""
     project_dir = Path(project_dir)
     stage = prepare_stage(project_dir, storyboard, timing, captions)
@@ -750,7 +783,7 @@ def direct_study_stage(provider, project_dir, storyboard, timing, *, captions="k
                 say("Picking up where it stopped")
                 director.talk(CONTINUE)
             else:
-                director.save(started=False, reviews=[])
+                director.save(started=False, directed=False, reviews=[], provider=provider)
                 say("The director reads the story")
                 director.talk(DIRECT)
             if not (stage / "film.js").is_file():
@@ -774,12 +807,13 @@ def direct_study_stage(provider, project_dir, storyboard, timing, *, captions="k
                 director.save(reviews=reviews)
                 if not review.get("open"):
                     break
-            say(f"Fixing {len(review['problems'])} points from the viewer")
-            director.talk(FIX.format(score=review["score"], verdict=review["verdict"], seen=review["seen"], problems="\n".join(f"- Beat {p['beat']}: {p['problem']} Fix: {p['fix']}" for p in review["problems"])))
+            top_problems = review["problems"][:6]
+            say(f"Fixing {len(top_problems)} highest-impact points from the viewer")
+            director.talk(FIX.format(score=review["score"], verdict=review["verdict"], seen=review["seen"], problems="\n".join(f"- Beat {p['beat']}: {p['problem']} Fix: {p['fix']}" for p in top_problems)))
             review.pop("open", None)
             director.save(reviews=reviews)
             report = _checked(stage, director.talk, say=say)
-    place_sounds(project_dir, timing, report["sounds"], sound_design, storyboard.get("studyMusic") or "", ambience=report["ambience"], music_end=storyboard.get("studyMusicEnd") or "")
+    place_sounds(project_dir, timing, report["sounds"], sound_design, storyboard.get("studyMusic") or "", ambience=report["ambience"], music_end=storyboard.get("studyMusicEnd") or "", music_path=music_path)
     model = {"antigravity": claude_agent.ANTIGRAVITY_MODEL, "claude": claude_agent.MODEL}.get(provider, provider)
     return stage, {"model": model, "look": study_look(storyboard.get("studyLook")), "cover": _cover(report), "notes": report["problems"], "motion": report["motion"], "sounds": len(report["sounds"]), "places": list(dict.fromkeys(a[2] for a in report["ambience"])), "listener": storyboard.get("listener"),
                    "reviews": crew.get("reviews") or [], "cost": crew.get("cost", 0), "turns": crew.get("turns", 0), "word": crew.get("word", "")}
@@ -842,33 +876,33 @@ def _cue(sound):
     return {"at": sound[0], "name": sound[1], "gain": number(2, 1), "pan": number(3, 0)}
 
 
-def place_sounds(project_dir, timing, sounds, sound_design="studio", music="", *, ambience=(), music_end=""):
+def place_sounds(project_dir, timing, sounds, sound_design="studio", music="", *, ambience=(), music_end="", music_path=""):
     """Mix the voice again, now with the places, the director's effects on the moments they belong to, and the story's music."""
     raw = Path(project_dir) / "assets" / "voice_parts" / "master_raw.wav"
     paced = raw.with_name("master_paced.wav")
     raw = paced if timing.get("tempoApplied", 1) != 1 and paced.is_file() else raw
-    if sound_design == "voice-only" or not sounds or not raw.is_file():
+    moods = film_sound.library()["music"]
+    has_custom_music = bool(music_path) and Path(music_path).is_file()
+    has_mood = sound_design == "studio" and music in moods
+    if sound_design == "voice-only" or not raw.is_file() or not (sounds or ambience or has_mood or has_custom_music):
         return []
     seconds = float(timing["totalDurationSec"])
-    cues = [_cue(s) for s in sounds]
-    moods = film_sound.library()["music"]
-    if sound_design == "studio" and music in moods:
-        # The music grows until the turn in the beat before the last, and leaves the room for a moment right before it.
-        turn = float(timing["scenes"][-2]["startSec"])
-        plan = [(0, music)] + ([(turn, music_end)] if music_end in moods and music_end != music and turn > 1 else [])
-        mixed = raw.with_name("mixed.wav")
-        placed = film_sound.mix(raw, mixed, duration=seconds, music=plan, quiet=[(turn - 0.45, turn + 0.05)] if turn > 1 else [], peak=turn, places=ambience, cues=cues)["effects"]
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mixed), "-ar", "44100", "-ac", "2", "-b:a", "192k", str(timing["audioFile"])], capture_output=True, text=True, check=True)
-        return placed
-    track, placed = film_sound.effects(cues, int(seconds * film_sound.RATE), ambience)
-    track = track + film_sound.ambience(ambience, len(track))
-    if sound_design == "studio":  # the quiet pulse under the first studies
-        bed = film_sound.read_audio(explainer_sfx.build_high_velocity_sfx([], seconds, raw.with_name("bed.wav")), 2)[: len(track)] * 0.88
-        track[: len(bed)] += bed
-    effects = raw.with_name("effects.wav")
-    film_sound.sf.write(str(effects), track, film_sound.RATE)
-    explainer_tts.mix_voiceover(raw, effects, Path(timing["audioFile"]), effects_gain=1.12)
-    return placed
+    cues = [_cue(s) for s in (sounds or [])]
+    scenes = timing.get("scenes") or []
+    turn = float(scenes[-2]["startSec"]) if len(scenes) >= 2 and scenes[-2].get("startSec") is not None else 0.0
+    plan = ([(0, music)] + ([(turn, music_end)] if music_end in moods and music_end != music and turn > 1 else [])) if has_mood else []
+    quiet = [(turn - 0.45, turn + 0.05)] if (has_mood or has_custom_music) and turn > 1 else []
+    peak = turn if (has_mood or has_custom_music) and turn > 1 else None
+    mixed = raw.with_name("mixed.wav")
+    res = film_sound.mix(
+        raw, mixed, duration=seconds, music=plan, quiet=quiet, peak=peak,
+        places=ambience, cues=cues, sound_design=sound_design,
+        music_path=music_path if has_custom_music else "",
+    )
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mixed), "-ar", "44100", "-ac", "2", "-b:a", "192k", str(timing["audioFile"])], capture_output=True, text=True, check=True)
+    if has_mood or has_custom_music:
+        return res["effects"]
+    return sorted([*res["effects"], *res["skipped"]], key=lambda item: float(item.get("at") or 0.0))
 
 
 # ---- command line ------------------------------------------------------------------------

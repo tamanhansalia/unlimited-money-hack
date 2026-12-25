@@ -5,6 +5,7 @@
 const fs = require('node:fs/promises');
 const { openAsBlob } = require('node:fs');
 const http = require('node:http');
+const path = require('node:path');
 const { createHash, randomBytes } = require('node:crypto');
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -222,7 +223,7 @@ async function verifyYoutube(ytCreds) {
 
 async function publishYoutube(ytCreds, {
   file, title, description, tags = [], categoryId = '', language = '',
-  playlistId = '', firstComment = '', scheduleDate = null
+  playlistId = '', firstComment = '', scheduleDate = null, thumbnailFile = ''
 }) {
   const accessToken = await refreshYoutubeAccessToken(ytCreds);
   const secrets = [ytCreds.clientSecret, ytCreds.refreshToken, accessToken];
@@ -291,8 +292,30 @@ async function publishYoutube(ytCreds, {
     }
   }
 
-  // Step 4 (optional): Post clip-specific first comment (only works once public; YouTube rejects comments on private scheduled videos).
+  // Step 4 (optional): Upload custom 16:9 thumbnail when supplied (soft-fail so the video is never orphaned).
+  let thumbnailError = '';
+  if (thumbnailFile) {
+    try {
+      const thumbStat = await fs.stat(thumbnailFile);
+      if (thumbStat.isFile() && thumbStat.size > 0 && thumbStat.size <= 2 * 1024 * 1024) {
+        const ext = path.extname(String(thumbnailFile)).toLowerCase();
+        const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+        const thumbBlob = await openAsBlob(thumbnailFile, { type: mime });
+        await jsonFetch(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(videoId)}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': mime },
+          body: thumbBlob,
+          secrets
+        });
+      }
+    } catch (err) {
+      thumbnailError = err.message;
+    }
+  }
+
+  // Step 5 (optional): Post clip-specific first comment (only works once public; YouTube rejects comments on private scheduled videos).
   let commentError = '';
+  let commentPosted = false;
   if (firstComment && !scheduleDate) {
     try {
       await jsonFetch(`${YT_API}/commentThreads?part=snippet`, {
@@ -303,6 +326,7 @@ async function publishYoutube(ytCreds, {
         }),
         secrets
       });
+      commentPosted = true;
     } catch (err) {
       commentError = err.message;
     }
@@ -317,9 +341,28 @@ async function publishYoutube(ytCreds, {
     scheduleDate: scheduleDate ? new Date(scheduleDate).toISOString() : null,
     url: `https://youtube.com/shorts/${videoId}`,
     lockedPrivate,
+    commentPosted,
     ...(playlistError && { playlistError }),
+    ...(thumbnailError && { thumbnailError }),
     ...(commentError && { commentError })
   };
+}
+
+async function postYoutubeFirstComment(ytCreds, { videoId, firstComment }) {
+  if (!YT_VIDEO_ID.test(videoId || '')) throw new Error('Invalid YouTube video ID.');
+  const text = String(firstComment || '').trim().slice(0, 500);
+  if (!text) return false;
+  const accessToken = await refreshYoutubeAccessToken(ytCreds);
+  const secrets = [ytCreds.clientSecret, ytCreds.refreshToken, accessToken];
+  await jsonFetch(`${YT_API}/commentThreads?part=snippet`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      snippet: { videoId, topLevelComment: { snippet: { textOriginal: text } } }
+    }),
+    secrets
+  });
+  return true;
 }
 
 async function rescheduleYoutube(ytCreds, { videoId, scheduleDate = null, publishNow = false }) {
@@ -573,6 +616,7 @@ module.exports = {
   refreshYoutubeAccessToken,
   verifyYoutube,
   publishYoutube,
+  postYoutubeFirstComment,
   rescheduleYoutube,
   cancelYoutube,
   readYoutubeVideoPerformance,

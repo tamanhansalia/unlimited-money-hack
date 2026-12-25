@@ -229,11 +229,17 @@ def _bed(key):
     return (x * db(gain)).astype(np.float32)
 
 
-def _loop(key, length, skip=0.0):
-    """Repeat a track to `length` samples with crossfaded joins."""
-    track = _bed(key)[int(skip * RATE):]
+def _loop_array(track, length):
+    """Repeat an already-loaded stereo array to `length` samples with crossfaded joins."""
+    track = np.asarray(track, dtype=np.float32)
+    if track.ndim == 1:
+        track = np.repeat(track[:, None], 2, axis=1)
+    if not len(track):
+        return np.zeros((length, 2), dtype=np.float32)
     fade = min(int(1.5 * RATE), len(track) // 4)
     out = np.zeros((length, 2), dtype=np.float32)
+    if fade <= 1:
+        return np.tile(track, (int(np.ceil(length / len(track))), 1))[:length]
     ramp = np.sqrt(np.linspace(0, 1, fade, dtype=np.float32))[:, None]
     at = 0
     while at < length:
@@ -245,6 +251,11 @@ def _loop(key, length, skip=0.0):
         out[at:end] += part[: end - at]
         at += len(part) - fade
     return out
+
+
+def _loop(key, length, skip=0.0):
+    """Repeat a track to `length` samples with crossfaded joins."""
+    return _loop_array(_bed(key)[int(skip * RATE):], length)
 
 
 def _silence(track, quiet, floor=0.0):
@@ -568,7 +579,15 @@ def mix(voice_path, out_path, *, duration, cues=(), music=(), quiet=(), places=(
     if own or (sound_design == "studio" and music):
         if own:
             tune = read_audio(music_path, 2)
-            bed = np.tile(tune, (int(np.ceil(length / len(tune))), 1))[:length] if len(tune) else np.zeros((length, 2), dtype=np.float32)
+            bed = _loop_array(tune, length) if len(tune) else np.zeros((length, 2), dtype=np.float32)
+            if len(bed):
+                rise = min(len(bed), int(0.45 * RATE))
+                bed[:rise] *= np.linspace(0, 1, rise, dtype=np.float32)[:, None]
+                if peak and peak > 6:
+                    bed = _grow(bed, float(peak))
+                _silence(bed, quiet)
+                fade = min(len(bed), int(0.55 * RATE))
+                bed[len(bed) - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
         else:
             bed = score(music, length, quiet, peak)
         level = loudness(bed)

@@ -140,6 +140,15 @@ function drawCover(ctx, source, sw, sh, dw, dh) {
   ctx.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, dw, dh);
 }
 
+function drawContain(ctx, source, sw, sh, dw, dh) {
+  ctx.fillStyle = '#0b0e14';
+  ctx.fillRect(0, 0, dw, dh);
+  const scale = Math.min(dw / sw, dh / sh);
+  const w = sw * scale;
+  const h = sh * scale;
+  ctx.drawImage(source, 0, 0, sw, sh, (dw - w) / 2, (dh - h) / 2, w, h);
+}
+
 /** Resolves once `video` shows a decoded frame near the start; rejects on decode error or after the timeout. */
 function frameAt(video, url) {
   return new Promise((resolve, reject) => {
@@ -161,14 +170,18 @@ function frameAt(video, url) {
   });
 }
 
-async function encodePicture(source, width, height) {
+async function encodePicture(source, width, height, { containLandscape = false } = {}) {
   if (!width || !height) throw new Error('The clip has no picture.');
   const canvas = document.createElement('canvas');
   canvas.width = POSTER_W;
   canvas.height = POSTER_H;
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.imageSmoothingQuality = 'high';
-  drawCover(ctx, source, width, height, POSTER_W, POSTER_H);
+  if (containLandscape && width > height * 1.15) {
+    drawContain(ctx, source, width, height, POSTER_W, POSTER_H);
+  } else {
+    drawCover(ctx, source, width, height, POSTER_W, POSTER_H);
+  }
 
   const blob = await withTimeout(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY)),
     CAPTURE_TIMEOUT, 'The poster could not be encoded in time.');
@@ -184,7 +197,7 @@ async function coverOf(clip) {
   cover.src = clip.thumbnailUrl;
   try {
     await withTimeout(cover.decode(), CAPTURE_TIMEOUT, 'The cover could not be loaded in time.');
-    return await encodePicture(cover, cover.naturalWidth, cover.naturalHeight);
+    return await encodePicture(cover, cover.naturalWidth, cover.naturalHeight, { containLandscape: true });
   } catch { return null; }
 }
 

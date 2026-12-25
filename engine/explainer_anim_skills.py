@@ -188,8 +188,8 @@ def snap_skill_shot(work_dir, times, out_dir, *, width=1080, height=1920):
     return Path(out_dir)
 
 
-def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_v=504, kinetic=True):
-    """Generate crisp bold viral 2-3 word ASS captions synced to exact Whisper millisecond timestamps."""
+def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_v=520, kinetic=True):
+    """Generate crisp bold viral 2-3 word ASS captions synced to exact Whisper millisecond timestamps (Shorts safe-zone aware)."""
     out_ass = Path(out_ass)
     out_ass.parent.mkdir(parents=True, exist_ok=True)
 
@@ -219,6 +219,10 @@ def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_
     if cur:
         chunks.append(cur)
 
+    font_name = "Arial Black" if kinetic else "Helvetica Neue"
+    font_size = 58 if kinetic else 50
+    outline_w = 6 if kinetic else 4
+    shadow_w = 3 if kinetic else 2
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -227,7 +231,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Viral,Arial Black,62,&H00FFFFFF,&H0047E0FF,&H00090B10,&H80000000,-1,0,0,0,100,100,1,0,1,6,3,2,64,64,{margin_v},1
+Style: Viral,{font_name},{font_size},&H00FFFFFF,&H0047E0FF,&H00090B10,&H80000000,-1,0,0,0,100,100,1,0,1,{outline_w},{shadow_w},2,64,168,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -237,7 +241,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         g_start = float(group[0]["start"])
         next_start = float(chunks[ci + 1][0]["start"]) if ci + 1 < len(chunks) else float(group[-1]["end"]) + 0.35
         g_end = min(next_start, float(group[-1]["end"]) + 0.14)
-        # Emit word-by-word highlight events so active spoken word turns bright electric gold!
         for wi, w in enumerate(group):
             w_s = float(w["start"])
             w_e = float(group[wi + 1]["start"]) if wi + 1 < len(group) else g_end
@@ -245,7 +248,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 w_e = w_s + 0.08
             parts = []
             for j, item in enumerate(group):
-                tok = str(item.get("word") or "").upper().replace("{", "").replace("}", "")
+                raw_tok = str(item.get("word") or "").replace("{", "").replace("}", "")
+                tok = raw_tok.upper() if kinetic else raw_tok
                 if kinetic and j == wi:
                     parts.append(r"{\c&H0047E0FF&}" + tok + r"{\c&H00FFFFFF&}")
                 else:
@@ -289,7 +293,8 @@ def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir
         "-map", "0:v:0", "-map", "1:a:0",
         *vf_args,
         "-c:v", "libx264", "-preset", "medium", "-crf", str(int(crf)), "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
+        "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", "-shortest",
         str(out_mp4),
     ], check=True)
     return out_mp4
@@ -482,7 +487,7 @@ def render_storyboard_with_skills(project_dir, storyboard, timing, out_mp4, *, c
             if src_png.is_file():
                 subprocess.run([
                     "ffmpeg", "-y", "-v", "error", "-i", str(src_png),
-                    "-vf", "crop=1080:608:0:360,scale=1280:720:flags=lanczos",
+                    "-vf", "scale=720:1280:flags=lanczos",
                     str(thumb_png),
                 ], check=True)
 
