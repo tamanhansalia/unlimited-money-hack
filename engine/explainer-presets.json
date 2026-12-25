@@ -1,4 +1,5 @@
 {
+  "studioProjects": ["gears", "moon-phases", "pixel-runs"],
   "categories": [
     {
       "id": "tech",
@@ -6,7 +7,8 @@
       "hint": "Developer tools, systems architecture, code explainers, product breakdowns",
       "defaultStyle": "fireship-tech",
       "defaultTheme": "fireship-tech",
-      "niche": "Tech and software engineering explainers"
+      "niche": "Tech and software engineering explainers",
+      "channels": ["zackdfilms", "Mrwhosetheboss", "Fireship", "BranchEducation", "LinusTechTips", "JerryRigEverything", "cleoabram", "mkbhd"]
     },
     {
       "id": "ai",
@@ -14,7 +16,8 @@
       "hint": "LLMs, AI agents, benchmarks, workflows, model comparisons",
       "defaultStyle": "stick-figure",
       "defaultTheme": "stick-figure",
-      "niche": "AI and machine learning explainers"
+      "niche": "AI and machine learning explainers",
+      "channels": ["Fireship", "cleoabram", "Mrwhosetheboss", "zackdfilms", "LinusTechTips", "veritasium", "ColdFusion", "UnboxTherapy"]
     },
     {
       "id": "finance",
@@ -22,7 +25,8 @@
       "hint": "Personal finance, macroeconomics, company teardowns, compounding math",
       "defaultStyle": "vox-collage",
       "defaultTheme": "vox-collage",
-      "niche": "Finance, investing and economics explainers"
+      "niche": "Finance, investing and economics explainers",
+      "channels": ["HowMoneyWorks", "MarkTilbury", "humphrey", "zackdfilms", "CNBCMakeIt", "businessinsider", "RealLifeLore", "nischa"]
     },
     {
       "id": "explainer",
@@ -30,7 +34,8 @@
       "hint": "Science, business strategy, history, how things work",
       "defaultStyle": "stick-figure",
       "defaultTheme": "stick-figure",
-      "niche": "Visual educational explainers"
+      "niche": "Visual educational explainers",
+      "channels": ["zackdfilms", "WhatIfScienceShow", "kurzgesagt", "veritasium", "cleoabram", "TheActionLab", "AsapSCIENCE", "RealLifeLore", "TheInfographicsShow", "SciShow"]
     }
   ],
   "formats": {
@@ -52,7 +57,7 @@
     "quick": {
       "id": "quick",
       "label": "Quick · 9:16",
-      "hint": "Vertical 1080×1920 · 18–32s · 4–5 ultra-snappy scenes",
+      "hint": "Vertical 1080×1920 · 18–32s · 4–7 scenes",
       "width": 1080,
       "height": 1920,
       "fps": 30,
@@ -60,7 +65,7 @@
       "maxSeconds": 34,
       "maxWords": 88,
       "minScenes": 4,
-      "maxScenes": 5,
+      "maxScenes": 7,
       "wordsPerScene": [10, 17],
       "speechRate": "+7%"
     },
@@ -81,6 +86,31 @@
     }
   },
   "styles": [
+    {
+      "id": "visual-study",
+      "label": "Visual Study",
+      "reference": "Like “Night Sight” and “12 Pixels”",
+      "hint": "A gripping story in 30 seconds or a minute: something at stake from the first line, the answer at the very end. The AI director checks its own pictures.",
+      "mode": "dark",
+      "bg": "#0B1130",
+      "bgAlt": "#FAF5E5",
+      "surface": "#16204A",
+      "surfaceAlt": "#202D5E",
+      "border": "rgba(134, 235, 255, 0.28)",
+      "text": "#FFFFFF",
+      "muted": "#C8D5F0",
+      "accent": "#86EBFF",
+      "accentText": "#050912",
+      "accentSoft": "rgba(134, 235, 255, 0.18)",
+      "secondary": "#FFAF5A",
+      "tertiary": "#1559EE",
+      "good": "#047358",
+      "warn": "#FF681F",
+      "bad": "#EF4444",
+      "displayFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
     {
       "id": "editorial-reel",
       "label": "Editorial Story Reel",
@@ -110,7 +140,7 @@
       "id": "zach-3d",
       "label": "3D What-If (Zack D. / Afterhour)",
       "reference": "Zack D. Films · Afterhour Theory · Three.js 3D",
-      "hint": "Real Three.js 3D WebGL scenes with cartoon characters, PBR lighting, slow-motion impacts, glowing sparks, red force ripples & clean 1-3 word captions",
+      "hint": "Fast 3D objects, bold type and diagrams for vertical shorts. Use Director for custom mechanisms.",
       "mode": "dark",
       "bg": "#2B78D6",
       "bgAlt": "#0B1020",
@@ -307,7 +337,26 @@
       "monoFont": "JetBrains Mono"
     }
   ],
+  "film": {
+    "id": "film-3d",
+    "label": "3D Film",
+    "reference": "Zack D. Films · Afterhour",
+    "hint": "Realistic people and places. An AI director builds every shot, looks at the pictures and fixes the weak ones.",
+    "time": "Expect about an hour.",
+    "mode": "dark",
+    "bg": "#0A1B33",
+    "surface": "#12294D",
+    "accent": "#2F8CFF",
+    "secondary": "#7CC4FF",
+    "tertiary": "#FFC94A",
+    "text": "#FFFFFF"
+  },
   "renderModes": [
+    {
+      "id": "study",
+      "label": "Visual Study",
+      "hint": "A gripping story in 30 seconds or a minute: something at stake from the first line, the answer at the very end. The AI director checks its own pictures."
+    },
     {
       "id": "fast",
       "label": "Style Engine (Fast & Reliable)",
@@ -354,6 +403,30 @@
     }
   ],
   "themes": {
+    "visual-study": {
+      "id": "visual-study",
+      "label": "Visual Study",
+      "hint": "A gripping story in 30 seconds or a minute: something at stake from the first line, the answer at the very end. The AI director checks its own pictures.",
+      "mode": "dark",
+      "bg": "#0B1130",
+      "bgAlt": "#FAF5E5",
+      "surface": "#16204A",
+      "surfaceAlt": "#202D5E",
+      "border": "rgba(134, 235, 255, 0.28)",
+      "text": "#FFFFFF",
+      "muted": "#C8D5F0",
+      "accent": "#86EBFF",
+      "accentText": "#050912",
+      "accentSoft": "rgba(134, 235, 255, 0.18)",
+      "secondary": "#FFAF5A",
+      "tertiary": "#1559EE",
+      "good": "#047358",
+      "warn": "#FF681F",
+      "bad": "#EF4444",
+      "displayFont": "Inter",
+      "bodyFont": "Inter",
+      "monoFont": "JetBrains Mono"
+    },
     "editorial-reel": {
       "id": "editorial-reel",
       "label": "Editorial Story Reel",
@@ -381,7 +454,7 @@
     "zach-3d": {
       "id": "zach-3d",
       "label": "3D What-If (Zack D. / Afterhour)",
-      "hint": "Real Three.js 3D cartoon characters, PBR lighting, slow-motion impacts & red force ripples",
+      "hint": "Fast 3D objects, bold type and diagrams for vertical shorts. Use Director for custom mechanisms.",
       "mode": "dark",
       "bg": "#2B78D6",
       "bgAlt": "#0B1020",
@@ -573,37 +646,26 @@
   },
   "voices": [
     {
-      "id": "kokoro:blend:liora",
+      "id": "kokoro:af_heart",
       "engine": "kokoro",
-      "kokoroVoice": "blend:liora",
+      "kokoroVoice": "af_heart",
       "kokoroLang": "en-us",
-      "label": "Liora · Grok-Style Warm Expressive Female (Local Neural)",
+      "label": "Heart · Warm Editorial Female (Local Neural)",
       "edgeVoice": "en-US-AvaMultilingualNeural",
-      "fallbackEdgeVoice": "en-US-EmmaMultilingualNeural",
+      "fallbackEdgeVoice": "en-US-JennyNeural",
       "language": "en",
       "sayVoice": "Samantha"
     },
     {
-      "id": "kokoro:blend:eve",
-      "engine": "kokoro",
-      "kokoroVoice": "blend:eve",
-      "kokoroLang": "en-gb",
-      "label": "Eve · Grok-Style Velvety British-Warm Female (Local Neural)",
-      "edgeVoice": "en-GB-SoniaNeural",
-      "fallbackEdgeVoice": "en-US-AvaMultilingualNeural",
-      "language": "en",
-      "sayVoice": "Samantha"
-    },
-    {
-      "id": "kokoro:blend:nova",
-      "engine": "kokoro",
-      "kokoroVoice": "blend:nova",
+      "id": "caramel:male",
+      "engine": "caramel",
+      "kokoroVoice": "am_michael",
       "kokoroLang": "en-us",
-      "label": "Nova · Sharp Charismatic Storyteller Female (Local Neural)",
-      "edgeVoice": "en-US-EmmaMultilingualNeural",
-      "fallbackEdgeVoice": "en-US-AvaMultilingualNeural",
+      "label": "Caramel · Natural Storyteller Male (Studio)",
+      "edgeVoice": "en-US-AndrewMultilingualNeural",
+      "fallbackEdgeVoice": "en-US-GuyNeural",
       "language": "en",
-      "sayVoice": "Samantha"
+      "sayVoice": "Daniel"
     },
     {
       "id": "voicestudio:default",
@@ -651,28 +713,6 @@
       "sayVoice": "Daniel"
     },
     {
-      "id": "kokoro:af_heart",
-      "engine": "kokoro",
-      "kokoroVoice": "af_heart",
-      "kokoroLang": "en-us",
-      "label": "Heart · Warm Editorial (Local Neural)",
-      "edgeVoice": "en-US-AvaMultilingualNeural",
-      "fallbackEdgeVoice": "en-US-JennyNeural",
-      "language": "en",
-      "sayVoice": "Samantha"
-    },
-    {
-      "id": "kokoro:af_bella",
-      "engine": "kokoro",
-      "kokoroVoice": "af_bella",
-      "kokoroLang": "en-us",
-      "label": "Bella · Energetic Explainer (Local Neural)",
-      "edgeVoice": "en-US-AvaMultilingualNeural",
-      "fallbackEdgeVoice": "en-US-JennyNeural",
-      "language": "en",
-      "sayVoice": "Samantha"
-    },
-    {
       "id": "kokoro:bm_george",
       "engine": "kokoro",
       "kokoroVoice": "bm_george",
@@ -693,17 +733,6 @@
       "fallbackEdgeVoice": "en-IN-PrabhatNeural",
       "language": "hi",
       "sayVoice": "Rishi"
-    },
-    {
-      "id": "kokoro:hf_alpha",
-      "engine": "kokoro",
-      "kokoroVoice": "hf_alpha",
-      "kokoroLang": "hi",
-      "label": "Alpha · Hindi / Hinglish Female (Local Neural)",
-      "edgeVoice": "hi-IN-SwaraNeural",
-      "fallbackEdgeVoice": "en-IN-NeerjaNeural",
-      "language": "hi",
-      "sayVoice": "Lekha"
     },
     {
       "id": "en-in-prabhat",
@@ -729,7 +758,7 @@
     }
   ],
   "captions": [
-    {"id": "kinetic", "label": "Kinetic Pop (1–3 Words)"},
+    {"id": "kinetic", "label": "Kinetic word highlighting"},
     {"id": "clean", "label": "Editorial Clean"},
     {"id": "off", "label": "Off"}
   ],

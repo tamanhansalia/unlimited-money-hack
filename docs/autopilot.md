@@ -9,6 +9,14 @@ Autopilot finds source videos, cuts them into vertical clips, writes the publish
 3. Use **Test CLI** to confirm the generation and SEO CLI can answer. Run once and check the joke’s setup and punchline, the captions, and the framing in the Library. The on-screen hook should give the viewer a reason to stay without giving away the punchline.
 4. In **Publishing**, connect your destination YouTube channel through Zernio. Edit the Autopilot profile, choose **Schedule posts**, explicitly select the destination, and set **Run → Every day**. Start with one slot at **19:00** if the computer is on India time. Leave 2PixelHack running for new clips to be made. Zernio handles posts it has already accepted.
 
+## Make original 3D shorts on a schedule
+
+1. Open **Autopilot → New autopilot** and choose the **What If**, **AI & Tech** or **Finance** preset, or switch the content type to **Create AI Explainers**. The look is **Visual Study** and the voice is Heart.
+2. Keep **Keep for review** on until you have watched a few videos. Then choose **Schedule posts**.
+3. Leave one video per run. A 30-second study takes 20 to 40 minutes, a one-minute study or a 3D film an hour or more. Under **Format** a study is **30 seconds** or **1 minute**. Other jobs continue beside it.
+
+Each run looks for topics that beat their own channel's usual views, skips subjects close to titles already in the Library, and makes the video as described in [Explainer Studio](explainer-studio-plan.md). If a study or film is interrupted because the app closed or the AI tool reached its usage limit, the next run finishes it before it looks for a new topic. It tries this up to three times.
+
 ## What one run does
 
 | Step | What happens | Rules it follows |
@@ -49,6 +57,7 @@ The rules come from the [YouTube agent skills](https://github.com/jakeschincario
 - **Finished videos are skipped.** The next run can retry a video interrupted during generation and recover clips that reached the Library. If 2PixelHack closed while booking a clip, it resumes using the saved destination and can reuse the saved slot. An unavailable source is skipped. Network and CLI failures leave the video eligible for a later run.
 - **Autopilots sharing a Zernio destination share posting times.** Scheduling stays within the next seven days. A disconnected or changed destination is reported before clipping begins. Accepted or unconfirmed submissions keep their booking for that destination, and the activity log directs you to the clip.
 - **Autopilot runs while 2PixelHack is open.** Closing the window asks first, then pauses Autopilot. Profiles that were on resume when 2PixelHack opens again, starting with any run that came due while it was closed. Posts already scheduled in Zernio are not affected.
+- **Direct Browser posts from one Chrome profile.** The publishing profile remembers which Chrome profile is signed in to the channel (**Publishing → Edit connection → Chrome profile folder**). If BrowserSkill is asleep in that profile, Autopilot opens a window there and connects again before it posts.
 - **Rights and Content ID guards (4 layers).** Only clip videos you are allowed to use: your own channel, creators who gave you permission, or verified Creative Commons Attribution uploads.
   1. **Discovery (`engine/finder.py`)** automatically skips OTT originals, streaming specials, broadcast shows, and studio/record-label uploads (Netflix, Amazon Prime Video / MiniTV, Disney+ Hotstar / JioHotstar, JioCinema, SonyLIV, Zee5, MX Player, Voot, Apple TV+, HBO, Comedy Central, Comicstaan, Kapil Sharma Show, T-Series, YRF, Dharma, Sony/Zee Music, Saregama, movie trailers/BTS, etc.) across titles, channels, tags, and streaming promo links in descriptions, plus reaction uploads on non-reaction queries and unverified third-party Creative Commons re-uploaders in open search.
   2. **Clip engine (`engine/autoclipper.py`)** rejects protected OTT/studio YouTube sources before downloading whenever Autopilot or Creative Commons mode is active.

@@ -14,6 +14,8 @@ const { evaluateOptimization, pickRunSettings, recordExperimentClips, revertDeci
 const { protectedSourceReason } = require('./rights');
 
 const FILE = 'autopilot.json';
+const FILM_STYLE = 'film-3d';
+const MAX_FILM_RESTARTS = 3;
 const SUPPORTED_PLATFORMS = ['youtube', 'instagram', 'facebook', 'twitter'];
 const LAYOUTS = ['auto', 'fit', 'fill', 'reframe'];
 const LANGUAGES = ['hi', 'en', 'auto'];
@@ -80,8 +82,9 @@ const TRANSIENT = new RegExp([
 const MAX_PUBLISH_RETRIES = 3;
 const RECOVERABLE_PUBLISH_ERROR = new RegExp([
   'not connected to BrowserSkill', 'No Chrome browser is connected', 'BrowserSkill',
-  'Timed out waiting for', 'temporary upload error', 'extension disconnected',
-  'transport closed', 'shared page control', 'did not respond in time', 'Could not reach'
+  'Timed out waiting for', 'Could not find the Add video button', 'Could not find the Create button',
+  'temporary upload error', 'extension disconnected', 'transport closed', 'shared page control',
+  'did not respond in time', 'Could not reach'
 ].join('|'), 'i');
 
 const PROGRESS = [
@@ -96,12 +99,14 @@ const PROGRESS = [
   [/^Checking related YouTube search results for SEO/i, () => 'Checking YouTube search results for SEO'],
   [/^Writing (subtitles and SEO|subtitles|SEO) for clip (\d+)/i, match => `Writing ${match[1]} for clip ${match[2]}`],
   [/Rendering clip (\d+) of (\d+)/i, match => `Rendering clip ${match[1]} of ${match[2]}`],
-  [/^Explainer stage:\s*script$/i, () => 'Writing explainer script & scoring 5 hooks'],
-  [/^Explainer stage:\s*voice$/i, () => 'Synthesizing neural voiceover'],
+  [/^Explainer status:\s*(.+)$/, match => match[1].slice(0, 120)],
+  [/^Explainer stage:\s*script$/i, () => 'Writing the script'],
+  [/^Explainer stage:\s*voice$/i, () => 'Recording the narration'],
+  [/^Explainer stage:\s*direct$/i, () => 'The director is starting'],
   [/^Synthesizing voiceover scene (\d+) of (\d+)/i, match => `Synthesizing voiceover scene ${match[1]} of ${match[2]}`],
-  [/^Explainer stage:\s*package$/i, () => 'Packaging title, SEO & chapters'],
+  [/^Explainer stage:\s*package$/i, () => 'Writing title and description'],
   [/^Explainer stage:\s*compile$/i, () => 'Compiling HyperFrames motion scenes'],
-  [/^Explainer stage:\s*render$/i, () => 'Rendering HyperFrames video'],
+  [/^Explainer stage:\s*render$/i, () => 'Rendering the video'],
   [/^Render progress:\s*(\d+)%$/i, match => `Rendering explainer video · ${match[1]}%`]
 ];
 
@@ -160,17 +165,22 @@ function checkProfile(input, presets, previous) {
   const contentMode = input.contentMode === 'explainer' ? 'explainer' : 'clipper';
   const explainerInput = input.explainer && typeof input.explainer === 'object' ? input.explainer : {};
   const allowedStyles = [
-    'editorial-reel', 'zach-3d', 'stick-figure', 'cinematic-board', 'vox-collage', 'kurzgesagt', 'dan-koe', 'fireship-tech', '3d-breakdown',
+    'visual-study', FILM_STYLE, 'editorial-reel', 'zach-3d', 'stick-figure', 'cinematic-board', 'vox-collage', 'kurzgesagt', 'dan-koe', 'fireship-tech', '3d-breakdown',
     'studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial'
   ];
   const rawStyle = explainerInput.style || explainerInput.theme || '';
-  const chosenStyle = allowedStyles.includes(rawStyle) ? rawStyle : '';
+  const chosenStyle = explainerInput.renderMode === 'study' ? 'visual-study'
+    : explainerInput.renderMode === 'film' ? FILM_STYLE
+    : allowedStyles.includes(rawStyle) ? rawStyle : '';
+  if (contentMode === 'explainer' && chosenStyle === FILM_STYLE && explainerInput.format === 'long') {
+    fail('3D films are vertical shorts. Choose Short or Quick.');
+  }
   const explainer = contentMode === 'explainer' ? {
     category: ['tech', 'ai', 'finance', 'explainer'].includes(explainerInput.category) ? explainerInput.category : 'ai',
-    format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'short',
+    format: ['short', 'quick', 'long'].includes(explainerInput.format) ? explainerInput.format : 'quick',
     style: chosenStyle,
     theme: chosenStyle,
-    renderMode: explainerInput.renderMode === 'director' ? 'director' : 'fast',
+    renderMode: chosenStyle === 'visual-study' ? 'study' : chosenStyle === FILM_STYLE ? 'film' : explainerInput.renderMode === 'director' ? 'director' : 'fast',
     presenter: ['explainer-guy', 'orb-bot', 'none'].includes(explainerInput.presenter) ? explainerInput.presenter : 'explainer-guy',
     soundDesign: ['studio', 'sfx-only', 'voice-only'].includes(explainerInput.soundDesign) ? explainerInput.soundDesign : 'studio',
     voiceId: typeof explainerInput.voiceId === 'string' ? explainerInput.voiceId.slice(0, 96) : '',
@@ -876,8 +886,19 @@ function createAutomation({
       const targetCount = fillDaily
         ? Math.min(Math.max(profile.videosPerRun, initialOpen.length), 6)
         : Math.min(profile.videosPerRun, 5);
-      progress(id, { status: 'finding', step: 'Researching trending explainer topics', detail: profile.niche });
-      const research = await researchExplainerTopics({
+      progress(id, { status: 'finding', step: 'Finding topics people watch', detail: profile.niche });
+      const libraryClips = await listClips().catch(() => []);
+      const shorts = libraryClips.filter(clip => clip.explainer).sort((a, b) => b.createdAt - a.createdAt);
+      let recentTitles = shorts.map(clip => String(clip.title || '').trim().slice(0, 80)).filter(Boolean).slice(0, 20);
+      let recentComments = [...new Set(shorts.map(clip => String(clip.firstComment || '').trim().slice(0, 120)).filter(Boolean))].slice(0, 10);
+      // A film or study that was stopped halfway (app closed, usage limit) is finished before a new one is started.
+      const unfinished = ['film', 'study'].includes(exp.renderMode)
+        ? Object.values(run.processed).filter(entry => entry?.done === false && entry.jobId && !entry.clips &&
+            String(entry.sourceId || '').startsWith('exp:') && (entry.restarts || 0) < MAX_FILM_RESTARTS)
+          .slice(0, targetCount).map(entry => ({ topic: entry.title, unfinished: entry }))
+        : [];
+      const wanted = targetCount - unfinished.length;
+      const research = wanted < 1 ? null : await researchExplainerTopics({
         provider: profile.provider,
         seoProvider: profile.seoProvider || profile.provider,
         category: exp.category || 'ai',
@@ -886,14 +907,15 @@ function createAutomation({
         format: exp.format || 'short',
         theme: exp.theme || '',
         voiceId: exp.voiceId || '',
-        count: Math.min(8, Math.max(4, targetCount + 2))
+        recentTitles,
+        count: Math.min(8, Math.max(4, wanted + 2))
       });
       if (current.stopping) return;
       const slugOf = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 56) || 'topic';
-      const freshTopics = (research?.topics || []).filter(item => {
+      const freshTopics = [...unfinished, ...(research?.topics || []).filter(item => {
         const key = 'exp:' + slugOf(item.topic);
         return item.topic && (!run.processed[key] || run.processed[key].done === false);
-      }).slice(0, targetCount);
+      }).slice(0, Math.max(0, wanted))];
       if (!freshTopics.length) {
         const notice = 'No fresh explainer topics were found this run.';
         log(id, 'info', notice);
@@ -901,14 +923,7 @@ function createAutomation({
         return;
       }
       log(id, 'info', `Plan: create ${plural(freshTopics.length, 'AI explainer video')}: ` +
-        freshTopics.map(t => `“${t.topic}”`).join(', ') + '.');
-
-      const libraryClips = await listClips().catch(() => []);
-      const previousJobs = new Set(Object.values(run.processed).map(entry => entry && typeof entry === 'object' ? entry.jobId : '').filter(Boolean));
-      const previousClips = previousJobs.size ? libraryClips.filter(clip => previousJobs.has(clip.jobId))
-        .sort((a, b) => b.createdAt - a.createdAt) : [];
-      let recentTitles = previousClips.map(clip => String(clip.title || '').trim().slice(0, 80)).filter(Boolean).slice(0, 10);
-      let recentComments = [...new Set(previousClips.map(clip => String(clip.firstComment || '').trim().slice(0, 120)).filter(Boolean))].slice(0, 10);
+        freshTopics.map(t => `“${t.topic}”${t.unfinished ? ' (continued)' : ''}`).join(', ') + '.');
 
       for (const [index, pick] of freshTopics.entries()) {
         if (current.stopping) break;
@@ -918,27 +933,31 @@ function createAutomation({
         const jobId = randomBytes(16).toString('hex');
         const entry = {
           at: now(), title: pick.topic, channel: '2PixelHack Explainer Studio', sourceId: topicKey,
-          length: exp.format || 'short', clips: 0, done: false, jobId, publishTarget, reviewPackaging: false
+          length: exp.format || 'short', clips: 0, done: false, jobId, publishTarget, reviewPackaging: false,
+          // The script, voice and shots stay in the folder of the job that began the film.
+          ...(pick.unfinished && { filmJob: pick.unfinished.filmJob || pick.unfinished.jobId, restarts: (pick.unfinished.restarts || 0) + 1 })
         };
+        if (pick.unfinished) delete run.processed[pick.unfinished.sourceId];
         run.processed[topicKey] = entry;
         await save();
         jobs.set(jobId, id);
         progress(id, {
           status: 'clipping', jobId,
           step: `Explainer ${index + 1} of ${freshTopics.length}: ${pick.topic}`,
-          detail: 'Drafting script & scoring hooks'
+          detail: 'Writing the script'
         });
         try {
           await generateExplainer(jobId, {
             topic: pick.topic,
             notes: [pick.angle, pick.visualHook ? `Visual: ${pick.visualHook}` : ''].filter(Boolean).join('\n'),
             ...(pick.dossier && { researchContext: pick.dossier }),
+            ...(entry.filmJob && { resumeJob: entry.filmJob }),
             category: exp.category || 'ai',
             niche: profile.niche,
             format: exp.format || 'short',
             style: exp.style || exp.theme || '',
             theme: exp.style || exp.theme || '',
-            renderMode: exp.renderMode === 'director' ? 'director' : 'fast',
+            renderMode: exp.renderMode || 'fast',
             presenter: exp.presenter || 'explainer-guy',
             soundDesign: exp.soundDesign || 'studio',
             language: expLang,
@@ -970,9 +989,9 @@ function createAutomation({
         }
         const clips = (await listClips()).filter(clip => clip.jobId === jobId && clip.status === 'ready');
         if (clips.length) {
-          recentTitles = [...clips.map(c => String(c.title || '').slice(0, 80)), ...recentTitles].slice(0, 10);
+          recentTitles = [...clips.map(c => String(c.title || '').slice(0, 80)), ...recentTitles].slice(0, 20);
           recentComments = [...new Set([...clips.map(c => String(c.firstComment || '').slice(0, 120)).filter(Boolean), ...recentComments])].slice(0, 10);
-          log(id, 'ok', `Created AI explainer “${clips[0].title}” (${clips[0].explainer?.hookScore?.verdict ?? '—'}/100 hook).`);
+          log(id, 'ok', `Created “${clips[0].title}”${clips[0].durationSec ? ` (${Math.round(clips[0].durationSec)} s)` : ''}.`);
           if (!await finishClips(entry, clips)) break;
         } else {
           entry.done = true;
@@ -1872,6 +1891,104 @@ function createAutomation({
     return true;
   }
 
+  async function planManualRetry({ clipId = '', jobId = '', platform = '', accountId = '', requestedScheduleDate = null } = {}) {
+    await load();
+    const matchesJob = profile => jobId && Object.values(record(profile.id).processed || {}).some(entry => entry?.jobId === jobId);
+    const matchesDestination = profile => profile.publish?.platforms?.includes(platform) &&
+      (!accountId || !profile.publish?.accountIds?.[platform] || profile.publish.accountIds[platform] === accountId);
+    const profile = data.profiles.find(item => matchesJob(item) && matchesDestination(item)) ||
+      data.profiles.find(matchesDestination) || null;
+    const detailsOverride = profile ? {
+      ...(profile.niche && { niche: profile.niche }),
+      ...(profile.language && { language: profile.language }),
+      ...(platform === 'youtube' && profile.publish?.youtubePlaylistId && { playlistId: profile.publish.youtubePlaylistId })
+    } : {};
+
+    const wantsSchedule = Boolean(requestedScheduleDate) || profile?.publish?.mode === 'schedule';
+    let scheduleDate = null;
+    if (wantsSchedule) {
+      const bookedDates = [];
+      for (const booking of data.bookings) {
+        if (booking.clipId === clipId) continue;
+        if (accountId && booking.accounts?.length && !booking.accounts.includes(accountId)) continue;
+        if (Number.isFinite(Date.parse(booking.date))) bookedDates.push(booking.date);
+      }
+      if (profile) {
+        for (const item of data.profiles.filter(entry => entry.publish.profileId === profile.publish.profileId && entry.publish.platforms.includes(platform))) {
+          for (const date of record(item.id).slots) {
+            if (Number.isFinite(Date.parse(date))) bookedDates.push(date);
+          }
+        }
+      }
+      const reqMs = requestedScheduleDate ? Date.parse(requestedScheduleDate) : NaN;
+      const bookedMs = bookedDates.map(date => Date.parse(date)).filter(Number.isFinite);
+      const reqFree = Number.isFinite(reqMs) && reqMs > now() + Math.max(RETRY_SLOT_LEAD_MS, 10 * 60_000) &&
+        !bookedMs.some(at => Math.abs(at - reqMs) < 5 * 60_000);
+      if (reqFree) {
+        scheduleDate = new Date(reqMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      } else if (profile?.publish?.times?.length) {
+        const slot = openSlots(profile.publish.times, bookedDates, now(), MAX_SLOT_DAYS)[0];
+        if (slot) scheduleDate = slot.toISOString().replace(/\.\d{3}Z$/, 'Z');
+      }
+      if (!scheduleDate) {
+        const quarter = 15 * 60_000;
+        const fallbackMs = Math.ceil((now() + 30 * 60_000) / quarter) * quarter;
+        scheduleDate = new Date(fallbackMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      }
+    }
+    return { scheduleDate, detailsOverride, autopilotProfileId: profile?.id || null };
+  }
+
+  async function recordManualBooking({ clipId, jobId = '', accountId, scheduleDate = null, profileId = null, publishingProfileId = null, sourceId = '', title = '' } = {}) {
+    await load();
+    if (!clipId) return false;
+    let changed = false;
+    if (scheduleDate && Number.isFinite(Date.parse(scheduleDate))) {
+      const normalized = new Date(Date.parse(scheduleDate)).toISOString();
+      data.bookings = data.bookings.filter(booking => !(booking.clipId === clipId && booking.pending &&
+        (!accountId || !booking.accounts?.length || booking.accounts.includes(accountId))));
+      const exists = data.bookings.some(booking => booking.clipId === clipId && !booking.pending &&
+        (!accountId || !booking.accounts?.length || booking.accounts.includes(accountId)));
+      if (!exists) {
+        data.bookings.push({
+          date: normalized,
+          accounts: accountId ? [accountId] : [],
+          clipId,
+          ...(profileId && { profileId }),
+          ...(publishingProfileId && { publishingProfileId }),
+          ...(sourceId && { sourceId }),
+          pending: false
+        });
+        changed = true;
+      }
+    }
+    if (profileId && find(profileId)) {
+      const run = record(profileId);
+      run.lastError = '';
+      run.lastNotice = null;
+      log(profileId, 'ok', scheduleDate
+        ? `Continued and scheduled “${title || clipId}” for ${when(scheduleDate)}.`
+        : `Continued and published “${title || clipId}”.`);
+      if (jobId) {
+        const matchingEntry = Object.values(run.processed || {}).find(entry => entry?.jobId === jobId && entry.done === false);
+        if (matchingEntry) {
+          const remaining = (await listClips().catch(() => [])).filter(clip => clip.jobId === jobId && clip.status === 'ready');
+          if (!remaining.length) {
+            matchingEntry.done = true;
+            delete matchingEntry.publishTarget;
+            delete matchingEntry.publishRetries;
+          }
+        }
+      }
+      changed = true;
+    }
+    if (!changed) return false;
+    await save();
+    if (profileId && find(profileId)) await refreshInsights(profileId);
+    emit();
+    return true;
+  }
+
   const active = () => Boolean(data?.profiles.some(profile => record(profile.id).enabled || state(profile.id).running));
 
   return {
@@ -1880,6 +1997,8 @@ function createAutomation({
     revertOptimization: (id, decisionId) => change(revertOptimization, id, decisionId),
     rescheduleBooking: update => change(rescheduleBooking, update),
     releaseBooking: update => change(releaseBooking, update),
+    planManualRetry,
+    recordManualBooking: update => change(recordManualBooking, update),
     suspend, resume, onJobLog, active
   };
 }

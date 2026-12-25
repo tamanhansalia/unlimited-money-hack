@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createLibrary, mediaResponse } = require('../src/main/library');
-const { createAutomation } = require('../src/main/automation');
+const { createAutomation, checkProfile } = require('../src/main/automation');
 
 const presets = require('../../engine/generation-presets.json');
 
@@ -44,10 +44,10 @@ test('library recognises explainer clips, serves PNG thumbnails, and moves/trash
     assert.equal(clips[0].source.key, 'explainer:why-ai-agents-beat-chatbots');
     assert.equal(clips[0].source.url, '');
     assert.equal(clips[0].explainer.hookScore.verdict, 84);
-    assert.equal(clips[0].thumbnailUrl, `clip-media://library/thumb/ready/${id}`);
+    assert.match(clips[0].thumbnailUrl, new RegExp(`^clip-media://library/thumb/ready/${id}\\?v=\\d+$`));
 
     const thumbResp = mediaResponse(
-      new Request(`clip-media://library/thumb/ready/${id}`),
+      new Request(clips[0].thumbnailUrl),
       library.resolveVideo,
       library.resolveThumbnail
     );
@@ -158,6 +158,63 @@ test('Autopilot runs AI Explainer campaigns end-to-end and schedules generated e
     assert.equal(producedClips.length, 1);
     assert.equal(scheduledPosts.length, 1);
     assert.equal(scheduledPosts[0].title, 'Why 1% Fees Destroy 24% of Your Wealth');
+  } finally {
+    fs.rmSync(storage, { recursive: true, force: true });
+  }
+});
+
+const filmProfile = {
+  name: '3D shorts', niche: 'How things work', contentMode: 'explainer', provider: 'claude', language: 'en', videosPerRun: 1, repeatHours: 0,
+  explainer: { category: 'explainer', format: 'short', style: 'film-3d', renderMode: 'film', presenter: 'none', voiceId: 'caramel:female' },
+  publish: { mode: 'review' }
+};
+
+test('an Autopilot can make 3D films, but only vertical ones', () => {
+  const { explainer } = checkProfile(filmProfile, presets);
+  assert.deepEqual([explainer.style, explainer.renderMode, explainer.voiceId], ['film-3d', 'film', 'caramel:female']);
+  // Older profiles that only name the look keep working.
+  assert.equal(checkProfile({ ...filmProfile, explainer: { ...filmProfile.explainer, renderMode: undefined } }, presets).explainer.renderMode, 'film');
+  assert.throws(() => checkProfile({ ...filmProfile, explainer: { ...filmProfile.explainer, format: 'long' } }, presets), /vertical shorts/);
+});
+
+test('Autopilot finishes a stopped film before it looks for a new topic', async () => {
+  const storage = fs.mkdtempSync(path.join(os.tmpdir(), '2pixelhack-film-auto-'));
+  try {
+    const clips = [], made = [], researched = [];
+    let limit = true;
+    const automation = createAutomation({
+      storage, presets,
+      findVideos: async () => { throw new Error('not for films'); },
+      generate: async () => { throw new Error('not for films'); },
+      async researchExplainerTopics(options) {
+        researched.push(options);
+        return { topics: [{ topic: researched.length > 1 ? 'Why Planes Avoid the Himalayas' : 'What Happens If Every Elevator Cable Snaps', angle: 'The brakes' }] };
+      },
+      async generateExplainer(jobId, options) {
+        made.push({ jobId, ...options });
+        if (limit) throw new Error('Claude reached a usage limit. Retry later or choose another CLI.');
+        clips.push({ id: 'exp_' + jobId.slice(0, 12), jobId, status: 'ready', title: options.topic, durationSec: 80, createdAt: Date.now(), updatedAt: Date.now(),
+          source: { key: 'explainer:x', kind: 'explainer', id: 'x', title: options.topic }, explainer: { format: 'short' } });
+      },
+      cancel: async () => false, listClips: async () => clips, accounts: async () => ({ profiles: [] }), publish: async () => {}, notify: () => {}
+    });
+    const { profiles: [{ id }] } = await automation.save(filmProfile);
+    const run = async () => {
+      await automation.start(id);
+      for (let i = 0; i < 80 && (await automation.list()).profiles[0].state.running; i++) await new Promise(r => setTimeout(r, 25));
+    };
+    await run();
+    limit = false;
+    await run();
+    assert.equal(researched.length, 1, 'the stopped film needs no new topic');
+    assert.equal(made[1].topic, made[0].topic);
+    assert.equal(made[1].resumeJob, made[0].jobId);
+    assert.equal(made[0].resumeJob, undefined);
+    assert.equal(clips.length, 1);
+    await run();
+    assert.equal(made[2].topic, 'Why Planes Avoid the Himalayas');
+    assert.equal(made[2].resumeJob, undefined);
+    assert.deepEqual(researched[1].recentTitles, ['What Happens If Every Elevator Cable Snaps']);
   } finally {
     fs.rmSync(storage, { recursive: true, force: true });
   }

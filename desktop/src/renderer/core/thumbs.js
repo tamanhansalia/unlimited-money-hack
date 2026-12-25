@@ -33,7 +33,8 @@ let sequence = 0;
 let sweepTimer = 0;
 let observers = null;
 
-const keyOf = clip => `${clip.id}|${clip.fileSizeBytes ?? ''}|${clip.updatedAt ?? ''}`;
+/** Changes whenever the picture of a clip can change. */
+export const keyOf = clip => `${clip.id}|${clip.fileSizeBytes ?? ''}|${clip.updatedAt ?? ''}${clip.thumbnailUrl ? '|' + clip.thumbnailUrl : ''}`;
 
 /* ───────── IndexedDB ───────── */
 
@@ -160,14 +161,14 @@ function frameAt(video, url) {
   });
 }
 
-async function encodeFrame(video) {
-  if (!video.videoWidth || !video.videoHeight) throw new Error('The clip has no picture.');
+async function encodePicture(source, width, height) {
+  if (!width || !height) throw new Error('The clip has no picture.');
   const canvas = document.createElement('canvas');
   canvas.width = POSTER_W;
   canvas.height = POSTER_H;
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.imageSmoothingQuality = 'high';
-  drawCover(ctx, video, video.videoWidth, video.videoHeight, POSTER_W, POSTER_H);
+  drawCover(ctx, source, width, height, POSTER_W, POSTER_H);
 
   const blob = await withTimeout(new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY)),
     CAPTURE_TIMEOUT, 'The poster could not be encoded in time.');
@@ -175,7 +176,21 @@ async function encodeFrame(video) {
   return blob;
 }
 
+/** The cover that was made for a clip, or null so its video is used. */
+async function coverOf(clip) {
+  if (!clip.thumbnailUrl) return null;
+  const cover = new Image();
+  cover.crossOrigin = 'anonymous';
+  cover.src = clip.thumbnailUrl;
+  try {
+    await withTimeout(cover.decode(), CAPTURE_TIMEOUT, 'The cover could not be loaded in time.');
+    return await encodePicture(cover, cover.naturalWidth, cover.naturalHeight);
+  } catch { return null; }
+}
+
 async function capture(clip) {
+  const cover = await coverOf(clip);
+  if (cover) return cover;
   const video = document.createElement('video');
   video.crossOrigin = 'anonymous';
   video.muted = true;
@@ -183,7 +198,7 @@ async function capture(clip) {
   video.playsInline = true;
   try {
     await frameAt(video, clip.videoUrl);
-    return await encodeFrame(video);
+    return await encodePicture(video, video.videoWidth, video.videoHeight);
   } finally {
     video.onerror = video.onloadedmetadata = video.onseeked = video.onloadeddata = video.oncanplay = null;
     video.removeAttribute('src');

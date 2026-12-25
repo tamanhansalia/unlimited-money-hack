@@ -15,6 +15,7 @@ import { openProfileDialog } from './connect.js';
 import { createProfileSelect } from './profiles.js';
 import { confirmDeleteClips } from './delete-clips.js';
 import { openRescheduleDialog } from './reschedule.js';
+import { changingFilm, isFilmClip, openFilmChanges } from './film-changes.js';
 
 const FIELDS = [
   { name: 'title', label: 'Title', required: true, tag: 'input' },
@@ -56,6 +57,7 @@ const S = {
   error: '',             // last publish failure
   moving: false,
   videoUrl: '',
+  videoTime: 0,
   resolution: '',
   resumeAt: 0,
   confirmAt: 0,
@@ -223,8 +225,9 @@ function buildFooter() {
 
   ui.complete = button({ label: 'Mark completed', icon: 'check-circle', size: 'sm', onClick: () => moveCurrent('completed') });
   ui.restore = button({ label: 'Restore to Ready', icon: 'arrow-counter-clockwise', size: 'sm', onClick: () => moveCurrent('ready') });
-  ui.openProject = iconButton({ icon: 'code', label: 'Open HyperFrames project folder', title: 'Open HyperFrames project folder', size: 'sm', onClick: openProjectCurrent });
+  ui.openProject = iconButton({ icon: 'code', label: 'Open project folder', size: 'sm', onClick: openProjectCurrent });
   ui.openProject.hidden = true;
+  ui.changeFilm = button({ label: 'Change film', icon: 'magic-wand', size: 'sm', onClick: changeCurrentFilm });
   ui.reveal = iconButton({ icon: 'folder-open', label: 'Show in folder', size: 'sm', onClick: () => revealCurrent(ui.reveal) });
   ui.delete = iconButton({ icon: 'trash', label: 'Delete clip', size: 'sm', onClick: deleteCurrent });
 
@@ -241,7 +244,7 @@ function buildFooter() {
   ui.main = h('div', { class: 'sheet-foot__main fade-in' },
     ui.schedules, ui.profile.el, ui.destsRow,
     h('div', { class: 'sheet-foot__bar' },
-      h('div', { class: 'sheet-foot__left' }, ui.complete, ui.restore, ui.openProject, ui.reveal, ui.delete),
+      h('div', { class: 'sheet-foot__left' }, ui.complete, ui.restore, ui.changeFilm, ui.openProject, ui.reveal, ui.delete),
       h('div', { class: 'sheet-foot__right' }, ui.publish, ui.connect, ui.note)));
 
   ui.confirmText = h('p', { class: 'sheet-confirm__text' });
@@ -287,10 +290,12 @@ function paintStatus() {
 
 function paintMeta() {
   const length = duration(S.clip.durationSec ?? video?.duration);
-  const hookNote = S.clip.explainer?.hookScore ? `Hook ${S.clip.explainer.hookScore.verdict}/100` : '';
-  const themeNote = S.clip.explainer?.theme ? S.clip.explainer.theme : '';
+  const film = isFilmClip(S.clip);
+  const hookNote = !film && S.clip.explainer?.hookScore ? `Hook ${S.clip.explainer.hookScore.verdict}/100` : '';
+  const themeNote = film ? (S.clip.explainer.renderMode === 'study' ? 'Visual Study' : '3D Film') : S.clip.explainer?.theme || '';
   setText(ui.meta, [length, bytes(S.clip.fileSizeBytes), S.resolution, hookNote, themeNote].filter(Boolean).join(' · '));
   if (ui.openProject) ui.openProject.hidden = !S.clip.explainer?.projectDir;
+  paintChangeFilm();
 }
 
 function paintPager() {
@@ -540,7 +545,7 @@ function syncClip() {
     }
     return;
   }
-  const moved = clip.videoUrl !== S.videoUrl;
+  const moved = clip.videoUrl !== S.videoUrl || clip.updatedAt !== S.videoTime; // a changed film keeps its address
   const resumeAt = video?.currentTime ?? 0;
   const autoplay = isPlaying();
   adopt(clip);
@@ -552,6 +557,7 @@ function onStore(changed) {
   if (changed.has('clips')) syncClip();
   else if (changed.has('sourceInfo')) paintHeader();
   if (changed.has('publishingJobs') && S.open && S.clip) paintSchedules();
+  if (changed.has('jobs') && isFilmClip(S.clip)) paintChangeFilm();
   if (['account', 'accountStatus', 'accountPending'].some(key => changed.has(key)) && S.open && S.clip) {
     const id = state.account?.id;
     if (id !== S.profileId) S.error = '';
@@ -731,13 +737,25 @@ async function undoMove(id, to) {
   }
 }
 
+function paintChangeFilm() {
+  ui.changeFilm.hidden = !isFilmClip(S.clip);
+  setBusy(ui.changeFilm, !ui.changeFilm.hidden && Boolean(changingFilm(S.clip)), 'Changing…');
+}
+
+async function changeCurrentFilm() {
+  if (await openFilmChanges(S.clip)) {
+    toast('The director is on it. Follow the work in Jobs.', { kind: 'info' });
+    if (S.clip) paintChangeFilm();
+  }
+}
+
 async function openProjectCurrent() {
   const projectDir = S.clip?.explainer?.projectDir;
   if (!projectDir) return;
   try {
     await api.explainerOpenProject(projectDir);
   } catch (error) {
-    toast(`Couldn’t open the HyperFrames project. ${errorMessage(error)}`, { kind: 'error' });
+    toast(`Couldn’t open the project folder. ${errorMessage(error)}`, { kind: 'error' });
   }
 }
 
@@ -797,11 +815,12 @@ function ensureVideo() {
 function loadVideo(clip, { autoplay = false, resumeAt = 0 } = {}) {
   ensureVideo();
   S.videoUrl = clip.videoUrl;
+  S.videoTime = clip.updatedAt;
   S.resolution = '';
   S.resumeAt = resumeAt;
   video.setAttribute('aria-label', `Preview of ${clip.title || 'clip'}`);
   setVideoState('loading');
-  video.src = clip.videoUrl;
+  video.src = `${clip.videoUrl}?v=${clip.updatedAt}`;
   if (autoplay) video.play().catch(() => {});
   paintMeta();
 }
@@ -919,7 +938,7 @@ export function openClipSheet(sourceKey, clipId) {
   S.sourceKey = sourceKey;
   S.clipId = clip.id;
   S.profileId = state.account?.id;
-  offStore = subscribe(['clips', 'sourceInfo', 'account', 'accountStatus', 'accountPending', 'publishingJobs'], onStore);
+  offStore = subscribe(['clips', 'jobs', 'sourceInfo', 'account', 'accountStatus', 'accountPending', 'publishingJobs'], onStore);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('close', onNestedClose, true);
   window.addEventListener('hashchange', onHashChange);

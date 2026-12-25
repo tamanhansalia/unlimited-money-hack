@@ -15,11 +15,16 @@ Renders each skill shot cleanly via `render_skill_reel.mjs` (4 parallel headless
 stitches shots seamlessly, burns Whisper word-synced viral captions, and muxes Liora/Eve/Nova + High-Velocity Documentary SFX v2.
 """
 
+import base64
 import json
+import math
+import re
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import unicodedata
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
@@ -27,7 +32,7 @@ SKILLS_ROOT = Path.home() / ".agents" / "external" / "claude-animation-skills"
 KIT_DIR = SKILLS_ROOT / "kit"
 RENDER_SCRIPT = ENGINE_DIR / "render_skill_reel.mjs"
 
-THREE_SKILLS = {"vox", "breakdown", "map-route"}
+THREE_SKILLS = {"vox", "breakdown", "map-route", "study"}
 SKILL_DEFAULT_DUR = {
     "vox": 4.5,
     "breakdown": 4.4,
@@ -108,10 +113,10 @@ def _load_defaults(skill_name):
     return {}
 
 
-def prepare_skill_shot(skill_name, spec, duration, work_dir, *, custom_template=None):
-    """Prepare a standalone self-contained render directory for any installed animation skill."""
+def prepare_skill_shot(skill_name, spec, duration, work_dir, *, custom_template=None, keep=False):
+    """Prepare a standalone self-contained render directory for any installed animation skill. `keep` leaves other files in it alone."""
     work_dir = Path(work_dir)
-    if work_dir.exists():
+    if work_dir.exists() and not keep:
         shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -119,6 +124,18 @@ def prepare_skill_shot(skill_name, spec, duration, work_dir, *, custom_template=
     merged = {**defaults, **(spec or {})}
     template_path = Path(custom_template) if custom_template else (SKILLS_ROOT / "skills" / skill_name / "template.html")
     html = template_path.read_text(encoding="utf-8")
+    if skill_name == "breakdown" and not custom_template:
+        # The kit positions the sixth leader line directly in the caption band.
+        html = html.replace("</head>", "<style>#root{transform:translate(-42px,-165px) scale(.94)}"
+                            "#hd{top:395px}</style></head>")
+    if skill_name == "graph" and not custom_template:
+        # Show the true starting value and use straight segments between observations.
+        # The kit's default spline can overshoot a local maximum or minimum.
+        html = html.replace("st.p <= 0 ? 0 :", "st.p <= 0 ? V[0] :")
+        html = html.replace("const t = 0.5 / 3;", "const t = 0;")
+        html = html.replace("const s = fmt(FINAL);", "const s = fmt(vmax);")
+        # Reserve a separate caption band below the axis.
+        html = html.replace("</head>", "<style>svg{transform:translate(-34px,-160px)}#lab{top:370px}#num{top:428px}</style></head>")
     data = json.dumps(merged, ensure_ascii=False).replace("</", "<\\/")
     (work_dir / "index.html").write_text(
         html.replace("__SPEC__", data).replace("__DURATION__", f"{float(duration):.3f}"),
@@ -134,7 +151,7 @@ def prepare_skill_shot(skill_name, spec, duration, work_dir, *, custom_template=
     shutil.copy2(KIT_DIR / "vendor" / "gsap.min.js", work_dir / "vendor" / "gsap.min.js")
 
     tex_src = TEMPLATES_DIR / "textures"
-    if custom_template and tex_src.is_dir():
+    if custom_template and skill_name != "study" and tex_src.is_dir():
         shutil.copytree(tex_src, work_dir / "textures", dirs_exist_ok=True)
 
     if skill_name in THREE_SKILLS:
@@ -171,7 +188,7 @@ def snap_skill_shot(work_dir, times, out_dir, *, width=1080, height=1920):
     return Path(out_dir)
 
 
-def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_v=230):
+def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_v=504, kinetic=True):
     """Generate crisp bold viral 2-3 word ASS captions synced to exact Whisper millisecond timestamps."""
     out_ass = Path(out_ass)
     out_ass.parent.mkdir(parents=True, exist_ok=True)
@@ -190,6 +207,9 @@ def build_ass_viral_captions(words, out_ass, *, width=1080, height=1920, margin_
     chunks = []
     cur = []
     for w in (words or []):
+        if cur and (w.get("sceneIndex") != cur[-1].get("sceneIndex") or w["start"] - cur[-1]["end"] > 0.38):
+            chunks.append(cur)
+            cur = []
         cur.append(w)
         txt = " ".join(str(x.get("word") or "") for x in cur)
         ends_p = txt.rstrip().endswith((".", "!", "?", ","))
@@ -226,18 +246,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             parts = []
             for j, item in enumerate(group):
                 tok = str(item.get("word") or "").upper().replace("{", "").replace("}", "")
-                if j == wi:
+                if kinetic and j == wi:
                     parts.append(r"{\c&H0047E0FF&}" + tok + r"{\c&H00FFFFFF&}")
                 else:
                     parts.append(tok)
-            pop_fx = r"{\fscx88\fscy88\t(0,85,\fscx100\fscy100)}" if wi == 0 else ""
+            pop_fx = r"{\fscx88\fscy88\t(0,85,\fscx100\fscy100)}" if kinetic and wi == 0 else ""
             lines.append(f"Dialogue: 0,{ts(w_s)},{ts(w_e)},Viral,,0,0,0,,{pop_fx}{' '.join(parts)}\n")
 
     out_ass.write_text("".join(lines), encoding="utf-8")
     return out_ass
 
 
-def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir, burn_captions=True, crf=19):
+def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir, burn_captions=True, kinetic=True, crf=19):
     """Concatenate rendered skill shots cleanly, burn Whisper word-synced viral captions, and mux mastered audio."""
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -256,7 +276,7 @@ def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir
 
     vf_args = []
     if burn_captions and words:
-        ass_path = build_ass_viral_captions(words, work_dir / "captions.ass")
+        ass_path = build_ass_viral_captions(words, work_dir / "captions.ass", kinetic=kinetic)
         escaped = str(ass_path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
         vf_args = ["-vf", f"ass='{escaped}'"]
 
@@ -278,7 +298,7 @@ def assemble_multi_skill_short(shot_mp4s, audio_mp3, words, out_mp4, *, work_dir
 TEMPLATES_DIR = ENGINE_DIR / "skill_templates"
 DOORLESS_ROOT = Path.home() / ".agents" / "external" / "doorlessai-explainer-video"
 CARTOON3D_ROOT = Path.home() / ".agents" / "external" / "claude-animated-shorts"
-MULTI_SKILL_STYLES = {"vox-collage", "3d-breakdown", "editorial-reel", "kurzgesagt", "dan-koe"}
+MULTI_SKILL_STYLES = {"zach-3d", "vox-collage", "3d-breakdown", "editorial-reel", "kurzgesagt", "dan-koe"}
 
 
 def installed_cinema_libraries():
@@ -303,195 +323,135 @@ def installed_cinema_libraries():
     }
 
 
-def _split_two_lines(text, max_chars=18):
-    words = str(text or "").split()
-    if not words:
-        return ["Key Insight", "Explained"]
-    l1, l2 = [], []
-    for w in words:
-        if not l2 and len(" ".join(l1 + [w])) <= max_chars:
-            l1.append(w)
-        else:
-            l2.append(w)
-    if not l1:
-        l1 = [words[0]]
-        l2 = words[1:]
-    if not l2:
-        mid = max(1, len(l1) // 2)
-        l2 = l1[mid:]
-        l1 = l1[:mid]
-    return [" ".join(l1), " ".join(l2[:4]) or ""]
+def _graph_spec(scene, dark):
+    """Only a labeled series can use the installed nonnegative line skill."""
+    data = scene.get("data") or {}
+    points = data.get("points") or []
+    if scene.get("visualType") != "line_chart" or len(points) < 2:
+        return None
+    try:
+        values = [float(p["value"]) for p in points]
+        labels = [str(p["label"]).strip() for p in points]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(v) and v >= 0 for v in values) or not all(labels) or not values[-1]:
+        return None
+    unit = data.get("unit") or ""
+    displays = [str(p.get("display") or "") for p in points]
+    # Custom display units (e.g. "$2B") need the literal labels in diagram.js.
+    for value, display in zip(values, displays):
+        if display and display not in (str(value), f"{value:g}"):
+            return None
+    if any(round(value, 6) != value for value in values):
+        return None
+    prefix = unit[:1] if unit[:1] in ("$", "£", "€", "₹") else ""
+    return {"values": values, "labels": labels, "label": scene.get("headline", ""),
+            "prefix": prefix, "suffix": unit[len(prefix):], "dark": dark,
+            "decimals": max(len(f"{v:.6f}".rstrip("0").partition(".")[2]) for v in values)}
 
 
-def _extract_numeric_series(scene):
-    """Build a crisp ascending numeric series + prefix/suffix from any storyboard scene."""
-    import re
-    chart = scene.get("chartData") if isinstance(scene.get("chartData"), dict) else {}
-    raw_vals = chart.get("values") or []
-    vals = []
-    for v in raw_vals:
-        try:
-            vals.append(float(v))
-        except (TypeError, ValueError):
-            pass
-    if len(vals) >= 3:
-        labels = [str(x)[:8] for x in (chart.get("labels") or [])][:len(vals)]
-        unit = str(chart.get("unit") or "").strip()
-        prefix = "$" if unit.startswith("$") else ""
-        suffix = unit if not prefix else unit[1:]
-        return vals, labels, prefix, suffix
-
-    text = f"{scene.get('metricValue') or ''} {scene.get('headline') or ''} {scene.get('narration') or ''}"
-    m = re.search(r"([$€£]?)(\d+(?:\.\d+)?)\s*(%|B|M|K|km²|km|ms|ft|MW|x)?", text, re.I)
-    if m:
-        pref = m.group(1) or ""
-        end = max(1.0, float(m.group(2)))
-        suf = (" " + m.group(3)) if m.group(3) and m.group(3) not in ("%", "B", "M", "K", "x") else (m.group(3) or "")
-        steps = [round(end * f, 2 if end < 10 else 0) for f in (0.12, 0.28, 0.48, 0.68, 0.85, 1.0)]
-        return steps, ["T1", "T2", "T3", "T4", "T5", "Now"], pref, suf
-    return [12, 26, 44, 67, 86, 100], ["S1", "S2", "S3", "S4", "S5", "Peak"], "", "%"
+def _zipper_action(cue):
+    """Match an individual beat, independent of the length of the draft."""
+    for index, pattern in (
+        (5, r"reverse|backwards|wedge|peels? apart"),
+        (2, r"hidden|tunnel|channel|cover|cutaway"),
+        (3, r"feed|two rows|enter|guide"),
+        (4, r"interlock|gaps?|squeeze|one chain"),
+        (1, r"down|unzip|opens?|separate"),
+        (0, r"sideways|pull|hold|closed"),
+    ):
+        if re.search(pattern, cue, re.I):
+            return index
+    return 6
 
 
 def build_skill_shots_from_storyboard(storyboard, timing):
-    """Map any 2PixelHack storyboard into a COHESIVE single-world shot plan matching its chosen style.
-
-    Each style locks strictly to its own cohesive visual universe instead of mixing clashing templates:
-    - `vox-collage`: Tactile warm archival Vox desk/map + ivory editorial graphs (zero dark phone boxes)
-    - `3d-breakdown`: Dark obsidian PBR exploded hardware + dark telemetry curves + GLSL horizons
-    - `kurzgesagt`: Deep-space flat-vector scale visuals + dark curves + orbital GLSL
-    - `dan-koe`: Stark obsidian/ivory generative line-art trees + hopping steps + minimal graphs
-    - `editorial-reel`: High-contrast modern documentary mix tailored cleanly per scene visualType
-    """
-    style = str(storyboard.get("style") or "editorial-reel").strip()
-    category = str(storyboard.get("category") or "tech").strip().lower()
-    scenes = list((timing or {}).get("scenes") or storyboard.get("scenes") or [])
-    topic = str(storyboard.get("topic") or "Explainer").strip()
-
-    breakdown_mode = "gpu" if category in ("ai", "tech") else ("cabin" if category == "finance" else "satellite")
-    accent = "#00E5A0" if category == "ai" else ("#38D6FF" if category == "tech" else "#F06A00")
-    worlds_cycle = [
-        ["sea", "dune", "orbit"],
-        ["steppe", "ice", "orbit"],
-        ["orbit", "moon", "mars"],
-    ]
-
-    def mk_graph(sc, dark):
-        vals, labels, pref, suf = _extract_numeric_series(sc)
-        decimals = 1 if any(abs(v - round(v)) > 0.01 for v in vals) else 0
-        return {
-            "skill": "graph",
-            "template": None,
-            "spec": {
-                "label": (str(sc.get("headline") or "Key Metric"))[:38],
-                "values": vals, "labels": labels, "prefix": pref, "suffix": suf,
-                "decimals": decimals, "dark": dark,
-            },
-        }
-
-    def mk_breakdown(sc, idx):
-        bullets = [str(b).strip() for b in (sc.get("bullets") or []) if str(b).strip()]
-        sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
-        layer_labels = []
-        for li in range(6):
-            lbl = bullets[li] if li < len(bullets) else f"Layer 0{li + 1}"
-            parts = lbl.split(":", 1)
-            layer_labels.append([parts[0].strip()[:20], (parts[1].strip()[:22] if len(parts) > 1 else sub[:22] or "architecture")])
-        tmpl = TEMPLATES_DIR / "breakdown_hardware.html"
-        return {
-            "skill": "breakdown",
-            "template": tmpl if tmpl.is_file() else None,
-            "spec": {
-                "mode": breakdown_mode,
-                "title": str(sc.get("headline") or topic)[:22],
-                "subtitle": (sub or "3D Architecture")[:28],
-                "accent": accent,
-                "labels": layer_labels,
-            },
-        }
-
-    def mk_vox(sc):
-        headline = str(sc.get("headline") or topic).strip()
-        sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
-        lines = _split_two_lines(headline, 15)
-        hl = (lines[1].split()[-1] if lines[1] else lines[0].split()[-1])
-        custom_vox = TEMPLATES_DIR / "vox_custom_map.html" if category in ("ai", "tech") else None
-        spec = {
-            "title": lines, "highlight": hl,
-            "label": str(sc.get("metricValue") or sub or "Key Fact")[:18],
-            "region": category.upper(), "accent": "#ffd800", "line": "#e0261c",
-        }
-        if custom_vox and custom_vox.is_file():
-            spec.update({"popupMode": "barrier", "from": "ORIGIN", "to": "TARGET"})
-        return {"skill": "vox", "template": custom_vox if (custom_vox and custom_vox.is_file()) else None, "spec": spec}
-
+    """Select by scene content. A style alone is never evidence for a map or a trend."""
+    style = storyboard.get("style", "editorial-reel")
+    scenes = timing.get("scenes") or storyboard.get("scenes") or []
     shots = []
     for idx, sc in enumerate(scenes):
-        dur = max(3.2, float(sc.get("durationSec") or 4.4))
-        vtype = str(sc.get("visualType") or "").strip().lower()
-        headline = str(sc.get("headline") or topic).strip()
-        sub = str(sc.get("subtext") or sc.get("metricLabel") or "").strip()
-        bullets = [str(b).strip() for b in (sc.get("bullets") or []) if str(b).strip()]
-
-        if style == "vox-collage":
-            # Cohesive light archival editorial world (Vox 3D map + ivory graphs + crisp light steps)
-            if idx == 0 or idx == len(scenes) - 1:
-                shot = mk_vox(sc)
-            elif vtype in ("bar_chart", "line_chart", "stat_counter"):
-                shot = mk_graph(sc, dark=False)
-            elif vtype == "timeline_steps":
-                shot = {"skill": "map-route", "template": None, "spec": {"destination": headline[:20], "minutes": max(1, 5 + idx * 3), "distance": round(2.0 + idx * 1.4, 1), "unit": "km", "accent": "#E0261C", "places": (bullets + ["Hub", "Core", "Relay", "Node", "Gate"])[:5], "seed": 7 + idx * 3}}
-            else:
-                l1, l2 = _split_two_lines(headline, 24)
-                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "the math explains why").lower() + "."], "steps": 5, "light": True}}
-        elif style == "3d-breakdown":
-            # Cohesive dark obsidian hardware cinema (3D PBR breakdown + dark graphs + GLSL horizons)
-            if vtype in ("bar_chart", "line_chart", "stat_counter"):
-                shot = mk_graph(sc, dark=True)
-            elif idx == len(scenes) - 1 or vtype == "takeaway_close":
-                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": worlds_cycle[idx % len(worlds_cycle)]}}
-            else:
-                shot = mk_breakdown(sc, idx)
-        elif style == "kurzgesagt":
-            # Cohesive deep-space flat-vector + cosmic horizon world
-            if vtype in ("bar_chart", "line_chart", "stat_counter"):
-                shot = mk_graph(sc, dark=True)
-            elif idx == len(scenes) - 1:
-                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": ["orbit", "moon", "mars"]}}
-            else:
-                tmpl = TEMPLATES_DIR / "kurzgesagt_space_radiator.html"
-                shot = {"skill": "kurzgesagt", "template": tmpl if tmpl.is_file() else None, "spec": {"tag": headline[:28].upper(), "lines": ["", "", ""]}}
-        elif style == "dan-koe":
-            # Cohesive stark obsidian/ivory minimalist line-art world
-            if vtype in ("bar_chart", "line_chart", "stat_counter"):
-                shot = mk_graph(sc, dark=True)
-            elif idx % 2 == 0:
-                l1, l2 = _split_two_lines(headline, 24)
-                shot = {"skill": "dan-koe", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "changes everything").lower() + "."], "depth": 9, "seed": 5 + idx, "light": False}}
-            else:
-                l1, l2 = _split_two_lines(headline, 24)
-                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "compounds over time").lower() + "."], "steps": 5, "light": False}}
+        dur = max(1/30, float(sc.get("durationSec") or 4.4))
+        cue = " ".join(str(sc.get(key) or "") for key in ("headline", "visualCue", "narration"))
+        headline = sc.get("headline") or storyboard.get("topic") or ""
+        data = sc.get("data") or {}
+        dark = style not in ("vox-collage", "editorial-reel")
+        graph = _graph_spec(sc, dark)
+        if graph and max(map(len, graph["labels"])) <= 12 and len(headline) <= 38:
+            skill, spec = "graph", graph
+        elif style == "3d-breakdown" and not any(data.get(k) for k in ("steps", "points", "bars", "left", "quote", "lines", "events", "value", "parts", "metric")) and re.search(r"\b(?:phone|smartphone|iphone)\b", cue, re.I) and re.search(
+                r"\b(?:teardown|layers|inside|exploded|components)\b", cue, re.I):
+            skill = "breakdown"
+            spec = {"title": "Phone", "subtitle": "Exploded view", "time": "", "date": "",
+                    "labels": [[name, ""] for name in ("Cover glass", "Display", "Frame", "Logic board", "Battery", "Back")]}
+        elif style == "dan-koe" and not (data.get("parts") or data.get("metric")) and sc.get("visualType") in ("hook_hero", "takeaway_close") and len(headline) <= 42:
+            skill = "dan-koe" if idx == 0 else "minimalistic-graphics"
+            words = headline.split()
+            pos = (len(words)+1)//2
+            spec = {"lines": [" ".join(words[:pos]), " ".join(words[pos:])], "light": False}
+        elif style == "kurzgesagt" and not (data.get("parts") or data.get("metric")) and re.search(r"\b(space|star|planet|orbit|moon|solar)\b", cue, re.I) and sc.get(
+                "visualType") in ("hook_hero", "takeaway_close"):
+            skill, spec = "kurzgesagt", {"tag": headline, "lines": ["", "", ""]}
         else:
-            # `editorial-reel`: clean data-driven modern reel matched strictly to visualType
-            if idx == 0:
-                shot = mk_vox(sc)
-            elif vtype in ("bar_chart", "line_chart", "stat_counter"):
-                shot = mk_graph(sc, dark=(idx % 2 == 1))
-            elif vtype in ("comparison_split", "code_terminal", "process_flow"):
-                shot = mk_breakdown(sc, idx)
-            elif vtype == "timeline_steps":
-                shot = {"skill": "map-route", "template": None, "spec": {"destination": headline[:20], "minutes": max(1, min(59, 4 + idx * 3)), "distance": round(1.8 + idx * 1.4, 1), "unit": "km", "accent": accent, "places": (bullets + ["Hub", "Core", "Relay", "Node", "Gate"])[:5], "seed": 7 + idx * 3}}
-            elif idx == len(scenes) - 1 or vtype == "takeaway_close":
-                shot = {"skill": "anthropic", "template": None, "spec": {"title": headline[:24], "worlds": worlds_cycle[idx % len(worlds_cycle)]}}
-            else:
-                l1, l2 = _split_two_lines(headline, 24)
-                shot = {"skill": "minimalistic-graphics", "template": None, "spec": {"lines": [l1.lower() + ".", (l2 or sub or "every single time").lower() + "."], "steps": 5, "light": (idx % 2 == 0)}}
-        shot["duration"] = dur
-        shots.append(shot)
+            skill = "study"
+            spec = {"category": storyboard.get("category"), "style": style, "captions": "off",
+                    "beats": [row.get("headline") or "" for row in scenes], "beat": idx,
+                    "scenes": [{**sc, "headline": headline, "startSec": 0, "durationSec": dur, "data": data}]}
+        # A matching mechanism may illustrate text-only shots. Never replace an
+        # authored chart, process, comparison or quote with a generic prop.
+        if (skill == "study" and sc.get("visualType") in ("hook_hero", "takeaway_close")
+                and not (data.get("parts") or data.get("metric"))
+                and re.search(r"\bzippers?\b", storyboard.get("topic", "") + " " + cue, re.I)
+                and re.search(r"teeth|slider|wedge|interlock|zipper|channel|tunnel|sideways", cue, re.I)):
+            spec["model"] = "zipper"
+            spec["action"] = _zipper_action(cue)
+        shots.append({"skill": skill, "spec": spec, "duration": dur, "template": None})
     return shots
 
 
+def _prepare_planned_shot(shot, folder):
+    skill = shot["skill"]
+    span = {"vox": 4.65, "breakdown": 4.55, "graph": 3.85, "kurzgesagt": 4.35}.get(skill, 0.0)
+    if skill == "study":
+        _prepare_stage(shot["spec"].get("model", "diagram"), folder, shot["spec"], shot["duration"])
+    else:
+        prepare_skill_shot(skill, shot["spec"], span or shot["duration"], folder, custom_template=shot["template"])
+    return span
+
+
+def storyboard_frames(board):
+    """Sample real shot templates before narration. No voice, packaging or library job."""
+    study = board.get("study")
+    if not is_available() or not (study or (board["style"] in MULTI_SKILL_STYLES and
+            board["renderMode"] == "fast" and board["format"] in ("quick", "short"))):
+        raise ValueError("Use the full video preview for this style.")
+    with tempfile.TemporaryDirectory(prefix="explainer-frames-") as temp:
+        root = Path(temp)
+        frames = []
+
+        if study:
+            scenes = [dict(sc, durationSec=4, startSec=4*i) for i, sc in enumerate(board["scenes"])]
+            stage = prepare_study(study, root, {"scenes": scenes, "totalDurationSec": 4*len(scenes)}, "off")
+            times = [sc["startSec"] + 3.2 for sc in scenes]
+            snap_skill_shot(stage, times, root / "frames")
+            paths = [root / "frames" / f"t_{t:.2f}.png" for t in times]
+        else:
+            times = []
+            for index, shot in enumerate(build_skill_shots_from_storyboard(board, {})):
+                span = _prepare_planned_shot(shot, root / f"shot-{index}")
+                times.append(.84 * (span or shot["duration"]))
+            subprocess.run([_node_bin(), str(RENDER_SCRIPT), "storyboard", str(root),
+                            ",".join(map(str, times))], check=True)
+            paths = [root / f"{i}.png" for i in range(len(times))]
+        for png in paths:
+            jpg = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(png),
+                "-vf", "scale=450:800", "-q:v", "3", "-f", "mjpeg", "pipe:1"])
+            frames.append("data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii"))
+        return frames
+
+
 def render_storyboard_with_skills(project_dir, storyboard, timing, out_mp4, *, caption_style="viral-gold",
-                                  fps=30, workers=4, thumb_png=None, on_progress=None):
+                                  fps=30, workers=4, thumb_png=None, on_progress=None, quality="looks"):
     """Compile and render a full 2PixelHack storyboard using real 3D/GLSL/vector animation skills."""
     project_dir = Path(project_dir)
     project_dir.mkdir(parents=True, exist_ok=True)
@@ -499,16 +459,20 @@ def render_storyboard_with_skills(project_dir, storyboard, timing, out_mp4, *, c
     if not shots:
         raise RuntimeError("No storyboard shots available for multi-skill render.")
 
-    anim_span = {"vox": 4.65, "breakdown": 4.55, "graph": 3.85, "kurzgesagt": 4.35}
     shot_mp4s = []
+    elapsed = 0.0
+    frames = 0
     for idx, sh in enumerate(shots):
         if on_progress:
             on_progress(f"Rendering skill shot {idx + 1}/{len(shots)} ({sh['skill']}, {sh['duration']:.1f}s)...")
         shot_dir = project_dir / f"shot_{idx + 1:02d}_{sh['skill']}"
         shot_mp4 = project_dir / f"shot_{idx + 1:02d}_{sh['skill']}.mp4"
-        a_dur = anim_span.get(sh["skill"], 0.0)
-        prepare_skill_shot(sh["skill"], sh["spec"], a_dur or sh["duration"], shot_dir, custom_template=sh["template"])
-        render_skill_shot(shot_dir, sh["duration"], shot_mp4, fps=fps, workers=workers, width=1080, height=1920, anim_duration=a_dur)
+        a_dur = _prepare_planned_shot(sh, shot_dir)
+        # Round cumulative boundaries, not each scene in isolation.
+        elapsed += sh["duration"]
+        count = max(1, round(elapsed * fps) - frames)
+        frames += count
+        render_skill_shot(shot_dir, count / fps, shot_mp4, fps=fps, workers=workers, width=1080, height=1920, anim_duration=a_dur)
         shot_mp4s.append(shot_mp4)
         if idx == 0 and thumb_png:
             snap_dir = project_dir / "thumb_snap"
@@ -522,7 +486,7 @@ def render_storyboard_with_skills(project_dir, storyboard, timing, out_mp4, *, c
                     str(thumb_png),
                 ], check=True)
 
-    burn = str(caption_style or "viral-gold").lower() != "none"
+    burn = str(caption_style or "viral-gold").lower() not in ("off", "none")
     return assemble_multi_skill_short(
         shot_mp4s,
         timing["audioFile"],
@@ -530,5 +494,56 @@ def render_storyboard_with_skills(project_dir, storyboard, timing, out_mp4, *, c
         out_mp4,
         work_dir=project_dir / "assemble",
         burn_captions=burn,
-        crf=18,
+        kinetic=caption_style != "clean",
+        crf={"draft": 24, "looks": 18, "delivery": 16}[quality],
     )
+
+
+# Continuous, seekable films use only bundled code. A storyboard can select a
+# study by name, never supply an executable path or JavaScript.
+STUDIES = ("night-sight", "rebound", "zipper", "gears", "moon-phases", "pixel-runs")
+
+
+def prepare_study(name, project_dir, timing, captions):
+    if name not in STUDIES or len(timing["scenes"]) != 7:
+        raise ValueError("Expected a bundled seven-beat study.")
+    return _prepare_stage(name, Path(project_dir) / "stage",
+                          {"study": name, "scenes": timing["scenes"], "captions": captions},
+                          timing["totalDurationSec"])
+
+
+def _prepare_stage(name, destination, spec, duration):
+    root = TEMPLATES_DIR / "studies"
+    folder = prepare_skill_shot("study", spec, duration, destination, custom_template=root / "stage.html")
+    shutil.copy2(root / "stage.js", folder / "stage.js")
+    shutil.copy2(root / f"{name}.js", folder / "film.js")
+    if name == "moon-phases":
+        for asset in ("moon_albedo.jpg", "earth_day.jpg", "earth_clouds.png"):
+            shutil.copy2(TEMPLATES_DIR / "textures" / asset, folder / asset)
+    return folder
+
+
+def render_cover(folder, at, thumb_png, title):
+    """The moment `at` of a study with its question in place of headline and captions. False when the stage cannot do it."""
+    plain = " ".join("".join(c for c in title if unicodedata.category(c) not in ("So", "Sk", "Cf", "Cn", "Me") and c != "\ufe0f").split())
+    stage = folder / "stage.js"  # a stage from before covers existed would draw its headline
+    if not stage.is_file() or "__cover" not in stage.read_text(encoding="utf-8"):
+        return False
+    done = subprocess.run([_node_bin(), str(RENDER_SCRIPT), "cover", str(folder), f"{at:.2f}", str(thumb_png), plain], capture_output=True, timeout=120, check=False) if plain else None
+    return bool(done and done.returncode == 0 and Path(thumb_png).is_file())
+
+
+def render_study(folder, timing, out_mp4, thumb_png, *, quality="delivery", cover=0.6, title=""):
+    silent = folder.parent / "picture.mp4"
+    render_skill_shot(folder, timing["totalDurationSec"], silent)
+    subprocess.run([
+        "ffmpeg", "-y", "-v", "error", "-i", str(silent), "-i", str(timing["audioFile"]),
+        "-map", "0:v:0", "-map", "1:a:0", "-vf", "scale=in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv,setsar=1",
+        "-c:v", "libx264", "-profile:v", "high", "-crf", {"draft": "24", "looks": "19", "delivery": "17"}[quality], "-pix_fmt", "yuv420p",
+        "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-movflags", "+faststart", str(out_mp4),
+    ], check=True)
+    if not (title and render_cover(folder, cover, thumb_png, title)):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover:.2f}", "-i", str(out_mp4),
+                        "-frames:v", "1", str(thumb_png)], check=True)
+    silent.unlink()

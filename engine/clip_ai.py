@@ -20,11 +20,12 @@ class Provider(NamedTuple):
     npm_package: str = ""
 
 
-DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-xhigh"
-DEFAULT_ANTIGRAVITY_EFFORT = "xhigh"
+DEFAULT_ANTIGRAVITY_MODEL = "gemini-4-neon-high"
+DEFAULT_ANTIGRAVITY_EFFORT = "high"
+DEFAULT_CLAUDE_MODEL = "claude-opus-5-6"
 
 PROVIDERS = {
-    "antigravity": Provider("Antigravity CLI (Gemini Neon · XHigh)", "agy"),
+    "antigravity": Provider("Antigravity CLI (Gemini Neon · High)", "agy"),
     "codex": Provider("Codex CLI", "codex", "@openai/codex"),
     "claude": Provider("Claude Code", "claude", "@anthropic-ai/claude-code"),
     "gemini": Provider("Gemini CLI", "gemini", "@google/gemini-cli"),
@@ -166,7 +167,9 @@ def cli_error(label, output, timed_out=False):
 def request_for(provider, prompt, workdir, *, effort="low"):
     """Build a single headless request and describe where the CLI puts its final answer."""
     if provider == "claude":
-        return (["-p", "--output-format", "text", "--tools", "", "--strict-mcp-config",
+        # Safe mode ignores the user's own model setting, so the model is named here.
+        model = os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
+        return (["-p", "--model", model, "--effort", effort, "--output-format", "text", "--tools", "", "--strict-mcp-config",
                  "--no-session-persistence", "--safe-mode"], prompt, "")
     if provider == "codex":
         return (["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
@@ -179,7 +182,7 @@ def request_for(provider, prompt, workdir, *, effort="low"):
                  "--policy", str(policy), "-e", "none"], prompt, "response")
     if provider == "antigravity":
         # Headless JSON streaming accepts transcripts over stdin on every OS.
-        # Locked to Gemini Neon (XHigh) with xhigh reasoning effort unless explicitly overridden via env.
+        # Locked to Gemini Neon (High) with high reasoning effort unless explicitly overridden via env.
         deny = [f"{action}(*)" for action in
                 ("command", "read_file", "write_file", "read_url", "execute_url", "mcp")]
         settings = json.dumps({"toolPermission": "strict", "permissions": {"deny": deny}})

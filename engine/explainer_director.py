@@ -34,6 +34,16 @@ FORBIDDEN_PATTERNS = (
 
 def _style_craft_brief(style_id):
     briefs = {
+        "zach-3d": (
+            "STYLE: Mechanical cutaway. Open mid-action with the subject filling the frame. "
+            "Show a force, follow its effect into an enlarged section, then reverse or replay the mechanism. "
+            "Use layered depth, projected callouts, cast shadows and one highlighted moving part. "
+            "Maintain camera direction, materials and object identity across cuts."
+        ),
+        "editorial-reel": (
+            "STYLE: Editorial story. Follow one object or worked example across a warm paper stage. "
+            "Use oversized numbers, physical motion and accurate labeled diagrams. Never invent chart data."
+        ),
         "stick-figure": (
             "STYLE: Stick-Figure Explainer (Casually Explained / Viral Stickman). "
             "Warm cream canvas (#F7F3E9) with bold #18181B ink strokes, sunlit floor horizon, full-body cartoon stick-figure "
@@ -135,8 +145,8 @@ def direct_bespoke_scenes(provider, project_dir, storyboard, timing, *, caption_
         })
 
     safe_zone_note = (
-        f"Canvas is VERTICAL SHORT {w}x{h}. Keep all essential visuals & text inside x:[68..940], y:[120..1580] "
-        "(leave right edge >=120px clear for Shorts icons and bottom >=240px clear for Shorts overlay)."
+        f"Canvas is VERTICAL SHORT {w}x{h}. Keep all essential visuals & text inside x:[68..940], y:[360..1420] "
+        "(leave right edge >=120px clear for Shorts icons and bottom >=500px clear for Shorts overlay)."
         if is_short else
         f"Canvas is WIDESCREEN {w}x{h}. Keep all essential text & graphics inside x:[84..1836], y:[56..980]."
     )

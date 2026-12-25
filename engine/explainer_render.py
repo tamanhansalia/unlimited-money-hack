@@ -46,6 +46,17 @@ LEGACY_STYLE_MAP = {
 MOTION_BLUR_STYLES = {"editorial-reel", "zach-3d", "stick-figure", "cinematic-board", "fireship-tech", "3d-breakdown"}
 
 
+def _bar_layout(bars):
+    """Position every HTML bar relative to the same zero on a signed scale."""
+    values = [float(b["value"]) for b in bars]
+    low, high = min([0, *values]), max([0, *values])
+    span = high - low or 1
+    for bar, value in zip(bars, values):
+        left = (min(0, value) - low) / span * 100
+        width = abs(value) / span * 100
+        yield bar, round(left, 5), round(width, 5)
+
+
 def _esc(value):
     return html.escape(str(value or ""), quote=True)
 
@@ -1015,22 +1026,20 @@ def _build_vox_collage_scene(sid, scene, index, total, theme, fmt_spec, caption_
         body_html = f"""
         <div class="vox-cutout vox-tilt-l" id="{sid}-main">
           <div class="vox-pin"></div>
-          <div class="vox-fig">FIG. {index + 1:02d} · VERIFIED METRIC</div>
+          <div class="vox-fig">FIG. {index + 1:02d} · METRIC</div>
           <div class="vox-mega-num">{val}</div>
           <div class="vox-highlight-wrap"><span class="vox-hl-bar" id="{sid}-hl"></span><span class="vox-unit">{unit}</span></div>
           {f'<div class="vox-stamp">{delta}</div>' if delta else ''}
         </div>"""
     elif vtype == "bar_chart":
         bars = (data.get("bars") or [])[:4]
-        max_v = max([float(b.get("value") or 1) for b in bars] or [1])
         rows = []
-        for bi, b in enumerate(bars):
-            pct = max(12, min(100, round((float(b.get("value") or 1) / max_v) * 100)))
+        for bi, (b, left, pct) in enumerate(_bar_layout(bars)):
             hi = "vox-bar-hi" if b.get("highlight") else ""
             rows.append(
                 f'<div class="vox-bar-row">'
                 f'  <div class="vox-bar-top"><span>{_esc(b.get("label"))}</span><strong>{_esc(b.get("display"))}</strong></div>'
-                f'  <div class="vox-bar-track"><div class="vox-bar-fill {hi}" data-w="{pct}" style="width:0%;"></div></div>'
+                f'  <div class="vox-bar-track"><div class="vox-bar-fill {hi}" data-w="{pct}" style="margin-left:{left}%;width:0%;"></div></div>'
                 f'</div>'
             )
         body_html = f'<div class="vox-cutout vox-tilt-r" id="{sid}-main"><div class="vox-pin"></div><div class="vox-fig">FIG. {index + 1:02d} · DATA COMPARISON</div>{"".join(rows)}</div>'
@@ -1371,15 +1380,13 @@ def _build_cinematic_board_scene(sid, scene, index, total, theme, fmt_spec, capt
         tl.to('#{sid}-hl', {{ scaleX: 1, duration: 0.6, ease: 'power3.out' }}, 0.3);"""
     elif vtype == "bar_chart":
         bars = (data.get("bars") or [])[:4]
-        max_v = max([float(b.get("value") or 1) for b in bars] or [1])
         rows = []
-        for bi, b in enumerate(bars):
-            pct = max(14, min(100, round((float(b.get("value") or 1) / max_v) * 100)))
+        for bi, (b, left, pct) in enumerate(_bar_layout(bars)):
             hi = "is-hi" if b.get("highlight") else ""
             rows.append(
                 f'<div class="cb-bar-item">'
                 f'  <div class="cb-bar-lbl"><span>{_esc(b.get("label"))}</span><strong>{_esc(b.get("display"))}</strong></div>'
-                f'  <div class="cb-bar-track"><div class="cb-bar-fill {hi}" data-w="{pct}" style="width:0%;"></div></div>'
+                f'  <div class="cb-bar-track"><div class="cb-bar-fill {hi}" data-w="{pct}" style="margin-left:{left}%;width:0%;"></div></div>'
                 f'</div>'
             )
         body_html = f'<div class="cb-board-panel" id="{sid}-main"><div class="cb-pushpin"></div>{"".join(rows)}</div>'
@@ -1621,16 +1628,14 @@ def _build_kurzgesagt_scene(sid, scene, index, total, theme, fmt_spec, caption_s
     extra_js = ""
     if vtype == "bar_chart":
         bars = (data.get("bars") or [])[:4]
-        max_v = max([float(b.get("value") or 1) for b in bars] or [1])
         orb_cols = ["#38BDF8", "#F472B6", "#FBBF24", "#34D399"]
         rows = []
-        for bi, b in enumerate(bars):
-            pct = max(16, min(100, round((float(b.get("value") or 1) / max_v) * 100)))
+        for bi, (b, left, pct) in enumerate(_bar_layout(bars)):
             c = "#FBBF24" if b.get("highlight") else orb_cols[bi % len(orb_cols)]
             rows.append(
                 f'<div class="kz-bar-item">'
                 f'  <div class="kz-bar-meta"><span class="kz-pill" style="background:{c};color:#090D24;">{_esc(b.get("label"))}</span><strong>{_esc(b.get("display"))}</strong></div>'
-                f'  <div class="kz-bar-bg"><div class="kz-bar-glow" data-w="{pct}" style="background:linear-gradient(90deg,{c},#FFFFFF);width:0%;"></div></div>'
+                f'  <div class="kz-bar-bg"><div class="kz-bar-glow" data-w="{pct}" style="margin-left:{left}%;background:linear-gradient(90deg,{c},#FFFFFF);width:0%;"></div></div>'
                 f'</div>'
             )
         visual_html = f'<div class="kz-bars" id="{sid}-vis">{"".join(rows)}</div>'
@@ -2043,15 +2048,13 @@ def _build_fireship_tech_scene(sid, scene, index, total, theme, fmt_spec, captio
         });"""
     elif vtype == "bar_chart":
         bars = (data.get("bars") or [])[:4]
-        max_v = max([float(b.get("value") or 1) for b in bars] or [1])
         items = []
-        for bi, b in enumerate(bars):
-            pct = max(12, min(100, round((float(b.get("value") or 1) / max_v) * 100)))
+        for bi, (b, left, pct) in enumerate(_bar_layout(bars)):
             hi = "is-hi" if b.get("highlight") else ""
             items.append(
                 f'<div class="fs-bar-row">'
                 f'  <div class="fs-bar-lbl"><span>{_esc(b.get("label"))}</span><strong class="{hi}">{_esc(b.get("display"))}</strong></div>'
-                f'  <div class="fs-bar-rail"><div class="fs-bar-beam {hi}" data-w="{pct}" style="width:0%;"></div></div>'
+                f'  <div class="fs-bar-rail"><div class="fs-bar-beam {hi}" data-w="{pct}" style="margin-left:{left}%;width:0%;"></div></div>'
                 f'</div>'
             )
         vis_html = f'<div class="fs-bars" id="{sid}-vis">{"".join(items)}</div>'
@@ -2492,20 +2495,26 @@ def _build_editorial_reel_scene(sid, scene, index, total, theme, fmt_spec, capti
     </div>
   </div>"""
     elif vtype in ("stat_counter", "bar_chart", "line_chart"):
-        raw_val = str(data.get("value") or (data.get("bars") or [{}])[-1].get("display") or (data.get("points") or [{}])[-1].get("display") or "84%")
-        num_match = re.search(r"(\d+(?:\.\d+)?)", raw_val)
-        pct = min(96.0, max(12.0, float(num_match.group(1)) if num_match else 74.0))
-        if "%" not in raw_val:
-            pct = 76.0
-        circum = 2 * math.pi * 210
-        dash_len = circum * (pct / 100.0)
-        stage_html = f"""
-  <div class="er-pie-stage" id="{sid}-stage">
+        rows = data.get("bars") or data.get("points") or [{}]
+        raw_val = str(data.get("value") or rows[-1].get("display") or "")
+        unit = data.get("unit") or ""
+        if unit and unit not in raw_val:
+            raw_val = unit + raw_val if unit in ("$", "€", "£", "₹") else raw_val + unit
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*%", raw_val.strip())
+        ring = ""
+        if match and float(match[1]) <= 100:
+            circum = 2 * math.pi * 210
+            dash_len = circum * float(match[1]) / 100
+            ring = f"""
     <svg class="er-pie-svg" viewBox="0 0 640 640" width="{620 if is_short else 520}" height="{620 if is_short else 520}">
       <circle cx="320" cy="320" r="210" fill="none" stroke="#1D2430" stroke-width="195"/>
       <circle id="{sid}-slice" cx="320" cy="320" r="210" fill="none" stroke="#F06A00" stroke-width="195"
               stroke-dasharray="{dash_len:.1f} {circum:.1f}" stroke-dashoffset="{dash_len:.1f}" transform="rotate(-90 320 320)"/>
     </svg>
+"""
+        stage_html = f"""
+  <div class="er-pie-stage" id="{sid}-stage">
+    {ring}
     <div class="er-pie-caption">
       <div class="er-big-num">{_esc(raw_val)}</div>
       <div class="er-big-lbl">{headline}</div>

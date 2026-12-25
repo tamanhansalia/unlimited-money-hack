@@ -1,0 +1,20 @@
+{
+  "study":"zipper",
+  "topic":"How a zipper locks its teeth",
+  "style":"zach-3d", "category":"explainer","voiceId":"kokoro:am_fenrir",
+  "source":"https://www.ykk.com/english/ykk/tech/01.html",
+  "packageOverride":{
+    "title":"The hidden Y inside a zipper",
+    "description":"A 3D cutaway follows a zipper as its slider guides two rows of teeth into one interlocking chain. The simplified model shows why it opens in reverse. https://www.ykk.com/english/ykk/tech/01.html",
+    "tags":["zipper", "how it works", "mechanical animation", "3D", "shorts"]
+  },
+  "scenes":[
+    {"headline":"Pull sideways", "narration":"Pull sideways on a closed zipper, and the teeth hold tight.", "sound":[["zip",0.01],["bass_drop",1.3]]},
+    {"headline":"One tiny slider", "narration":"But slide this tiny piece down, and they come apart with almost no effort.", "sound":[["zip",1.2]]},
+    {"headline":"The hidden Y", "narration":"Lift the cover off the slider. Hidden inside is a tunnel shaped like a Y.", "sound":[["whip",0.33],["pop",2.7]]},
+    {"headline":"Two rows in", "narration":"Pull up, and two rows of teeth feed into the wide end.", "sound":[["zip",0.42]]},
+    {"headline":"One chain out", "narration":"The walls squeeze them together. Each tooth slips into a gap on the opposite side.", "sound":[["click",0.48],["click",1.14],["click",1.85],["click",2.6],["click",3.32]]},
+    {"headline":"Run it backwards", "narration":"Reverse direction, and the wedge in the middle peels them apart, one pair at a time.", "sound":[["whip",0.15],["zip",2.4]]},
+    {"headline":"One pair at a time", "narration":"That's why one finger can open what two hands struggle to pull apart.", "sound":[["click",0.4],["zip",1.3],["zip",3.2]]}
+  ]
+}

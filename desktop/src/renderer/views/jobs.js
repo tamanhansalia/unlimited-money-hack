@@ -1,11 +1,14 @@
 import { debounce, h, icon, isTyping, reconcile, setText } from '../core/dom.js';
 import { button, chip, emptyState, progressBar, setBusy, setProgress, spinner } from '../core/components.js';
 import { plural } from '../core/format.js';
-import { cancelJob, dismissJob, getJob, isActiveJob, refreshJobs, stageLabel } from '../core/jobs.js';
+import { canResumeFilm, cancelJob, dismissJob, getJob, isActiveJob, refreshJobs, resumeFilm, stageLabel } from '../core/jobs.js';
 import { hrefFor, openGeneration, openExplainer } from '../core/router.js';
 import { state, subscribe } from '../core/store.js';
 import { platformInfo } from '../core/account.js';
-import { canRescheduleJob, isPublishingActive, postingTime, publishingStatus, refreshPublishingJobs } from '../core/publishing-jobs.js';
+import {
+  canRescheduleJob, canRetryJob, isPublishingActive, isRetryingJob, postingTime,
+  publishingStatus, refreshPublishingJobs, retryPublishingJob
+} from '../core/publishing-jobs.js';
 import { openClipSheet } from './sheet.js';
 import { openRescheduleDialog } from './reschedule.js';
 
@@ -28,7 +31,7 @@ const STATUSES = {
 function jobMessage(job) {
   switch (job.status) {
     case 'queued': return job.cancelling ? stageLabel(job) : '';
-    case 'done': return job.addedCount ? `${plural(job.addedCount, 'clip')} generated` : 'No clips found.';
+    case 'done': return job.changes ? 'Film changed' : job.addedCount ? `${plural(job.addedCount, 'clip')} generated` : 'No clips found.';
     case 'error': return job.error || 'Generation failed.';
     case 'cancelled': return job.saved ? `${plural(job.saved, 'clip')} saved` : '';
     default: return stageLabel(job);
@@ -70,10 +73,15 @@ function createRow(job, sourceKey) {
     if (previous.kind === 'explainer') openExplainer(previous.options || { topic: previous.label });
     else openGeneration(previous);
   } });
+  const resume = button({ label: 'Continue film', icon: 'play', variant: 'primary', size: 'sm',
+    title: 'Keeps the script, the narration and the shots that are done', onClick: () => {
+      const previous = getJob(job.id);
+      if (previous && resumeFilm(previous)) void dismissJob(previous.id);
+    } });
   const manage = h('a', { class: 'btn btn--sm', href: hrefFor.autopilot() }, 'Manage in Autopilot', icon('arrow-right'));
   const dismiss = button({ label: 'Dismiss', variant: 'ghost', size: 'sm', onClick: () => dismissJob(job.id) });
   const actionsCell = h('td', { class: 'job__cell-actions', dataset: { label: 'Actions' } },
-    h('div', { class: 'job__actions' }, stop, view, retry, manage, dismiss));
+    h('div', { class: 'job__actions' }, stop, view, resume, retry, manage, dismiss));
 
   const row = h('tr', { class: 'job', 'aria-labelledby': title.id },
     h('th', { scope: 'row', class: 'job__cell-main' },
@@ -82,14 +90,14 @@ function createRow(job, sourceKey) {
     badge,
     detailCell,
     actionsCell);
-  row.refs = { title, target, badge, stage, percent, bar, progress, detail, stop, stopLabel, view, retry, manage, dismiss };
+  row.refs = { title, target, badge, stage, percent, bar, progress, detail, stop, stopLabel, view, resume, retry, manage, dismiss };
   paintRow(row, job, sourceKey);
   return row;
 }
 
 function paintRow(row, job, sourceKey) {
   if (row.job === job && row.sourceKey === sourceKey) return;
-  const { title, target, badge, stage, percent, bar, progress, detail, stop, stopLabel, view, retry, manage, dismiss } = row.refs;
+  const { title, target, badge, stage, percent, bar, progress, detail, stop, stopLabel, view, resume, retry, manage, dismiss } = row.refs;
   if (row.job?.status !== job.status) {
     const status = STATUSES[job.status];
     badge.replaceChildren(chip(status.label, { kind: status.kind, live: status.live, dot: true }));
@@ -135,7 +143,8 @@ function paintRow(row, job, sourceKey) {
   setText(stopLabel, job.cancelling ? 'Stopping…' : job.status === 'queued' ? 'Cancel' : 'Stop');
   dismiss.hidden = active;
   setBusy(dismiss, job.dismissing, 'Dismissing…');
-  retry.hidden = active || Boolean(job.autopilot);
+  resume.hidden = !canResumeFilm(job);
+  retry.hidden = active || Boolean(job.autopilot) || Boolean(job.changes);
   manage.hidden = !active || !job.autopilot;
   view.hidden = active || !sourceKey;
   if (sourceKey) view.href = hrefFor.source(sourceKey);
@@ -155,6 +164,9 @@ function createPublishingRow(post, clip) {
   const error = h('p', { class: 'job__detail job__publishing-error selectable', role: 'status' });
   const fallback = h('span', { class: 'job__detail muted', text: '—' });
   const detailCell = h('td', { class: 'job__cell-detail', dataset: { label: 'Details' } }, error, time, fallback);
+  const retryBtn = button({ label: 'Continue', icon: 'arrow-clockwise', variant: 'primary', size: 'sm', onClick: () => {
+    if (row.post) void retryPublishingJob(row.post);
+  } });
   const reschedule = button({ label: 'Reschedule', icon: 'calendar-dots', size: 'sm', onClick: () => {
     if (row.post) void openRescheduleDialog(row.post);
   } });
@@ -164,7 +176,7 @@ function createPublishingRow(post, clip) {
     if (current) openClipSheet(current.source.key, current.id);
   } });
   const actionsCell = h('td', { class: 'job__cell-actions', dataset: { label: 'Actions' } },
-    h('div', { class: 'job__actions' }, reschedule, preview));
+    h('div', { class: 'job__actions' }, retryBtn, reschedule, preview));
 
   const row = h('tr', { class: 'job', 'aria-label': 'Publishing job' },
     h('th', { scope: 'row', class: 'job__cell-main' },
@@ -173,13 +185,13 @@ function createPublishingRow(post, clip) {
     badge,
     detailCell,
     actionsCell);
-  row.refs = { title, destination, badge, time, error, fallback, reschedule, rescheduleLabel, preview };
+  row.refs = { title, destination, badge, time, error, fallback, retryBtn, reschedule, rescheduleLabel, preview };
   paintPublishingRow(row, post, clip);
   return row;
 }
 
 function paintPublishingRow(row, post, clip) {
-  const { title, destination, badge, time, error, fallback, reschedule, rescheduleLabel, preview } = row.refs;
+  const { title, destination, badge, time, error, fallback, retryBtn, reschedule, rescheduleLabel, preview } = row.refs;
   const platform = platformInfo(post.platform);
   const status = publishingStatus(post);
   if (row.statusLabel !== status.label) badge.replaceChildren(chip(status.label, { kind: status.tone, live: status.live, dot: true }));
@@ -206,6 +218,12 @@ function paintPublishingRow(row, post, clip) {
     time.title = date;
   }
   fallback.hidden = showError || showTime;
+  const focused = document.activeElement;
+  const retrying = isRetryingJob(post.id);
+  const canRetry = retrying || canRetryJob(post, clip);
+  retryBtn.hidden = !canRetry;
+  setBusy(retryBtn, retrying, 'Continuing…');
+  if (canRetry) retryBtn.setAttribute('aria-label', `Continue ${post.title || 'post'} on ${platform.name}`);
   const editable = canRescheduleJob(post);
   reschedule.hidden = !editable;
   if (editable) {
@@ -214,6 +232,7 @@ function paintPublishingRow(row, post, clip) {
     reschedule.setAttribute('aria-label', `${actionLabel} ${post.title || 'post'} on ${platform.name}`);
   }
   preview.hidden = !clip?.source?.key;
+  if (focused === retryBtn && retryBtn.hidden) (preview.hidden ? title : preview).focus({ preventScroll: true });
 }
 
 function itemHaystack(item) {

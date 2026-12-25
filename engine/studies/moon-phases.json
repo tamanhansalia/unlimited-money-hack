@@ -1,0 +1,19 @@
+{
+  "study":"moon-phases","topic":"Why the Moon changes shape",
+  "style":"kurzgesagt","category":"explainer","voiceId":"kokoro:af_heart",
+  "source":"https://science.nasa.gov/moon/moon-phases/",
+  "packageOverride":{
+    "title":"What Hides the Rest of a Crescent Moon?",
+    "description":"Follow the Moon from above its orbit and from Earth at the same time. The orbit diagram exaggerates sizes and compresses distance. The lunar phase view uses northern hemisphere orientation. Source https://science.nasa.gov/moon/moon-phases/",
+    "tags":["Moon phases","astronomy","space","lunar orbit"]
+  },
+  "scenes":[
+    {"headline":"Where did the rest go?","narration":"What's covering the rest of this crescent Moon?","sound":[["chime",0.16]]},
+    {"headline":"A change of view","narration":"Nothing. Look down from space. The Sun lights up half the Moon.","sound":[["whip",0.36]]},
+    {"headline":"New Moon","narration":"At new moon, the sunlit half faces away from us.","sound":[["pop",0.26]]},
+    {"headline":"Waxing crescent","narration":"As the Moon swings around Earth, a sliver of daylight comes into view.","sound":[["chime",0.6]]},
+    {"headline":"First quarter","narration":"A quarter of the way around, we see a half circle.","sound":[["marker",0.28]]},
+    {"headline":"Full Moon","narration":"Across the orbit, the bright side faces us. That's a full moon.","sound":[["riser",0.86],["chime",1.9]]},
+    {"headline":"Same Moon, new angle","narration":"The bright patch shrinks back to a crescent. Only our viewing angle changed.","sound":[["whip",0.12],["chime",2.72]]}
+  ]
+}

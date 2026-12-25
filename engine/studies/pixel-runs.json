@@ -1,0 +1,19 @@
+{
+  "study":"pixel-runs","topic":"How run-length encoding shrinks pixel art",
+  "style":"editorial-reel","category":"tech","voiceId":"kokoro:af_heart",
+  "source":"https://www.csfieldguide.org.nz/en/chapters/coding-compression/run-length-encoding/",
+  "packageOverride":{
+    "title":"How 12 Pixels Fit in 4 Bytes",
+    "description":"This example uses a one-byte palette index per pixel. Each run uses one byte for its count and one for its color. Compare the same twelve positions filled in blocks and in alternating colors. File headers and palette storage are excluded. Source https://www.csfieldguide.org.nz/en/chapters/coding-compression/run-length-encoding/",
+    "tags":["pixel art","lossless compression","run length encoding","computer science"]
+  },
+  "scenes":[
+    {"headline":"Can you shrink this?","narration":"Can you shrink this picture without losing a single pixel?","sound":[["pop",0.1],["pop",0.43]]},
+    {"headline":"Look at one row","narration":"Take this row. Twelve pixels, one byte per color.","sound":[["marker",0.12],["click",1.3]]},
+    {"headline":"Count the repeats","narration":"Instead of writing blue eight times, just say eight blue. Then four orange.","sound":[["click",0.3],["click",1.2],["pop",2.69]]},
+    {"headline":"Run-length encoding","narration":"One byte for the count. One for the color. Two runs take four bytes instead of twelve.","sound":[["pop",0.3],["pop",1.0],["chime",2.38]]},
+    {"headline":"Play it backwards","narration":"Read the counts back, and every pixel lands exactly where it started.","sound":[["whip",0.09],["click",0.92],["click",1.62]]},
+    {"headline":"Now alternate","narration":"But alternate the colors, and every single pixel needs its own count.","sound":[["marker",0.16],["click",1.1],["click",1.66]]},
+    {"headline":"The catch","narration":"That's twenty-four bytes. The trick only pays when colors repeat in long runs.","sound":[["bass_drop",0.04],["chime",2.55]]}
+  ]
+}

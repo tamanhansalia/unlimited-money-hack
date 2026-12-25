@@ -27,6 +27,8 @@ export function createCliFields({ generationId, seoId, onChange, onUpdate }) {
     provider: providerField(generationId, 'Generation CLI', 'Finds highlights and writes subtitles.'),
     seoProvider: providerField(seoId, 'SEO CLI', 'Writes titles, descriptions, tags and X posts.')
   };
+  if (generationId === 'exp-cli') fields.provider.root.querySelector('.cli-field__hint').textContent =
+    'Researches topics, writes scripts and directs custom animation.';
   const rescan = button({ label: 'Rescan', ariaLabel: 'Rescan installed CLIs', icon: 'arrows-clockwise', size: 'sm' });
   const notice = h('p', { class: 'field__msg cli-notice', role: 'status' });
   let values = { provider: '', seoProvider: '' };
@@ -41,12 +43,12 @@ export function createCliFields({ generationId, seoId, onChange, onUpdate }) {
   const effectiveId = role => (role === 'seoProvider' && values.seoProvider) || generationIdForRun();
   const hasInstalled = id => installed.has(id);
 
-  function selection() {
+  function selection({ writingOnly = false } = {}) {
     const provider = installed.get(effectiveId('provider'));
     const seo = installed.get(effectiveId('seoProvider'));
-    if (scanning || testing || !provider || !seo) return null;
+    if (scanning || testing || !provider || (!writingOnly && !seo)) return null;
     return { provider: provider.id, providerLabel: provider.label, seoProvider: values.seoProvider || undefined,
-      seoProviderLabel: seo.label };
+      seoProviderLabel: seo?.label };
   }
 
   function paintOptions() {

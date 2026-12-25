@@ -1229,3 +1229,81 @@ test('start() immediately reports running state and surfaces lastNotice + openSl
   assert.equal(updated.profiles[0].state.lastNotice, null);
   assert.equal(updated.profiles[0].state.openSlots, 1);
 });
+
+test('recoverable browser/upload publish failures keep rendered clips queued for recovery on the next run', async t => {
+  const start = new Date(2026, 11, 21, 10, 0, 0).getTime();
+  let publishAttempts = 0;
+  const { automation, calls, clips } = await setup(t, {
+    now: () => start,
+    accounts: async () => ({ activeId: 'pub-1', profiles: [{ id: 'pub-1', name: 'ATX Direct', platforms: ['youtube', 'facebook'], accounts: { facebook: 'browser-fb:123' } }] }),
+    publish: async (clipId, platforms, details, targetId, date) => {
+      calls.publish.push([clipId, platforms, details, targetId, date]);
+      publishAttempts++;
+      if (publishAttempts === 1) {
+        throw new Error('facebook: Chrome profile “ATX” is not connected to BrowserSkill. Open your “ATX” Chrome window and retry.');
+      }
+      const clip = clips.find(item => item.id === clipId);
+      if (clip) clip.status = 'completed';
+      return { scheduledDates: [date] };
+    }
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base,
+    videosPerRun: 1,
+    clips: 1,
+    repeatHours: 6,
+    publish: { ...base.publish, platforms: ['facebook'], times: ['19:00'], fillDaily: true, queueDays: 1 }
+  });
+
+  // First run generates the clip, then fails to publish because Chrome wasn't connected.
+  await automation.start(profile.id);
+  const first = await settle(automation, profile.id);
+  assert.equal(calls.generate.length, 1);
+  assert.equal(calls.publish.length, 1);
+  assert.equal(first.state.scheduled, 0);
+  assert.match(first.state.lastError, /will retry on the next run/i);
+
+  // Next run recovers the already-rendered clip from the Library and schedules it without re-generating.
+  await automation.start(profile.id);
+  const second = await settle(automation, profile.id);
+  assert.equal(calls.generate.length, 1, 'must reuse rendered Library clip instead of re-generating');
+  assert.equal(calls.publish.length, 2);
+  assert.equal(second.state.scheduled, 1);
+  assert.equal(second.state.lastNotice?.kind, 'done');
+});
+
+test('planManualRetry picks the next free Autopilot slot when original time passed and recordManualBooking syncs it', async t => {
+  const start = new Date(2026, 11, 22, 12, 0, 0).getTime();
+  const { automation } = await setup(t, {
+    now: () => start,
+    accounts: async () => ({
+      activeId: 'pub-1',
+      profiles: [{ id: 'pub-1', name: 'ATX Direct', platforms: ['facebook'], accounts: { facebook: 'browser-fb:123' } }]
+    })
+  });
+  const { profiles: [profile] } = await automation.save({
+    ...base,
+    publish: { ...base.publish, platforms: ['facebook'], times: ['19:00', '21:00'], fillDaily: true, queueDays: 2 }
+  });
+
+  // Keep a valid future slot when it is free.
+  const tonight9 = new Date(2026, 11, 22, 21, 0, 0).toISOString();
+  const kept = await automation.planManualRetry({
+    clipId: 'clip-a', platform: 'facebook', accountId: 'browser-fb:123', requestedScheduleDate: tonight9
+  });
+  assert.equal(Date.parse(kept.scheduleDate), Date.parse(tonight9));
+  assert.equal(kept.autopilotProfileId, profile.id);
+  assert.equal(kept.detailsOverride.niche, profile.niche);
+
+  // Record tonight 9pm as booked, then ask to retry a clip whose original time is already in the past.
+  await automation.recordManualBooking({
+    clipId: 'clip-a', accountId: 'browser-fb:123', scheduleDate: kept.scheduleDate,
+    profileId: profile.id, publishingProfileId: 'pub-1', title: 'Clip A'
+  });
+  const past = new Date(2026, 11, 21, 19, 0, 0).toISOString();
+  const next = await automation.planManualRetry({
+    clipId: 'clip-b', platform: 'facebook', accountId: 'browser-fb:123', requestedScheduleDate: past
+  });
+  // Tonight 7pm is still open and comes before tonight 9pm (already booked).
+  assert.equal(Date.parse(next.scheduleDate), new Date(2026, 11, 22, 19, 0, 0).getTime());
+});

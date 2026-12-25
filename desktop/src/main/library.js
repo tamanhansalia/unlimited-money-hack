@@ -92,6 +92,7 @@ function explainerInfo(value) {
     niche: text(value, 'niche').slice(0, 100),
     format: text(value, 'format').slice(0, 24),
     theme: text(value, 'theme').slice(0, 32),
+    renderMode: text(value, 'renderMode').slice(0, 16),
     voiceId: text(value, 'voiceId').slice(0, 48),
     quality: text(value, 'quality').slice(0, 24),
     sceneCount: Number.isInteger(value.sceneCount) ? value.sceneCount : null,
@@ -109,7 +110,7 @@ function explainerInfo(value) {
   };
 }
 
-function toClip(status, id, stat, meta, hasThumb = false) {
+function toClip(status, id, stat, meta, thumbStat = null) {
   const identity = sourceIdentity(id, meta);
   const creator = text(meta, 'creator') || text(meta, 'uploader');
   const duration = number(meta.durationSec);
@@ -125,7 +126,7 @@ function toClip(status, id, stat, meta, hasThumb = false) {
     durationSec: duration > 0 ? duration : null,
     fileSizeBytes: stat.size,
     videoUrl: 'clip-media://library/' + status + '/' + encodeURIComponent(id),
-    thumbnailUrl: hasThumb ? 'clip-media://library/thumb/' + status + '/' + encodeURIComponent(id) : '',
+    thumbnailUrl: thumbStat ? 'clip-media://library/thumb/' + status + '/' + encodeURIComponent(id) + '?v=' + Math.round(thumbStat.mtimeMs) : '',
     updatedAt: stat.mtimeMs,
     createdAt: Number.isFinite(created) ? created : stat.birthtimeMs || stat.mtimeMs,
     startSec: number(meta.sourceStartSec), endSec: number(meta.sourceEndSec),
@@ -228,7 +229,7 @@ function createLibrary(engineDir) {
         hasMeta ? sidecarStat.mtimeMs + ':' + sidecarStat.size : '-',
         hasThumb ? thumbStat.mtimeMs + ':' + thumbStat.size : '-'
       ].join('|');
-      const clip = previous.get(key) || toClip(status, id, stat, hasMeta ? await readMetadata(sidecar) : {}, hasThumb);
+      const clip = previous.get(key) || toClip(status, id, stat, hasMeta ? await readMetadata(sidecar) : {}, hasThumb ? thumbStat : null);
       next.set(key, clip);
       return clip;
     } catch {

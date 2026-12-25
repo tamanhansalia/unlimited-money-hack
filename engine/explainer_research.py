@@ -9,9 +9,12 @@ Integrates:
   for the EXACT topic the user clicked or entered (never drifting into unrelated subjects).
 """
 
+import datetime
 import html as html_lib
 import json
+import math
 import re
+import statistics
 import subprocess
 import sys
 import urllib.error
@@ -20,7 +23,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-USER_AGENT = "2PixelHack-ExplainerResearch/3.0 (+https://github.com/tamanhansalia/unlimited-money-hack)"
+# Sent to every site the studio researches, so it must not identify the person using it.
+USER_AGENT = "Mozilla/5.0 (compatible; ExplainerResearch/3.0)"
 
 CATEGORY_SUBREDDITS = {
     "ai": ["LocalLLaMA", "MachineLearning", "artificial", "ClaudeAI"],
@@ -108,7 +112,7 @@ def run_last30days_cli(query, *, timeout=26):
             [
                 sys.executable, str(script), clean_q,
                 "--search", "hackernews,github",
-                "--quick", "--emit", "compact",
+                "--quick", "--emit", "compact", "--auto-resolve", "--save-dir=",
                 "--no-browser-cookies", "--no-verify-freshness",
                 "--max-per-source", "4",
             ],
@@ -117,10 +121,64 @@ def run_last30days_cli(query, *, timeout=26):
         out = (proc.stdout or "").strip()
         if proc.returncode == 0 and len(out) > 120:
             out = re.sub(r"\x1b\[[0-9;]*m", "", out)
-            return out[:2600]
+            # Only pass retrieved evidence to the scriptwriter, never CLI
+            # instructions, diagnostics or a zero-results badge.
+            evidence = out.split("## Ranked Evidence Clusters", 1)[-1].split("## Stats", 1)[0]
+            if "Nothing solid this window" in evidence or " - URL:" not in evidence:
+                return ""
+            return evidence.strip()[:2600]
     except Exception:
         return ""
     return ""
+
+
+# ---- what a mass audience is watching ----------------------------------------------------
+
+_SHORT = re.compile(r'"shortsLockupViewModel":\{"entityId":"shorts-shelf-item-([\w-]{11})","accessibilityText":"((?:[^"\\]|\\.)*)"')
+_VIEWS = re.compile(r", ([\d.,]+) ?(thousand|million|billion)? views\b.*$")
+
+
+def channel_shorts(handle):
+    """A channel's newest Shorts (about 48) with view counts, from its public page."""
+    request = urllib.request.Request(f"https://www.youtube.com/@{urllib.parse.quote(handle)}/shorts",
+                                     headers={"User-Agent": "Mozilla/5.0 (compatible; ExplainerResearch/3.0) Chrome/140 Safari/537.36", "Accept-Language": "en-US,en;q=0.9"})
+    with urllib.request.urlopen(request, timeout=12) as reply:
+        page = reply.read(4_000_000).decode("utf-8", errors="replace")
+    found = []
+    for video, label in _SHORT.findall(page):
+        text = json.loads(f'"{label}"')
+        views = _VIEWS.search(text)
+        if views:
+            amount = float(views.group(1).replace(",", "")) * {"thousand": 1e3, "million": 1e6, "billion": 1e9}.get(views.group(2), 1)
+            found.append({"id": video, "title": html_lib.unescape(text[:views.start()]).strip(), "views": int(amount)})
+    return found
+
+
+def proven_shorts(channels, *, limit=26, per_channel=5):
+    """Shorts that beat their own channel's usual numbers, across the best channels of a category.
+
+    A channel's median is its normal day; a multiple of it means the subject did the work, not the name.
+    """
+    def one(handle):
+        try:
+            shorts = channel_shorts(handle)
+        except Exception:
+            return []
+        if len(shorts) < 8:
+            return []
+        usual = max(1, statistics.median(item["views"] for item in shorts))
+        best = [{"title": item["title"][:110], "channel": handle, "views": item["views"], "ratio": round(item["views"] / usual, 1), "url": f"https://www.youtube.com/shorts/{item['id']}"}
+                for item in shorts if item["views"] >= usual * 1.4 and item["views"] >= 150_000]
+        return sorted(best, key=lambda item: -item["ratio"])[:per_channel]
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        rows = [row for group in pool.map(one, list(dict.fromkeys(channels))) for row in group]
+    rows.sort(key=lambda item: -(math.log10(item["views"]) + math.log10(item["ratio"])))
+    return rows[:limit]
+
+
+def _cutoff():
+    return datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)
 
 
 def fetch_hn_last30days(category="ai", query="", limit=6):
@@ -129,7 +187,7 @@ def fetch_hn_last30days(category="ai", query="", limit=6):
     params = urllib.parse.urlencode({
         "query": q,
         "tags": "story",
-        "numericFilters": "points>35",
+        "numericFilters": f"points>35,created_at_i>{int(_cutoff().timestamp())}",
         "hitsPerPage": str(max(6, min(14, limit * 2))),
     })
     url = f"https://hn.algolia.com/api/v1/search_by_date?{params}"
@@ -162,6 +220,7 @@ def fetch_github_trending(category="ai", query="", limit=5):
         "explainer": "visualization OR explainer OR data stars:>1000",
     }
     q = (query or "").strip() or q_map.get(category, q_map["ai"])
+    q += f" pushed:>={_cutoff().date().isoformat()}"
     params = urllib.parse.urlencode({"q": q, "sort": "updated", "order": "desc", "per_page": str(limit * 2)})
     url = f"https://api.github.com/search/repositories?{params}"
     try:
@@ -190,6 +249,10 @@ def fetch_reddit_last30days(category="ai", query="", limit=6):
     items = []
     for sub in subs[:2]:
         rss_url = f"https://www.reddit.com/r/{sub}/top.rss?t=month"
+        if query:
+            rss_url = f"https://www.reddit.com/r/{sub}/search.rss?" + urllib.parse.urlencode(
+                {"q": query, "restrict_sr": "on", "sort": "top", "t": "month"}
+            )
         try:
             req = urllib.request.Request(rss_url, headers={"User-Agent": browser_ua, "Accept": "application/atom+xml,application/xml"})
             with urllib.request.urlopen(req, timeout=6) as resp:
@@ -197,7 +260,7 @@ def fetch_reddit_last30days(category="ai", query="", limit=6):
             for m in re.finditer(r"<entry>.*?<title>(.*?)</title>", xml, re.S):
                 title = html_lib.unescape(" ".join(m.group(1).split()))
                 if len(title) >= 14:
-                    items.append({"source": f"r/{sub}", "title": title[:150], "score": 100, "comments": 20})
+                    items.append({"source": f"r/{sub}", "title": title[:150]})
         except Exception:
             continue
     return items[:limit]

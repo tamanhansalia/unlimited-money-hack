@@ -10,9 +10,8 @@ const TIMEOUTS = {
   inspectSource: 35_000,
   explainerPresets: 15_000,
   explainerDoctor: 50_000,
-  explainerResearchTopics: 200_000,
-  explainerDraftScript: 260_000,
-  explainerPreviewVoice: 50_000,
+  explainerPreviewVoice: 95_000,
+  explainerFrames: 160_000,
   explainerOpenProject: 15_000,
   explainerLaunchVoiceStudio: 15_000,
   deleteClips: 120_000,
@@ -31,14 +30,20 @@ const TIMEOUTS = {
   zernioProfiles: 135_000,
   // Allow presigned upload, four destinations and a profile operation ahead of the publish request.
   publishClip: 100 * 60_000,
+  retryPublishingJob: 100 * 60_000,
   // Publish-now updates can upload inline to the platform inside the request.
   reschedulePublishingJob: 16 * 60_000,
   cancelPublishingJob: 135_000
 };
+// The native picker waits for the user. The desktop owns the engine processes and stops the ones that hang.
+const UNTIMED = new Set([
+  'chooseVideo', 'generate', 'explainerGenerate', 'explainerPreviewRender', 'explainerReviseFilm',
+  'explainerResearchTopics', 'explainerDraftScript', 'explainerInstallVoice'
+]);
 const WRITES = new Set([
   'moveClip', 'deleteClips', 'dismissAutomatedJob', 'addProfile', 'addDirectApiProfile', 'updateDirectApiProfile',
   'addDirectBrowserProfile', 'updateDirectBrowserProfile', 'selectProfile', 'renameProfile',
-  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'reschedulePublishingJob', 'cancelPublishingJob',
+  'removeProfile', 'verifyProfile', 'updateProfileKeys', 'retryPublishingJob', 'reschedulePublishingJob', 'cancelPublishingJob',
   'autopilotSave', 'autopilotStart', 'autopilotStop', 'autopilotRemove', 'autopilotSyncLearning',
   'autopilotRevertOptimization', 'cancelGeneration'
 ]);
@@ -64,8 +69,7 @@ function call(method, ...args) {
     return Promise.reject(new Error('Open 2PixelHack on your desktop to use this feature.'));
   }
   const request = Promise.resolve().then(() => bridge[method](...args));
-  // The native picker waits for the user. The generation queue owns the engine process and its watchdog.
-  if (method === 'chooseVideo' || method === 'generate' || method === 'explainerGenerate') return request.catch(normalize);
+  if (UNTIMED.has(method)) return request.catch(normalize);
   const message = method === 'publishClip'
     ? 'Publishing took too long to confirm. Check your publishing destination and refresh the library before trying again.'
     : WRITES.has(method)
@@ -98,7 +102,15 @@ export const api = {
   explainerResearchTopics: options => call('explainerResearchTopics', options),
   explainerDraftScript: options => call('explainerDraftScript', options),
   explainerGenerate: (jobId, options) => call('explainerGenerate', jobId, options),
+  explainerPreviewRender: arg => call('explainerPreviewRender', arg),
+  explainerFrames: arg => call('explainerFrames', arg),
+  explainerSavePreview: arg => call('explainerSavePreview', arg),
+  explainerDiscardPreview: arg => call('explainerDiscardPreview', arg),
+  explainerScoreHook: arg => call('explainerScoreHook', arg),
   explainerPreviewVoice: options => call('explainerPreviewVoice', options),
+  explainerInstallVoice: () => call('explainerInstallVoice'),
+  explainerStop: name => call('explainerStop', name),
+  explainerReviseFilm: (jobId, clipId, notes) => call('explainerReviseFilm', jobId, clipId, notes),
   explainerOpenProject: projectDir => call('explainerOpenProject', projectDir),
   explainerLaunchVoiceStudio: () => call('explainerLaunchVoiceStudio'),
   cancelGeneration: id => call('cancelGeneration', id),
@@ -120,6 +132,7 @@ export const api = {
   updateProfileKeys: (id, key, zernioProfileId) => call('updateProfileKeys', id, key, zernioProfileId),
   zernioProfiles: key => call('zernioProfiles', key),
   publishClip: (id, platforms, details, profileId, connectionId) => call('publishClip', id, platforms, details, profileId, connectionId),
+  retryPublishingJob: request => call('retryPublishingJob', request),
   reschedulePublishingJob: request => call('reschedulePublishingJob', request),
   cancelPublishingJob: request => call('cancelPublishingJob', request),
   autopilotList: () => call('autopilotList'),
@@ -132,6 +145,8 @@ export const api = {
   onAutopilot: callback => subscribe('onAutopilot', callback),
   onAutomatedJob: callback => subscribe('onAutomatedJob', callback),
   onPublishingJobsChanged: callback => subscribe('onPublishingJobsChanged', callback),
+  onExplainerPreviewStarted: callback => subscribe('onExplainerPreviewStarted', callback),
+  onExplainerStatus: callback => subscribe('onExplainerStatus', callback),
   onLog: callback => subscribe('onLog', callback),
   onGenerationStarted: callback => subscribe('onGenerationStarted', callback),
   onLibraryChanged: callback => subscribe('onLibraryChanged', callback)

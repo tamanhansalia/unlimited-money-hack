@@ -1,0 +1,20 @@
+{
+  "study": "rebound",
+  "topic": "Why a fifty percent gain cannot undo a fifty percent loss",
+  "style": "editorial-reel", "category": "finance", "voiceId": "kokoro:am_michael",
+  "source": "https://workplace.schwab.com/story/stable-value-funds-101-beginners-guide",
+  "packageOverride": {
+    "title": "Down 50%. Up 50%. Where did $25 go?",
+    "description": "A $100 example. After a 50% loss, the next 50% gain is calculated on $50. That leaves $75. A full recovery from $50 takes a 100% gain. Illustrative arithmetic, excluding fees, taxes and cash flows.",
+    "tags": ["finance", "percentage change", "investing basics", "shorts"]
+  },
+  "scenes": [
+    {"headline":"Back to even?", "narration":"Your investment drops fifty percent. Then it jumps fifty percent. Are you back to even?", "sound":[["bass_drop",0.5],["pop",2.35]]},
+    {"headline":"Start with $100", "narration":"Start with a hundred dollars. Lose half, and you're left with fifty.", "sound":[["coin",0.18],["coin",0.32],["coin",0.46],["coin",0.6],["whip",1.7]]},
+    {"headline":"The base changed", "narration":"Now here's the catch. Your gain starts from that smaller pile.", "sound":[["pop",1.42]]},
+    {"headline":"Half of $50", "narration":"Fifty percent of fifty dollars is only twenty five dollars.", "sound":[["coin",2.16]]},
+    {"headline":"$25 short", "narration":"That puts you at seventy five. You're still twenty five dollars short.", "visualType":"line_chart", "data":{"unit":"$","points":[{"label":"Start","value":100},{"label":"Loss","value":50},{"label":"Gain","value":75}]},"sound":[["marker",0.1],["pop",1.61]]},
+    {"headline":"The recovery", "narration":"To get from fifty back to a hundred, you have to double your money.", "sound":[["whip",0.1],["coin",2.63],["coin",2.82]]},
+    {"headline":"A 100% gain", "narration":"That's a hundred percent gain, just to break even.", "sound":[["chime",0.42]]}
+  ]
+}

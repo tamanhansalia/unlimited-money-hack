@@ -69,6 +69,22 @@
         "to": "engine/explainer.py"
       },
       {
+        "from": "../engine/explainer_anim_skills.py",
+        "to": "engine/explainer_anim_skills.py"
+      },
+      {
+        "from": "../engine/render_skill_reel.mjs",
+        "to": "engine/render_skill_reel.mjs"
+      },
+      {
+        "from": "../engine/skill_templates",
+        "to": "engine/skill_templates"
+      },
+      {
+        "from": "../engine/studies",
+        "to": "engine/studies"
+      },
+      {
         "from": "../engine/explainer_ai.py",
         "to": "engine/explainer_ai.py"
       },
@@ -95,6 +111,34 @@
       {
         "from": "../engine/explainer_sfx.py",
         "to": "engine/explainer_sfx.py"
+      },
+      {
+        "from": "../engine/claude_agent.py",
+        "to": "engine/claude_agent.py"
+      },
+      {
+        "from": "../engine/explainer_film.py",
+        "to": "engine/explainer_film.py"
+      },
+      {
+        "from": "../engine/explainer_study.py",
+        "to": "engine/explainer_study.py"
+      },
+      {
+        "from": "../engine/film",
+        "to": "engine/film"
+      },
+      {
+        "from": "../engine/film_sound.py",
+        "to": "engine/film_sound.py"
+      },
+      {
+        "from": "../engine/studio_voice.py",
+        "to": "engine/studio_voice.py"
+      },
+      {
+        "from": "../engine/voices",
+        "to": "engine/voices"
       },
       {
         "from": "../engine/explainer-presets.json",

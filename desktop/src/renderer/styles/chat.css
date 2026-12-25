@@ -1,6 +1,6 @@
 @layer views {
   .chat {
-    width: min(100%, 960px); height: calc(var(--app-h) - 2 * var(--gutter)); min-height: 380px;
+    width: min(100%, 960px); height: calc(var(--app-h) - 82.5px); min-height: 380px; /* the page's own top and bottom padding */
     margin-inline: auto; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
   }
   .chat__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }

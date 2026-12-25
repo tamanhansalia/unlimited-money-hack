@@ -1,19 +1,18 @@
-"""Studio Voice Engine for 2PixelHack AI Explainer Studio v3.
+"""Narration for the studio's looks, and the voice preview. 3D films record through studio_voice.py directly.
 
-Engine priority:
-1. VoiceStudio (https://github.com/debpalash/voicestudio) at http://127.0.0.1:3900
-   - Uses saved, cloned, or designed local voices via `/v1/text-to-speech/{voice_id}/with-timestamps` or `/v1/audio/speech`
-2. Built-in Local Neural Kokoro-ONNX (82M studio neural TTS running 100% locally on Apple Silicon)
-3. Edge Neural TTS (cloud backup with retries & same-language fallback)
-4. Offline OS fallback (unit tests / air-gapped only)
+Each voice names its engine; when that one is not available the next in line speaks:
+- caramel       studio_voice.py: Caramel-2 on this computer, every line checked with Whisper and retaken when a word is wrong
+- voicestudio   VoiceStudio (https://github.com/debpalash/voicestudio) at http://127.0.0.1:3900, with its saved, cloned or designed voices
+- kokoro        Kokoro-ONNX (82M) on this computer
+- edge          Edge neural voices online, with retries and a voice of the same language
+- offline       the operating system's voice, for tests and computers without a connection
 
-Word-level millisecond sync:
-- Whenever VoiceStudio does not return recognized word alignment (or Kokoro generates raw WAV),
-  runs local `faster-whisper` (`tiny.en` / `small`, cached offline!) to extract true millisecond
-  word boundaries so captions, Stick-Figure acting, and chart reveals lock to every syllable!
+Word times: when an engine does not report them, faster-whisper (tiny.en or small, cached) finds the word
+boundaries in the recording, so captions, acting and chart reveals land on the spoken word.
 """
 
 import asyncio
+import difflib
 import base64
 import json
 import math
@@ -21,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 import time
 import urllib.error
@@ -37,11 +37,29 @@ LEGACY_VOICE_MAP = {
     "en-us-andrew": "kokoro:am_michael",
     "en-us-brian": "kokoro:am_fenrir",
     "en-us-ava": "kokoro:af_heart",
-    "en-in-neerja": "kokoro:af_bella",
-    "hi-in-swara": "kokoro:hf_alpha",
+    "en-in-neerja": "kokoro:af_heart",
+    "hi-in-swara": "kokoro:af_heart",
+    "caramel:female": "kokoro:af_heart",
+    "kokoro:blend:liora": "kokoro:af_heart",
+    "kokoro:blend:eve": "kokoro:af_heart",
+    "kokoro:blend:nova": "kokoro:af_heart",
+    "kokoro:af_bella": "kokoro:af_heart",
+    "kokoro:hf_alpha": "kokoro:af_heart",
 }
+DEFAULT_FEMALE_VOICE = "kokoro:af_heart"
+
+
+def normalize_voice_id(voice_id, language="en"):
+    vid = str(voice_id or "").strip()
+    if vid in LEGACY_VOICE_MAP:
+        return LEGACY_VOICE_MAP[vid]
+    if not vid:
+        return "kokoro:hm_omega" if language == "hi" else DEFAULT_FEMALE_VOICE
+    return vid
 VOICESTUDIO_DEFAULT_URL = os.environ.get("VOICESTUDIO_URL", "http://127.0.0.1:3900").rstrip("/")
 KOKORO_CACHE_DIR = Path(os.environ.get("PIXELHACK_KOKORO_DIR", str(Path.home() / ".cache" / "2pixelhack" / "kokoro")))
+# Narrates 3D films when the studio voice is not installed.
+FILM_FALLBACK = "kokoro:af_heart"
 MIN_SCENE_DURATION = 2.4
 INTER_SCENE_PAUSE = 0.18
 FINAL_TAIL_PAUSE = 0.42
@@ -204,6 +222,42 @@ def _get_whisper_aligner(language="en"):
         return None
 
 
+def _align_script_tokens(tokens, heard):
+    """Anchor matching words, then divide only the mismatched intervals.
+
+    Speech recognition often contracts numbers (twenty five dollars -> $25).
+    Preserve script spelling and don't move the words after the number.
+    """
+    def norm(word):
+        return re.sub(r"[^\w]", "", word.casefold()) or word
+
+    heard = [dict(w) for w in heard]
+    matcher = difflib.SequenceMatcher(None, [norm(w) for w in tokens],
+                                      [norm(w["word"]) for w in heard], autojunk=False)
+    result = []
+    for op, i, j, a, b in matcher.get_opcodes():
+        if op == "equal":
+            result.extend({**w, "word": token} for token, w in zip(tokens[i:j], heard[a:b]))
+        elif j > i:
+            start = heard[a]["start"] if a < b else (result[-1]["end"] if result else 0)
+            end = heard[b-1]["end"] if a < b else (heard[b]["start"] if b < len(heard) else start)
+            if end - start < .04 * (j-i):
+                # An omitted word with no measured gap shares the adjacent word.
+                if result:
+                    start = (result[-1]["start"] + result[-1]["end"]) / 2
+                    result[-1]["end"] = start
+                elif b < len(heard):
+                    end = (heard[b]["start"] + heard[b]["end"]) / 2
+                    heard[b]["start"] = end
+            span = max(0, end - start)
+            total = sum(map(len, tokens[i:j]))
+            for word in tokens[i:j]:
+                stop = start + span * len(word) / total
+                result.append({"word": word, "start": round(start, 3), "end": round(stop, 3)})
+                start = stop
+    return result
+
+
 def align_words_with_whisper(audio_path, expected_text, *, language="en", duration_sec=0.0):
     """Extract real millisecond word timestamps using cached faster-whisper, mapping back to clean script spelling."""
     expected_tokens = re.findall(r"\S+", str(expected_text or "").strip())
@@ -232,27 +286,7 @@ def align_words_with_whisper(audio_path, expected_text, *, language="en", durati
                 raw_words.append({"word": tok, "start": st, "end": en})
         if not raw_words:
             return []
-        # If Whisper token count closely matches expected script tokens, preserve exact script punctuation/casing
-        # while keeping Whisper's exact acoustic start/end times!
-        if len(raw_words) == len(expected_tokens):
-            return [
-                {"word": exp, "start": rw["start"], "end": rw["end"]}
-                for exp, rw in zip(expected_tokens, raw_words)
-            ]
-        # Otherwise map expected tokens smoothly across the actual spoken start..end span measured by Whisper.
-        if abs(len(raw_words) - len(expected_tokens)) <= max(2, len(expected_tokens) // 4):
-            aligned = []
-            for idx, exp in enumerate(expected_tokens):
-                pos = idx * (len(raw_words) - 1) / max(1, len(expected_tokens) - 1)
-                lo = int(math.floor(pos))
-                hi = min(len(raw_words) - 1, int(math.ceil(pos)))
-                st = raw_words[lo]["start"]
-                en = raw_words[hi]["end"]
-                if aligned and st < aligned[-1]["start"]:
-                    st = aligned[-1]["end"]
-                aligned.append({"word": exp, "start": round(st, 3), "end": round(max(st + 0.06, en), 3)})
-            return aligned
-        return raw_words
+        return _align_script_tokens(expected_tokens, raw_words)
     except Exception:
         return []
 
@@ -278,7 +312,7 @@ def resolve_voice(voice_id, language="en"):
         return VOICES_BY_ID[vid]
     if language == "hi":
         return VOICES_BY_ID.get("kokoro:hm_omega", PRESETS["voices"][0])
-    return VOICES_BY_ID.get("voicestudio:default", PRESETS["voices"][0])
+    return VOICES_BY_ID.get(DEFAULT_FEMALE_VOICE, PRESETS["voices"][0])
 
 
 def _rate_to_speed(rate_str):
@@ -431,7 +465,7 @@ def _kokoro_scene(text, voice_spec, speed, out_mp3, *, use_whisper=True):
     import soundfile as sf
 
     kokoro = _get_kokoro()
-    k_voice_name = voice_spec.get("kokoroVoice") or ("hm_omega" if voice_spec.get("language") == "hi" else "blend:liora")
+    k_voice_name = voice_spec.get("kokoroVoice") or ("hm_omega" if voice_spec.get("language") == "hi" else "af_heart")
     k_lang = voice_spec.get("kokoroLang") or ("hi" if voice_spec.get("language") == "hi" else "en-us")
     k_voice = _resolve_kokoro_voice(kokoro, k_voice_name)
     # Slightly unhurried natural pacing for Grok-style warm female voices so delivery feels conversational, never rushed
@@ -544,6 +578,23 @@ def _write_silence_wav(path, duration_sec, sample_rate=44100):
         wav.writeframes(b"\x00\x00" * frames)
 
 
+def _caramel_scenes(texts, voice_spec, out_files, on_progress=None):
+    """Record lines with the studio voice, all in one session because loading it takes longer than speaking."""
+    import studio_voice
+    ready = studio_voice.status()
+    if not ready["ready"]:
+        raise RuntimeError(ready["reason"])
+    with tempfile.TemporaryDirectory(prefix="studio-lines-") as folder:
+        track = Path(folder) / "voice.wav"
+        voice = studio_voice.narrate([{"text": text, "pause": 0.3} for text in texts], track, voice_id=voice_spec["id"], on_progress=on_progress)
+        scenes = []
+        for beat, target in zip(voice["beats"], out_files):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(beat["start"]), "-to", str(beat["end"]), "-i", str(track), "-b:a", "192k", str(target)], capture_output=True, text=True, check=True)
+            words = [{"word": w["text"], "start": round(w["start"] - beat["start"], 3), "end": round(w["end"] - beat["start"], 3)} for w in voice["words"] if beat["start"] - 0.01 <= w["start"] < beat["end"]]
+            scenes.append({"path": str(target), "durationSec": round(ffprobe_duration(target), 3), "words": words, "engine": voice["engine"]})
+    return scenes
+
+
 def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=True, force_offline=False,
                      voicestudio_online=None, use_whisper=True):
     cleaned = " ".join(str(text or "").split()) or " "
@@ -568,6 +619,8 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
         if voicestudio_online:
             attempts.append("voicestudio")
         attempts.append("edge")
+    elif preferred == "caramel":
+        attempts.extend(["caramel", "kokoro", "edge"])
     else:
         attempts.append("edge")
         if voicestudio_online:
@@ -579,6 +632,10 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
     last_err = None
     for backend in attempts:
         try:
+            if backend == "caramel":
+                scene = _caramel_scenes([cleaned], voice_spec, [out_mp3])[0]
+                words, engine = scene["words"], scene["engine"]
+                break
             if backend == "voicestudio":
                 words = _voicestudio_scene(cleaned, voice_spec, speed, out_mp3)
                 engine = "voicestudio"
@@ -611,7 +668,7 @@ def synthesize_scene(text, voice_spec, rate, out_mp3, *, allow_offline_fallback=
     return {"path": str(out_mp3), "durationSec": round(duration, 3), "words": words, "engine": engine}
 
 
-def synthesize_voice_preview(text, *, voice_id="voicestudio:default", language="en", rate="+5%", out_mp3=None):
+def synthesize_voice_preview(text, *, voice_id="kokoro:af_heart", language="en", rate="+5%", out_mp3=None):
     """Generate a quick playable MP3 audio preview (returns base64 data URL + engine info) for Explainer Studio."""
     sample = " ".join(str(text or "").split())[:260]
     if not sample:
@@ -630,7 +687,21 @@ def synthesize_voice_preview(text, *, voice_id="voicestudio:default", language="
     }
 
 
-def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:default", language="en", speech_rate="+5%",
+VOICE_CHAIN = "highpass=f=75,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=90,loudnorm=I=-14:TP=-1.0:LRA=11"
+
+
+def mix_voiceover(voice_wav, effects_wav, out_mp3, *, effects_gain=0.88):
+    """Level the narration to -14 LUFS and lay the effects track, if there is one, under it."""
+    effects = effects_wav and Path(effects_wav).is_file()
+    chain = f"[0:a]{VOICE_CHAIN}[v];[1:a]volume={effects_gain}[s];[v][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]" if effects else f"[0:a]{VOICE_CHAIN}[a]"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(voice_wav), *(["-i", str(effects_wav)] if effects else []),
+         "-filter_complex", chain, "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(out_mp3)],
+        capture_output=True, text=True, check=True,
+    )
+
+
+def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="kokoro:af_heart", language="en", speech_rate="+5%",
                                 music_path="", sound_design="studio", max_duration_sec=0.0,
                                 force_offline=False, on_progress=None):
     """Synthesize every scene's narration, align exact Whisper word timings, mix studio SFX, and master to -14 LUFS."""
@@ -646,6 +717,13 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:defaul
     concat_entries = []
     cursor = 0.0
     engines_used = set()
+    recorded = []
+    narrations = [" ".join(str(scene.get("narration") or "").split()) for scene in scenes]
+    if voice_spec.get("engine") == "caramel" and not force_offline and all(narrations):
+        try:
+            recorded = _caramel_scenes(narrations, voice_spec, [parts_dir / f"scene_{i + 1:02d}.mp3" for i in range(len(scenes))])
+        except Exception:
+            recorded = []  # the scene loop below falls back voice by voice
 
     for idx, scene in enumerate(scenes):
         if on_progress:
@@ -653,7 +731,7 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:defaul
         narration = " ".join(str(scene.get("narration") or "").split())
         scene_mp3 = parts_dir / f"scene_{idx + 1:02d}.mp3"
         scene_wav = parts_dir / f"scene_{idx + 1:02d}.wav"
-        result = synthesize_scene(
+        result = recorded[idx] if recorded else synthesize_scene(
             narration, voice_spec, speech_rate, scene_mp3,
             allow_offline_fallback=True, force_offline=force_offline, voicestudio_online=vs_online,
             use_whisper=not force_offline,
@@ -723,7 +801,6 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:defaul
         cursor = timed_scenes[-1]["endSec"] if timed_scenes else round(cursor * scale, 3)
 
     master_mp3 = out_dir / "voiceover.mp3"
-    voice_chain = "highpass=f=75,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=90,loudnorm=I=-14:TP=-1.0:LRA=11"
 
     sfx_wav = None
     if sound_design in ("studio", "sfx-only") and not (music_path and Path(music_path).is_file()):
@@ -740,35 +817,15 @@ def synthesize_storyboard_audio(scenes, out_dir, *, voice_id="voicestudio:defaul
                 "-i", str(raw_master),
                 "-stream_loop", "-1", "-i", str(music_path),
                 "-filter_complex",
-                f"[0:a]{voice_chain}[v];"
+                f"[0:a]{VOICE_CHAIN}[v];"
                 f"[1:a]atrim=0:{total_dur:.3f},volume=0.14,afade=t=in:st=0:d=1.2,afade=t=out:st={fade_out_start:.3f}:d=1.8[m];"
                 f"[v][m]amix=inputs=2:duration=first:normalize=0[a]",
                 "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
             ],
             capture_output=True, text=True, check=True,
         )
-    elif sfx_wav and sfx_wav.is_file():
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", str(raw_master),
-                "-i", str(sfx_wav),
-                "-filter_complex",
-                f"[0:a]{voice_chain}[v];"
-                f"[1:a]volume=0.88[s];"
-                f"[v][s]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]",
-                "-map", "[a]", "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
-            ],
-            capture_output=True, text=True, check=True,
-        )
     else:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error", "-i", str(raw_master),
-                "-af", voice_chain, "-ar", "44100", "-ac", "2", "-b:a", "192k", str(master_mp3),
-            ],
-            capture_output=True, text=True, check=True,
-        )
+        mix_voiceover(raw_master, sfx_wav, master_mp3)
 
     master_dur = ffprobe_duration(master_mp3) or cursor
     total_duration = round(max(cursor, master_dur), 3)

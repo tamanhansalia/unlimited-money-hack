@@ -6,7 +6,7 @@ import { api, errorMessage } from '../core/api.js';
 import { toast } from '../core/toast.js';
 import { button, iconButton, emptyState, setBusy, setFieldState, setProgress } from '../core/components.js';
 import { getSources, getSource, sourceTitle } from '../core/sources.js';
-import { attachPoster } from '../core/thumbs.js';
+import { attachPoster, keyOf as posterKey } from '../core/thumbs.js';
 import { refreshLibrary } from '../core/library.js';
 import { getJob, isActiveJob, stageLabel, validateYouTube } from '../core/jobs.js';
 import { confirmDeleteClips } from './delete-clips.js';
@@ -199,7 +199,7 @@ function createFan() {
 
 /** Point one fan slot at a clip; does nothing when it already shows that clip version. */
 function bindPoster(item, clip) {
-  const key = clip ? `${clip.id}|${clip.updatedAt}` : '';
+  const key = clip ? posterKey(clip) : '';
   if (item._key === key) return;
   item._detach?.();
   item._detach = null;
@@ -261,7 +261,7 @@ function updateCard(node, source) {
   const refs = node._r;
   const fanClips = source.clips.slice(0, 3);
   const signature = [sourceTitle(source), source.channel, source.kind, source.totalDuration, source.total, source.readyCount, source.completedCount,
-    ...fanClips.map(clip => `${clip.id}@${clip.updatedAt}`)].join('|');
+    ...fanClips.map(posterKey)].join('|');
   if (node._sig !== signature) {
     node._sig = signature;
     setText(refs.title, sourceTitle(source));

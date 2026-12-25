@@ -94,6 +94,15 @@ class ExplainerTopicLockTests(unittest.TestCase):
         self.assertEqual(sb["topic"], "Nubank MCP Server for AI Agents")
         self.assertTrue(sb["topicAlignment"]["ok"])
 
+    def test_a_subject_that_needs_a_lesson_first_ranks_below_one_that_needs_none(self):
+        idea = lambda topic, pull, lessons: {"topic": topic, "hook": "He grabs the rope and it snaps in his hand.", "angle": "a", "visualHook": "v", "stake": "s", "secret": "x",
+                                             "mustExplain": lessons, "why": "w", "pull": pull, "keyFacts": ["f"], "sources": []}
+        answer = {"topics": [idea("Why forty phones died at once", 84, ["cooling", "vent", "chip", "cover"]), idea("How one photo gave him away", 78, [])]}
+        with mock.patch.object(explainer_ai.clip_ai, "ask", return_value=answer):
+            found = explainer_ai.research_topics("codex", category="tech", use_youtube=False, use_last30days=False)["topics"]
+        self.assertEqual([t["topic"] for t in found], ["How one photo gave him away", "Why forty phones died at once"])
+        self.assertEqual([t["hookScore"] for t in found], [78, 60])
+
     def test_verify_topic_alignment_detects_off_topic_drift_and_triggers_retry(self):
         off_topic_resp = {
             "topic": "How AI Learns",
@@ -280,6 +289,149 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
             self.assertEqual(meta["explainer"]["style"], "cinematic-board")
             self.assertEqual(meta["explainer"]["theme"], "cinematic-board")
 
+    def test_plan_uses_supplied_series_and_explicit_phone_cue(self):
+        points = [{"label": "Start", "value": 100}, {"label": "Loss", "value": 50},
+                  {"label": "Gain", "value": 75}]
+        scenes = [
+            {"visualType": "process_flow", "headline": "Inside a phone", "durationSec": 1.2},
+            {"visualType": "line_chart", "headline": "Balance", "data": {"points": points, "unit": "$"}},
+            {"visualType": "bar_chart", "headline": "No figures supplied"},
+        ]
+        shots = explainer_anim_skills.build_skill_shots_from_storyboard(
+            {"style": "3d-breakdown"}, {"scenes": scenes})
+        self.assertEqual([shot["skill"] for shot in shots], ["breakdown", "graph", "study"])
+        self.assertEqual(shots[0]["duration"], 1.2)
+        self.assertEqual(shots[1]["spec"]["values"], [100, 50, 75])
+        self.assertEqual(shots[1]["spec"]["prefix"], "$")
+        self.assertEqual(shots[2]["spec"]["scenes"][0]["data"], {})
+        points[-1]["display"] = "$75B"
+        self.assertIsNone(explainer_anim_skills._graph_spec(scenes[1], True))
+
+    def test_missing_or_partial_data_never_creates_a_sample_claim(self):
+        for kind in ("comparison_split", "process_flow", "timeline_steps", "code_terminal",
+                     "bar_chart", "line_chart", "stat_counter"):
+            sb = explainer_ai.normalize_storyboard(
+                {"scenes": [{"narration": "Where does it go?", "visualType": kind},
+                            {"narration": "Follow the path back to its source."}]},
+                topic="Where does it go?", category="ai", fmt="short")
+            self.assertEqual(sb["scenes"][0]["visualType"], "hook_hero", kind)
+        normalize = explainer_ai._normalize_scene_data
+        self.assertEqual(normalize("stat_counter", {"value": 0}, "Title", "")["value"], "0")
+        first = {"label": "A", "value": 0}
+        for invalid in ([], [first], [first, {}], [first, {"label": "B", "value": "NaN"}],
+                        [first, {"label": "B", "value": float("inf")}], [first, {"value": 5}]):
+            self.assertEqual(normalize("line_chart", {"points": invalid}, "Title", ""), {})
+        data = normalize("line_chart", {"points": [first, {"label":"B", "value": -5}]}, "Title", "")
+        self.assertEqual([p["value"] for p in data["points"]], [0, -5])
+        self.assertIsNone(explainer_anim_skills._graph_spec({"visualType":"line_chart","data":data}, False))
+
+    def test_bar_layout_keeps_zero_and_small_values_proportional(self):
+        for values, expected in [
+            ([0, 0], [(0, 0), (0, 0)]),
+            ([1, 100], [(0, 1), (0, 100)]),
+            ([-50, 0, 50], [(0, 50), (50, 0), (50, 50)]),
+        ]:
+            layout = explainer_render._bar_layout([{"value": x} for x in values])
+            self.assertEqual([(x, w) for _, x, w in layout], expected)
+
+    def test_alignment_preserves_script_and_following_word_after_number(self):
+        words = [{"word": "$25", "start": 0, "end": .8}, {"word": "left", "start": .8, "end": 1}]
+        tokens = "twenty five dollars left.".split()
+        aligned = explainer_tts._align_script_tokens(tokens, words)
+        self.assertEqual([w["word"] for w in aligned], tokens)
+        self.assertEqual(aligned[-1]["start"], .8)
+        aligned = explainer_tts._align_script_tokens(["just", "$25", "left"], words)
+        self.assertTrue(all(a["end"] <= b["start"] for a, b in zip(aligned, aligned[1:])))
+        self.assertEqual(words[0]["start"], 0)
+
+    def test_bundled_studies_have_matching_stages_and_sources(self):
+        for name in explainer_anim_skills.STUDIES:
+            root = Path(__file__).parent
+            study = json.loads((root / "studies" / f"{name}.json").read_text())
+            self.assertEqual(len(study["scenes"]), 7)
+            self.assertTrue(study["source"].startswith("https://"))
+            self.assertTrue((root / "skill_templates" / "studies" / f"{name}.js").is_file())
+        with self.assertRaises(ValueError):
+            explainer_anim_skills.prepare_study("../other", None, {}, "off")
+
+    def test_zipper_actions_track_the_script_and_keep_supplied_diagrams(self):
+        scenes = [{"headline": title, "visualType": "hook_hero"} for title in
+                  ("Pull the teeth sideways", "Slide the slider down", "Reveal the hidden channel",
+                   "Interlocking teeth", "Reverse the wedge")]
+        scenes.append({"headline": "Slider teeth", "visualType": "process_flow",
+                       "data": {"steps": [{"title": "Enter"}, {"title": "Lock"}]}})
+        shots = explainer_anim_skills.build_skill_shots_from_storyboard(
+            {"topic": "How a zipper works", "style": "zach-3d", "scenes": scenes}, {})
+        self.assertEqual([s["spec"].get("action") for s in shots], [0, 1, 2, 4, 5, None])
+        self.assertEqual(shots[-1]["spec"]["scenes"][0]["data"], scenes[-1]["data"])
+
+    def test_user_authored_scene_types_and_narration_survive_normalization(self):
+        examples = {
+            "hook_hero": {"parts": ["Read", "Count"]},
+            "stat_counter": {"value": 0},
+            "line_chart": {"points": [{"label": "First", "value": 0}, {"label": "Next", "value": 7}]},
+            "bar_chart": {"bars": [{"label": "First", "value": -1}, {"label": "Next", "value": 7}]},
+            "comparison_split": {"left": {"title": "A", "points": ["A1"]}, "right": {"title": "B", "points": ["B1"]}},
+            "process_flow": {"steps": [{"title": "Start"}, {"title": "Finish"}]},
+            "timeline_steps": {"events": [{"date": "Mon", "title": "First"}, {"date": "Tue", "title": "Next"}]},
+            "code_terminal": {"lines": ["print(12)"]}, "quote_callout": {"quote": "Here"},
+            "takeaway_close": {"takeaway": "Done"},
+        }
+        narration = "Hey guys, this is my exact line."
+        raw = {"userEdited": True, "scenes": [
+            {"visualType": key, "headline": "Data", "narration": narration, "data": data}
+            for key, data in examples.items()]}
+        board = explainer_ai.normalize_storyboard(raw, topic="Data", fmt="quick")
+        self.assertEqual([s["visualType"] for s in board["scenes"]], list(examples))
+        self.assertEqual(board["scenes"][0]["narration"], narration)
+        self.assertEqual(board["scenes"][0]["data"]["parts"], ["Read", "Count"])
+        self.assertEqual(board["scenes"][1]["data"]["value"], "0")
+        raw["scenes"][3]["data"]["bars"].pop()
+        with self.assertRaisesRegex(ValueError, "Scene 4 needs valid bar_chart"):
+            explainer.produce_explainer(topic="Data", provider="local", storyboard_override=raw, frames_only=True)
+
+    def test_still_review_uses_approved_text_and_bundled_cues_without_creating_a_clip(self):
+        study = json.loads((Path(__file__).parent / "studies/gears.json").read_text())
+        study["scenes"][0].update(narration="Look at these two marks.", sound=[])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(explainer_anim_skills, "is_available", return_value=True), \
+                mock.patch.object(explainer_anim_skills, "storyboard_frames", return_value=["frame"]) as frames, \
+                mock.patch.object(explainer_tts, "synthesize_storyboard_audio") as speak:
+            result = explainer.produce_explainer(topic="", provider="local", storyboard_override=study,
+                                                frames_only=True, output_dir=tmp)
+            self.assertEqual(result, ["frame"])
+            first = frames.call_args.args[0]["scenes"][0]
+            self.assertEqual(first["narration"], "Look at these two marks.")
+            self.assertTrue(first["sound"])
+            speak.assert_not_called()
+            self.assertFalse(list(Path(tmp).iterdir()))
+            study["scenes"].pop()
+            with self.assertRaisesRegex(ValueError, "all seven"):
+                explainer.produce_explainer(topic="", provider="local", storyboard_override=study, frames_only=True)
+
+    def test_quick_scout_includes_short_clips_and_handles_no_results(self):
+        with mock.patch.object(explainer_ai.finder, "find_videos", return_value={"videos": []}) as find, \
+                mock.patch.object(explainer_ai.explainer_research, "proven_shorts", return_value=[]), \
+                mock.patch.object(explainer_ai.clip_ai, "ask") as ask:
+            result = explainer_ai.research_topics("test", fmt="quick", use_last30days=False)
+        options = find.call_args.args[0]
+        self.assertLessEqual(options["minDuration"], 24)
+        self.assertLessEqual(options["maxDuration"], 60)
+        self.assertEqual(options["maxAgeDays"], 30)
+        self.assertEqual(result["topics"], [])
+        ask.assert_not_called()
+
+    def test_last30days_extracts_evidence_only(self):
+        header = "## Ranked Evidence Clusters\n"
+        data = "Source from this month\n   - URL: [example](https://example.com/)\n"
+        with mock.patch.object(explainer_research, "_find_last30days_script", return_value="skill.py"), \
+                mock.patch.object(subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=header + data + "## Stats\n" + "x"*100)
+            self.assertEqual(explainer_research.run_last30days_cli("AI"), data.strip())
+            self.assertIn("--auto-resolve", run.call_args.args[0])
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=header + "Nothing solid this window"+"x"*150)
+            self.assertEqual(explainer_research.run_last30days_cli("AI"), "")
+
     def test_multi_skill_shot_planner_and_viral_ass_captions(self):
         storyboard = {
             "topic": "1ms Physics Trap",
@@ -295,13 +447,11 @@ class ExplainerStylesAndDirectorTests(unittest.TestCase):
         }
         shots = explainer_anim_skills.build_skill_shots_from_storyboard(storyboard, {"scenes": storyboard["scenes"]})
         self.assertEqual(len(shots), 5)
-        self.assertEqual(shots[0]["skill"], "vox")
-        self.assertEqual(shots[1]["skill"], "graph")
-        self.assertEqual(shots[2]["skill"], "breakdown")
-        self.assertEqual(shots[3]["skill"], "map-route")
-        self.assertEqual(shots[4]["skill"], "anthropic")
+        self.assertEqual([shot["skill"] for shot in shots], ["study"] * 5)
+        self.assertEqual(shots[1]["spec"]["scenes"][0]["metricValue"], "$10B")
+        self.assertNotIn("values", shots[1]["spec"])
+        self.assertNotIn("Tibet", json.dumps(shots))
 
-        # Verify distinct visual styles enforce single-world cohesion (zero template cross-contamination!)
         vox_shots = explainer_anim_skills.build_skill_shots_from_storyboard(
             {**storyboard, "style": "vox-collage"}, {"scenes": storyboard["scenes"]}
         )

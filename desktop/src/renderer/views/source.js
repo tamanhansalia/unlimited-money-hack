@@ -6,7 +6,7 @@ import { navigate, hrefFor, openGeneration } from '../core/router.js';
 import { errorMessage, api } from '../core/api.js';
 import { toast } from '../core/toast.js';
 import { button, chip, statusChip, emptyState, setBusy } from '../core/components.js';
-import { attachPoster } from '../core/thumbs.js';
+import { attachPoster, keyOf as posterKey } from '../core/thumbs.js';
 import { getSource, sourceTitle } from '../core/sources.js';
 import { moveClips, refreshLibrary } from '../core/library.js';
 import { openClipSheet } from './sheet.js';
@@ -113,7 +113,7 @@ function createTile() {
 
 function paintTile(tile, clip, position, eager) {
   const parts = tileParts.get(tile);
-  const stamp = `${clip.id}|${clip.updatedAt}`;
+  const stamp = posterKey(clip);
   if (parts.stamp !== stamp) {
     parts.detach?.();
     parts.stamp = stamp;
@@ -314,7 +314,7 @@ export function createSourceView() {
 
   function renderCover(src) {
     const picks = src.clips.slice(0, COVER_POSTERS);
-    const sig = picks.map(clip => `${clip.id}|${clip.updatedAt}`).join();
+    const sig = picks.map(posterKey).join();
     if (sig === coverSig) return;
     coverSig = sig;
     for (const detach of coverDetach) detach();

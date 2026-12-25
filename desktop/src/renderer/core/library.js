@@ -12,9 +12,10 @@ const FOCUS_REFRESH_AFTER = 30000;
 const CHANGE_DEBOUNCE = 300;
 
 const CLIP_FIELDS = ['id', 'status', 'jobId', 'title', 'creator', 'hook', 'description', 'xPost', 'firstComment', 'tags', 'durationSec',
-  'fileSizeBytes', 'videoUrl', 'updatedAt', 'createdAt', 'startSec', 'endSec'];
+  'fileSizeBytes', 'videoUrl', 'thumbnailUrl', 'updatedAt', 'createdAt', 'startSec', 'endSec'];
 const SOURCE_FIELDS = ['key', 'kind', 'id', 'url', 'title', 'creator', 'file'];
 
+let needsFullResponse = false;
 let started = false;
 let lastRefresh = 0;
 let running = null;     // the refresh in flight
@@ -70,6 +71,8 @@ function sameClips(a, b) {
     const y = b[i];
     if (x.id !== y.id || x.status !== y.status || x.jobId !== y.jobId || x.updatedAt !== y.updatedAt || x.fileSizeBytes !== y.fileSizeBytes) return false;
     if (x.source?.key !== y.source?.key || x.source?.title !== y.source?.title) return false;
+    if (x.layout !== y.layout || x.thumbnailUrl !== y.thumbnailUrl ||
+      JSON.stringify(x.explainer) !== JSON.stringify(y.explainer)) return false;
     for (const field of TEXT_FIELDS) if (x[field] !== y[field]) return false;
   }
   return true;
@@ -79,7 +82,8 @@ async function load() {
   try {
     const clips = await api.listClips();
     if (!Array.isArray(clips) || !clips.every(isSnapshotClip)) throw new Error('The library returned an unexpected response.');
-    const changed = !sameClips(state.clips, clips);
+    const changed = needsFullResponse || !sameClips(state.clips, clips);
+    needsFullResponse = false;
     set({ clipsError: '', clipsLoaded: true, ...(changed ? { clips } : null) });
     if (changed) saveSnapshot(clips);
     if (changed || !pruned) { pruned = true; pruneCache(clips); }
@@ -124,6 +128,7 @@ export function startLibrarySync() {
   if (started) return;
   started = true;
   const hydrated = hydrate();
+  needsFullResponse = hydrated;
   refreshLibrary({ quiet: hydrated });
 
   const refreshQuietly = debounce(() => refreshLibrary({ quiet: true }), CHANGE_DEBOUNCE);

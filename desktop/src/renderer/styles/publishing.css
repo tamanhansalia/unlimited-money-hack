@@ -3,8 +3,8 @@
   .pub { --pub-r: calc(var(--r-xl) + 2px); --pub-pad: 22.5px; }
   .pub-profile-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
   .pub-profile-controls > .btn { min-height: 37px; }
-  .profile-select { display: grid; gap: 4px; min-width: 0; width: 220px; max-width: 100%; }
-  .profile-select .input { cursor: pointer; }
+  .profile-select { display: grid; gap: 4px; min-width: min(220px, 100%); max-width: min(340px, 100%); }
+  .profile-select .input { cursor: pointer; white-space: nowrap; }
   .profile-select .input:disabled { cursor: default; opacity: 1; }
 
   /* Connection on the left, destinations on the right; stacked below 1000px. */

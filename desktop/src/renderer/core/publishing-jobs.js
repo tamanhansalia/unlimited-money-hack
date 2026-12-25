@@ -1,11 +1,16 @@
 import { api, errorMessage } from './api.js';
 import { state, set, subscribe } from './store.js';
 import { debounce } from './dom.js';
+import { refreshLibrary } from './library.js';
+import { platformInfo } from './account.js';
+import { toast } from './toast.js';
+import { postingTime } from './schedule.mjs';
 export {
   MIN_SCHEDULE_LEAD_MS,
   CONFLICT_WINDOW_MS,
   canCancelJob,
   canRescheduleJob,
+  canRetryJob,
   defaultRescheduleMs,
   findScheduleConflicts,
   localTimeZone,
@@ -21,7 +26,7 @@ const STATUS = {
   published: { label: 'Published', tone: 'ok' },
   failed: { label: 'Failed', tone: 'bad' },
   waiting: { label: 'Needs attention', tone: 'warn' },
-  unconfirmed: { label: 'Awaiting confirmation', tone: 'warn' },
+  unconfirmed: { label: 'Not confirmed', tone: 'warn' },
   draft: { label: 'Draft' },
   cancelled: { label: 'Cancelled' }
 };
@@ -37,6 +42,40 @@ export async function reschedulePublishingJob(request) {
   const result = await api.reschedulePublishingJob(request);
   await refreshPublishingJobs();
   return result;
+}
+
+const retryingIds = new Set();
+const notifyRetrying = () => set({ publishingJobs: { ...state.publishingJobs } });
+export const isRetryingJob = id => retryingIds.has(id);
+
+export async function retryPublishingJob(post) {
+  if (!post?.clipId || !post?.platform || !post?.accountId || retryingIds.has(post.id)) return null;
+  retryingIds.add(post.id);
+  notifyRetrying();
+  const label = post.title || post.clipId;
+  const platformName = platformInfo(post.platform).name;
+  try {
+    const result = await api.retryPublishingJob({
+      clipId: post.clipId,
+      jobId: post.jobId || '',
+      platform: post.platform,
+      accountId: post.accountId,
+      scheduleDate: post.scheduleDate || null
+    });
+    const when = postingTime(result?.scheduleDate);
+    toast(when
+      ? `Scheduled “${label}” for ${when} on ${platformName}.`
+      : `Published “${label}” on ${platformName}.`, { kind: 'success' });
+    await Promise.allSettled([refreshPublishingJobs(), refreshLibrary({ quiet: true })]);
+    return result;
+  } catch (error) {
+    toast(`Could not continue “${label}”. ${errorMessage(error)}`, { kind: 'error' });
+    await refreshPublishingJobs().catch(() => {});
+    return null;
+  } finally {
+    retryingIds.delete(post.id);
+    notifyRetrying();
+  }
 }
 
 export async function cancelPublishingJob(request) {

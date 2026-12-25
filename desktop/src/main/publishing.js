@@ -448,7 +448,15 @@ function createPublishing({
 
   // Profiles saved by the Ayrshare version stay listed (Autopilot and the clip sheet refer to their ids)
   // but cannot publish until they get a Zernio key.
-  const loadProfiles = async () => (await readJson(profilesFile)) || { activeId: null, profiles: [] };
+  const loadProfiles = async () => {
+    const registry = (await readJson(profilesFile)) || { activeId: null, profiles: [] };
+    for (const profile of registry.profiles) {
+      if (profile.service === DIRECT_BROWSER && profile.chromeProfileDir) {
+        directBrowser.rememberChromeProfileDir?.(profile.browser, profile.chromeProfileDir);
+      }
+    }
+    return registry;
+  };
 
   function withProfiles(operation) {
     const result = operations.then(async () => operation(await loadProfiles()));
@@ -479,7 +487,8 @@ function createPublishing({
               enableYoutube: profile.enableYoutube !== false,
               enableFacebook: Boolean(profile.enableFacebook),
               youtubeChannelId: profile.youtubeChannelId || '',
-              facebookPageId: profile.facebookPageId || ''
+              facebookPageId: profile.facebookPageId || '',
+              chromeProfileDir: profile.chromeProfileDir || ''
             }
           }),
           platforms: ready ? profile.platforms || [] : [], destinations: ready ? profile.destinations || {} : {},
@@ -655,6 +664,9 @@ function createPublishing({
   }
 
   async function connectDirectBrowser(profile, input = {}) {
+    const chromeProfileDir = String(input?.chromeProfileDir || '').trim() ||
+      directBrowser.findChromeProfileDir?.(input?.browser) || '';
+    directBrowser.rememberChromeProfileDir?.(input?.browser, chromeProfileDir);
     const verified = await directBrowser.verifyBrowser({
       browser: input?.browser,
       enableYoutube: input?.enableYoutube !== false,
@@ -670,6 +682,7 @@ function createPublishing({
     Object.assign(profile, {
       service: DIRECT_BROWSER,
       ...verified,
+      chromeProfileDir,
       lastVerified: new Date().toISOString(),
       connectionId: randomUUID()
     });
@@ -757,7 +770,8 @@ function createPublishing({
         enableYoutube: profile.enableYoutube !== false,
         enableFacebook: Boolean(profile.enableFacebook),
         youtubeChannelId: profile.youtubeChannelId || '',
-        facebookPageId: profile.facebookPageId || ''
+        facebookPageId: profile.facebookPageId || '',
+        chromeProfileDir: profile.chromeProfileDir || ''
       });
       return saveProfiles(registry);
     }
@@ -1072,7 +1086,7 @@ function createPublishing({
 
   // `automated` posts come from Autopilot in the main process. They name their profile explicitly, so they
   // skip the check that the clip sheet's confirmed profile is still the one selected in the sidebar.
-  async function publishClip(id, requested, details, profileId, connectionId, { scheduleDate = null, automated = false } = {}) {
+  async function publishClip(id, requested, details, profileId, connectionId, { scheduleDate = null, automated = false, allowCompleted = false } = {}) {
     if (scheduleDate !== null && (typeof scheduleDate !== 'string' || !(Date.parse(scheduleDate) > Date.now() + 5 * 60_000))) {
       throw new Error('Choose a posting time at least five minutes from now.');
     }
@@ -1113,7 +1127,15 @@ function createPublishing({
     const destinations = [...new Set(requested)];
     const title = String(details?.title || '').trim();
     if (!title) throw new Error('Enter a clip title before publishing.');
-    const file = await resolveVideo(id, 'ready');
+    let clipStatus = 'ready';
+    let file;
+    try {
+      file = await resolveVideo(id, 'ready');
+    } catch (error) {
+      if (!allowCompleted) throw error;
+      file = await resolveVideo(id, 'completed');
+      clipStatus = 'completed';
+    }
     const { size, mtimeMs } = await fs.stat(file);
     const durationSec = await clipDuration(file, id);
 
@@ -1205,8 +1227,10 @@ function createPublishing({
           notifyJobs();
         }
       }
-      try { await moveClip(id, 'ready', 'completed'); }
-      catch (error) { throw Object.assign(error, scheduleInfo()); }
+      if (clipStatus === 'ready') {
+        try { await moveClip(id, 'ready', 'completed'); }
+        catch (error) { throw Object.assign(error, scheduleInfo()); }
+      }
       const result = scheduleInfo();
       const via = service === DIRECT_API ? 'directly via API' : 'directly via browser';
       const verb = result.scheduledDates.some(date => Date.parse(date) > Date.now()) ? `Scheduled ${via} for ` : `Published ${via} to `;
@@ -1288,8 +1312,10 @@ function createPublishing({
         notifyJobs();
       }
     }
-    try { await moveClip(id, 'ready', 'completed'); }
-    catch (error) { throw Object.assign(error, scheduleInfo()); }
+    if (clipStatus === 'ready') {
+      try { await moveClip(id, 'ready', 'completed'); }
+      catch (error) { throw Object.assign(error, scheduleInfo()); }
+    }
     const result = scheduleInfo();
     const pending = destinations.some(platform => ['publishing', 'scheduled'].includes(receipts[platform]?.status));
     const message = result.scheduledDates.some(date => Date.parse(date) > Date.now()) ? 'Scheduled with Zernio for '
@@ -1604,11 +1630,55 @@ function createPublishing({
     }
   }
 
+  async function retryPublishingJob({ clipId, platform, accountId, scheduleDate = null, detailsOverride = {} } = {}) {
+    if (typeof clipId !== 'string' || !clipId.trim() || !SUPPORTED.includes(platform) ||
+        typeof accountId !== 'string' || !accountId.trim()) {
+      throw new Error('The continue request is incomplete.');
+    }
+    const clip = (await listClips()).find(item => item.id === clipId);
+    if (!clip) throw new Error('This clip is no longer in your Library.');
+    const profile = await withProfiles(async registry => {
+      const matched = registry.profiles.find(item => ACTIVE_SERVICES.has(item.service) && item.accounts?.[platform] === accountId);
+      if (matched) return matched;
+      const active = registry.profiles.find(item => item.id === registry.activeId && ACTIVE_SERVICES.has(item.service) && item.platforms?.includes(platform));
+      if (active) return active;
+      throw new Error('Connect a publishing profile for this destination first.');
+    });
+    const details = {
+      title: clip.title || clip.id,
+      description: clip.description || '',
+      tags: clip.tags || '',
+      xPost: clip.xPost || '',
+      ...(clip.creator && { creator: clip.creator }),
+      ...(clip.firstComment && { firstComment: clip.firstComment }),
+      ...(detailsOverride && typeof detailsOverride === 'object' ? detailsOverride : {})
+    };
+    const published = await publishClip(clip.id, [platform], details, profile.id, profile.connectionId, {
+      scheduleDate: scheduleDate || null,
+      automated: true,
+      allowCompleted: true
+    });
+    const effectiveScheduleDate = published.scheduledDates?.[0] || scheduleDate || null;
+    return {
+      clipId: clip.id,
+      jobId: clip.jobId || '',
+      platform,
+      accountId: profile.accounts?.[platform] || accountId,
+      profileId: profile.id,
+      destination: profile.destinations?.[platform] || '',
+      title: details.title,
+      sourceId: clip.source?.id || clip.source?.key || '',
+      scheduleDate: effectiveScheduleDate,
+      status: effectiveScheduleDate ? 'scheduled' : 'published',
+      message: published.message
+    };
+  }
+
   return {
     accounts: () => withProfiles(summary), addProfile, addDirectApiProfile, updateDirectApiProfile,
     addDirectBrowserProfile, updateDirectBrowserProfile, listBrowsers, startYoutubeOAuth,
     selectProfile, renameProfile, removeProfile, verifyProfile, updateProfileKeys, zernioProfiles,
-    publishClip, reschedulePublishingJob, cancelPublishingJob, youtubeLearning, youtubeHistory, publishingJobs
+    publishClip, retryPublishingJob, reschedulePublishingJob, cancelPublishingJob, youtubeLearning, youtubeHistory, publishingJobs
   };
 }
 

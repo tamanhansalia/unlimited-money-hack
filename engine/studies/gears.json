@@ -1,0 +1,19 @@
+{
+  "study":"gears", "topic":"Why a bigger gear turns slower but pulls harder",
+  "style":"3d-breakdown", "category":"explainer", "voiceId":"kokoro:am_michael",
+  "source":"https://mae3.eng.ucsd.edu/machine-design/gear-ratios",
+  "packageOverride":{
+    "title":"Why Two Turns Become One",
+    "description":"Watch a 16-tooth gear drive a 32-tooth gear. Follow the paint marks to see why half the speed gives twice the torque in an ideal pair. Real gearboxes lose some power to friction. Source https://mae3.eng.ucsd.edu/machine-design/gear-ratios",
+    "tags":["gear ratio","engineering","mechanics","torque","3D animation"]
+  },
+  "scenes":[
+    {"headline":"Two turns for one?","narration":"Watch the paint marks. Why does one gear turn twice as fast?","sound":[["bass_drop",0],["click",1.2]]},
+    {"headline":"Count the teeth","narration":"The gold gear has sixteen teeth. The steel one has thirty-two.","sound":[["click",0.4],["click",1.9]]},
+    {"headline":"One tooth at a time","narration":"Each gold tooth pushes a steel tooth the other way.","sound":[["whip",0],["click",0.7],["click",1.6],["click",2.5]]},
+    {"headline":"One full turn","narration":"Turn the gold gear once. Sixteen teeth pass the contact point.","sound":[["click",0.35],["click",1.3],["click",2.3]]},
+    {"headline":"Only halfway","narration":"That's just halfway around the steel gear. One more turn brings it home.","sound":[["pop",0.12],["click",2.25]]},
+    {"headline":"A longer lever","narration":"The same push acts twice as far from the center. That doubles the turning effect, called torque.","sound":[["marker",0.28],["marker",1.5]]},
+    {"headline":"The trade","narration":"Ignoring friction, you get double the torque at half the speed.","sound":[["chime",0.18]]}
+  ]
+}

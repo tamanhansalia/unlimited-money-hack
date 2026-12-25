@@ -1,0 +1,2809 @@
+{
+"sounds": {
+"whoosh": {
+"files": [
+[
+"whoosh-1",
+0.201,
+0.55
+],
+[
+"whoosh-2",
+0.209,
+0.52
+],
+[
+"whoosh-3",
+0.337,
+0.91
+],
+[
+"whoosh-4",
+0.384,
+0.81
+],
+[
+"whoosh-5",
+0.071,
+0.71
+]
+],
+"gain": -9,
+"note": "fast move or whip",
+"score": true
+},
+"whoosh-slow": {
+"files": [
+[
+"whoosh-slow-1",
+0.403,
+1.02
+],
+[
+"whoosh-slow-2",
+0.336,
+1.04
+],
+[
+"whoosh-slow-3",
+0.438,
+1.0
+]
+],
+"gain": -10,
+"note": "big slow pass",
+"score": true
+},
+"swish": {
+"files": [
+[
+"swish-1",
+0.054,
+0.17
+],
+[
+"swish-2",
+0.076,
+0.2
+],
+[
+"swish-3",
+0.0,
+0.52
+],
+[
+"swish-4",
+0.092,
+0.25
+]
+],
+"gain": -11,
+"note": "quick small move",
+"score": true
+},
+"zip": {
+"files": [
+[
+"zip-1",
+0.188,
+0.28
+],
+[
+"zip-2",
+0.011,
+0.2
+]
+],
+"gain": -12,
+"note": "something zips in or out",
+"score": true
+},
+"riser": {
+"files": [
+[
+"riser",
+1.978,
+2.19
+]
+],
+"gain": -11,
+"note": "2 s build that peaks on the cue",
+"score": true
+},
+"riser-short": {
+"files": [
+[
+"riser-short",
+0.984,
+1.22
+]
+],
+"gain": -11,
+"note": "1 s build that peaks on the cue",
+"score": true
+},
+"riser-long": {
+"files": [
+[
+"riser-long",
+3.977,
+4.19
+]
+],
+"gain": -11,
+"note": "4 s build that peaks on the cue",
+"score": true
+},
+"suck": {
+"files": [
+[
+"suck-1",
+0.682,
+0.84
+],
+[
+"suck-2",
+1.165,
+1.36
+]
+],
+"gain": -10,
+"note": "air sucked in, stops on the cue",
+"score": true
+},
+"fall": {
+"files": [
+[
+"fall-1",
+0.034,
+1.88
+],
+[
+"fall-2",
+0.015,
+0.88
+]
+],
+"gain": -12,
+"note": "falling tone",
+"score": true
+},
+"fall-long": {
+"files": [
+[
+"fall-long",
+0.01,
+3.87
+]
+],
+"gain": -12,
+"note": "4 s falling tone",
+"score": true
+},
+"spin": {
+"files": [
+[
+"spin",
+0.007,
+1.14
+]
+],
+"gain": -13,
+"note": "spinning",
+"score": true
+},
+"spring": {
+"files": [
+[
+"spring",
+0.0,
+0.9
+]
+],
+"gain": -13,
+"note": "boing"
+},
+"bounce": {
+"files": [
+[
+"bounce",
+0.011,
+0.93
+]
+],
+"gain": -12,
+"note": "ball bouncing"
+},
+"zoom-in": {
+"files": [
+[
+"zoom-in",
+0.489,
+0.57
+]
+],
+"gain": -11,
+"note": "dive into something",
+"score": true
+},
+"zoom-out": {
+"files": [
+[
+"zoom-out",
+0.0,
+0.55
+]
+],
+"gain": -12,
+"note": "pull out",
+"score": true
+},
+"impact": {
+"files": [
+[
+"impact-1",
+0.01,
+0.3
+],
+[
+"impact-2",
+0.011,
+0.3
+],
+[
+"impact-3",
+0.01,
+1.2
+]
+],
+"gain": -6,
+"note": "heavy object lands",
+"heavy": true
+},
+"impact-deep": {
+"files": [
+[
+"impact-deep-1",
+0.01,
+1.15
+],
+[
+"impact-deep-2",
+0.045,
+1.28
+]
+],
+"gain": -6,
+"note": "deep heavy landing",
+"heavy": true
+},
+"thud": {
+"files": [
+[
+"thud-1",
+0.0,
+0.53
+],
+[
+"thud-2",
+0.0,
+0.57
+],
+[
+"thud-3",
+0.0,
+0.57
+],
+[
+"thud-4",
+0.0,
+0.54
+],
+[
+"thud-5",
+0.0,
+0.5
+]
+],
+"gain": -7,
+"note": "body or sack lands"
+},
+"thud-light": {
+"files": [
+[
+"thud-light-1",
+0.0,
+0.12
+],
+[
+"thud-light-2",
+0.0,
+0.18
+],
+[
+"thud-light-3",
+0.0,
+0.13
+],
+[
+"thud-light-4",
+0.0,
+0.14
+],
+[
+"thud-light-5",
+0.0,
+0.14
+]
+],
+"gain": -10,
+"note": "small soft landing"
+},
+"tap": {
+"files": [
+[
+"tap-1",
+0.01,
+0.09
+],
+[
+"tap-2",
+0.011,
+0.1
+],
+[
+"tap-3",
+0.01,
+0.16
+]
+],
+"gain": -12,
+"note": "small object set down"
+},
+"boom": {
+"files": [
+[
+"boom-1",
+0.011,
+2.23
+],
+[
+"boom-2",
+0.047,
+1.69
+],
+[
+"boom-3",
+0.011,
+2.18
+]
+],
+"gain": -7,
+"note": "big dramatic reveal",
+"score": true,
+"heavy": true
+},
+"boom-massive": {
+"files": [
+[
+"boom-massive-1",
+0.084,
+3.14
+],
+[
+"boom-massive-2",
+0.034,
+3.33
+]
+],
+"gain": -6,
+"note": "the biggest moment",
+"score": true,
+"heavy": true
+},
+"clang": {
+"files": [
+[
+"clang",
+0.03,
+2.11
+]
+],
+"gain": -8,
+"note": "huge metal hit",
+"heavy": true
+},
+"sub": {
+"files": [
+[
+"sub-1",
+0.021,
+2.15
+],
+[
+"sub-2",
+0.0,
+1.0
+]
+],
+"gain": -8,
+"note": "sub-bass drop",
+"score": true,
+"heavy": true
+},
+"rumble": {
+"files": [
+[
+"rumble-1",
+0.052,
+4.68
+],
+[
+"rumble-2",
+0.017,
+2.8
+]
+],
+"gain": -9,
+"note": "ground shakes",
+"score": true
+},
+"thunder": {
+"files": [
+[
+"thunder",
+0.011,
+3.81
+],
+[
+"thunder-2",
+0.4,
+4.73
+]
+],
+"gain": -8,
+"note": "thunderclap",
+"heavy": true
+},
+"explosion": {
+"files": [
+[
+"explosion-1",
+0.044,
+2.5
+],
+[
+"explosion-2",
+0.0,
+2.74
+]
+],
+"gain": -6,
+"note": "explosion",
+"heavy": true
+},
+"metal": {
+"files": [
+[
+"metal-1",
+0.0,
+0.16
+],
+[
+"metal-2",
+0.0,
+0.36
+],
+[
+"metal-3",
+0.0,
+0.11
+],
+[
+"metal-4",
+0.0,
+0.2
+],
+[
+"metal-5",
+0.0,
+0.13
+],
+[
+"metal-6",
+0.0,
+0.27
+],
+[
+"metal-7",
+0.0,
+0.14
+],
+[
+"metal-8",
+0.0,
+0.12
+]
+],
+"gain": -10,
+"note": "metal knock"
+},
+"plate": {
+"files": [
+[
+"plate-1",
+0.0,
+0.49
+],
+[
+"plate-2",
+0.0,
+0.35
+],
+[
+"plate-3",
+0.0,
+0.49
+],
+[
+"plate-4",
+0.0,
+0.34
+],
+[
+"plate-5",
+0.0,
+0.56
+]
+],
+"gain": -10,
+"note": "sheet metal bang"
+},
+"tin": {
+"files": [
+[
+"tin-1",
+0.0,
+0.16
+],
+[
+"tin-2",
+0.0,
+0.17
+],
+[
+"tin-3",
+0.0,
+0.13
+],
+[
+"tin-4",
+0.0,
+0.21
+],
+[
+"tin-5",
+0.0,
+0.2
+]
+],
+"gain": -12,
+"note": "tin can"
+},
+"wood": {
+"files": [
+[
+"wood-1",
+0.0,
+0.31
+],
+[
+"wood-2",
+0.0,
+0.31
+],
+[
+"wood-3",
+0.0,
+0.31
+],
+[
+"wood-4",
+0.0,
+0.31
+],
+[
+"wood-5",
+0.0,
+0.31
+]
+],
+"gain": -10,
+"note": "wood knock"
+},
+"plank": {
+"files": [
+[
+"plank-1",
+0.0,
+0.78
+],
+[
+"plank-2",
+0.0,
+0.78
+],
+[
+"plank-3",
+0.0,
+0.78
+]
+],
+"gain": -11,
+"note": "plank drops"
+},
+"glass": {
+"files": [
+[
+"glass-1",
+0.0,
+0.54
+],
+[
+"glass-2",
+0.0,
+0.54
+],
+[
+"glass-3",
+0.0,
+0.54
+],
+[
+"glass-4",
+0.0,
+0.54
+],
+[
+"glass-5",
+0.0,
+0.54
+]
+],
+"gain": -12,
+"note": "glass knock"
+},
+"clink": {
+"files": [
+[
+"clink-1",
+0.0,
+0.55
+],
+[
+"clink-2",
+0.0,
+0.23
+],
+[
+"clink-3",
+0.011,
+0.47
+]
+],
+"gain": -14,
+"note": "glass clink"
+},
+"bell": {
+"files": [
+[
+"bell-1",
+0.0,
+1.48
+],
+[
+"bell-2",
+0.0,
+1.74
+],
+[
+"bell-3",
+0.0,
+0.7
+]
+],
+"gain": -13,
+"note": "bell"
+},
+"rock": {
+"files": [
+[
+"rock-1",
+0.0,
+0.94
+],
+[
+"rock-2",
+0.0,
+0.87
+],
+[
+"rock-3",
+0.0,
+0.8
+],
+[
+"rock-4",
+0.0,
+0.99
+],
+[
+"rock-5",
+0.0,
+0.83
+]
+],
+"gain": -10,
+"note": "pick on rock"
+},
+"punch": {
+"files": [
+[
+"punch-1",
+0.019,
+0.65
+],
+[
+"punch-2",
+0.015,
+0.54
+],
+[
+"punch-3",
+0.012,
+0.46
+],
+[
+"punch-4",
+0.013,
+0.47
+],
+[
+"punch-5",
+0.015,
+0.54
+]
+],
+"gain": -8,
+"note": "punch"
+},
+"crash": {
+"files": [
+[
+"crash",
+0.0,
+3.25
+]
+],
+"gain": -9,
+"note": "metal crash",
+"heavy": true
+},
+"shatter": {
+"files": [
+[
+"shatter",
+0.0,
+1.5
+]
+],
+"gain": -9,
+"note": "glass breaks"
+},
+"crack": {
+"files": [
+[
+"crack",
+0.0,
+0.7
+]
+],
+"gain": -10,
+"note": "ice, bone or wood cracks"
+},
+"step-concrete": {
+"files": [
+[
+"step-concrete-1",
+0.0,
+0.1
+],
+[
+"step-concrete-2",
+0.0,
+0.1
+],
+[
+"step-concrete-3",
+0.0,
+0.11
+],
+[
+"step-concrete-4",
+0.0,
+0.11
+],
+[
+"step-concrete-5",
+0.0,
+0.11
+]
+],
+"gain": -14,
+"note": "one footstep"
+},
+"step-wood": {
+"files": [
+[
+"step-wood-1",
+0.0,
+0.27
+],
+[
+"step-wood-2",
+0.0,
+0.25
+],
+[
+"step-wood-3",
+0.0,
+0.25
+],
+[
+"step-wood-4",
+0.0,
+0.25
+],
+[
+"step-wood-5",
+0.0,
+0.25
+]
+],
+"gain": -14,
+"note": "one footstep"
+},
+"step-grass": {
+"files": [
+[
+"step-grass-1",
+0.0,
+0.77
+],
+[
+"step-grass-2",
+0.0,
+0.67
+],
+[
+"step-grass-3",
+0.0,
+0.69
+],
+[
+"step-grass-4",
+0.0,
+0.67
+],
+[
+"step-grass-5",
+0.0,
+0.59
+]
+],
+"gain": -15,
+"note": "one footstep"
+},
+"step-snow": {
+"files": [
+[
+"step-snow-1",
+0.0,
+0.37
+],
+[
+"step-snow-2",
+0.0,
+0.37
+],
+[
+"step-snow-3",
+0.0,
+0.37
+],
+[
+"step-snow-4",
+0.0,
+0.37
+],
+[
+"step-snow-5",
+0.0,
+0.37
+]
+],
+"gain": -14,
+"note": "one footstep"
+},
+"cloth": {
+"files": [
+[
+"cloth-1",
+0.006,
+0.44
+],
+[
+"cloth-2",
+0.022,
+0.27
+]
+],
+"gain": -15,
+"note": "clothes move"
+},
+"heartbeat": {
+"files": [
+[
+"heartbeat",
+0.0,
+1.05
+]
+],
+"gain": -7,
+"note": "two beats"
+},
+"pop": {
+"files": [
+[
+"pop-1",
+0.011,
+0.06
+],
+[
+"pop-2",
+0.011,
+0.11
+],
+[
+"pop-3",
+0.011,
+0.21
+]
+],
+"gain": -13,
+"note": "label or object appears",
+"score": true
+},
+"bubble": {
+"files": [
+[
+"bubble-1",
+0.011,
+0.13
+],
+[
+"bubble-2",
+0.011,
+0.21
+]
+],
+"gain": -13,
+"note": "one bubble"
+},
+"poof": {
+"files": [
+[
+"poof",
+0.026,
+0.62
+]
+],
+"gain": -12,
+"note": "vanishes in a puff",
+"score": true
+},
+"click": {
+"files": [
+[
+"click-1",
+0.009,
+0.09
+],
+[
+"click-2",
+0.009,
+0.02
+]
+],
+"gain": -13,
+"note": "click"
+},
+"touch": {
+"files": [
+[
+"touch-1",
+0.009,
+0.02
+],
+[
+"touch-2",
+0.0,
+0.1
+]
+],
+"gain": -14,
+"note": "finger on a screen"
+},
+"switch": {
+"files": [
+[
+"switch-1",
+0.021,
+0.1
+],
+[
+"switch-2",
+0.021,
+0.05
+]
+],
+"gain": -12,
+"note": "switch"
+},
+"key": {
+"files": [
+[
+"key-1",
+0.009,
+0.08
+],
+[
+"key-2",
+0.009,
+0.12
+]
+],
+"gain": -14,
+"note": "one key"
+},
+"typing": {
+"files": [
+[
+"typing-1",
+0.0,
+1.66
+],
+[
+"typing-2",
+0.0,
+3.15
+]
+],
+"gain": -15,
+"note": "typing"
+},
+"tick": {
+"files": [
+[
+"tick-1",
+0.008,
+0.02
+],
+[
+"tick-2",
+0.009,
+0.01
+]
+],
+"gain": -15,
+"note": "tiny tick"
+},
+"beep": {
+"files": [
+[
+"beep",
+0.011,
+0.16
+]
+],
+"gain": -14,
+"note": "electronic blip",
+"score": true
+},
+"scan": {
+"files": [
+[
+"scan",
+0.0,
+0.84
+]
+],
+"gain": -13,
+"note": "scanner sweep",
+"score": true
+},
+"glitch": {
+"files": [
+[
+"glitch-1",
+0.018,
+0.24
+],
+[
+"glitch-2",
+0.0,
+0.02
+],
+[
+"glitch-3",
+0.11,
+0.52
+]
+],
+"gain": -13,
+"note": "glitch"
+},
+"static": {
+"files": [
+[
+"static-1",
+0.0,
+0.65
+],
+[
+"static-2",
+0.0,
+0.87
+]
+],
+"gain": -15,
+"note": "static"
+},
+"radio": {
+"files": [
+[
+"radio",
+0.0,
+1.62
+]
+],
+"gain": -15,
+"note": "radio tuning"
+},
+"power-up": {
+"files": [
+[
+"power-up",
+0.0,
+1.13
+]
+],
+"gain": -12,
+"note": "machine starts"
+},
+"power-down": {
+"files": [
+[
+"power-down-1",
+0.0,
+0.88
+],
+[
+"power-down-2",
+0.0,
+1.47
+]
+],
+"gain": -12,
+"note": "machine dies"
+},
+"zap": {
+"files": [
+[
+"zap",
+0.0,
+0.16
+]
+],
+"gain": -11,
+"note": "electric zap"
+},
+"data": {
+"files": [
+[
+"data-1",
+0.071,
+1.1
+],
+[
+"data-2",
+0.0,
+1.57
+]
+],
+"gain": -15,
+"note": "computing",
+"score": true
+},
+"unlock": {
+"files": [
+[
+"unlock",
+0.659,
+1.26
+]
+],
+"gain": -13,
+"note": "code cracked",
+"score": true
+},
+"denied": {
+"files": [
+[
+"denied-1",
+0.0,
+0.35
+],
+[
+"denied-2",
+0.0,
+0.28
+]
+],
+"gain": -12,
+"note": "refused",
+"score": true
+},
+"hum": {
+"files": [
+[
+"hum",
+0.0,
+6.0
+]
+],
+"gain": -20,
+"note": "electric hum, 6 s"
+},
+"siren": {
+"files": [
+[
+"siren",
+0.0,
+2.4
+]
+],
+"gain": -16,
+"note": "alarm siren"
+},
+"phone-buzz": {
+"files": [
+[
+"phone-buzz-1",
+0.0,
+1.12
+],
+[
+"phone-buzz-2",
+0.0,
+0.34
+]
+],
+"gain": -13,
+"note": "phone vibrates"
+},
+"phone-ring": {
+"files": [
+[
+"phone-ring",
+0.0,
+2.08
+]
+],
+"gain": -14,
+"note": "ringtone"
+},
+"notify": {
+"files": [
+[
+"notify-1",
+0.041,
+0.61
+],
+[
+"notify-2",
+0.0,
+0.66
+]
+],
+"gain": -14,
+"note": "message arrives",
+"score": true
+},
+"shutter": {
+"files": [
+[
+"shutter-1",
+0.01,
+0.18
+],
+[
+"shutter-2",
+0.0,
+0.28
+]
+],
+"gain": -13,
+"note": "camera"
+},
+"coin": {
+"files": [
+[
+"coin",
+0.01,
+0.68
+]
+],
+"gain": -12,
+"note": "coin drops"
+},
+"coin-spin": {
+"files": [
+[
+"coin-spin",
+1.672,
+2.06
+]
+],
+"gain": -14,
+"note": "coin spins"
+},
+"coins": {
+"files": [
+[
+"coins-1",
+0.0,
+1.12
+],
+[
+"coins-2",
+0.0,
+0.86
+]
+],
+"gain": -12,
+"note": "coins pour"
+},
+"cash": {
+"files": [
+[
+"cash",
+0.0,
+0.81
+]
+],
+"gain": -13,
+"note": "notes counted"
+},
+"register": {
+"files": [
+[
+"register",
+0.093,
+0.91
+]
+],
+"gain": -12,
+"note": "cash register"
+},
+"card-tap": {
+"files": [
+[
+"card-tap",
+0.113,
+0.27
+]
+],
+"gain": -13,
+"note": "card payment"
+},
+"countup": {
+"files": [
+[
+"countup-1",
+0.0,
+1.22
+],
+[
+"countup-2",
+0.0,
+2.22
+]
+],
+"gain": -15,
+"note": "number runs up",
+"score": true
+},
+"countdown": {
+"files": [
+[
+"countdown",
+0.0,
+1.22
+]
+],
+"gain": -15,
+"note": "number runs down",
+"score": true
+},
+"number": {
+"files": [
+[
+"number",
+0.011,
+0.23
+]
+],
+"gain": -12,
+"note": "number lands",
+"score": true
+},
+"paper": {
+"files": [
+[
+"paper-1",
+0.006,
+0.49
+],
+[
+"paper-2",
+0.022,
+0.31
+],
+[
+"paper-3",
+0.0,
+1.23
+]
+],
+"gain": -14,
+"note": "paper"
+},
+"page": {
+"files": [
+[
+"page",
+0.0,
+0.54
+]
+],
+"gain": -14,
+"note": "page turns"
+},
+"tear": {
+"files": [
+[
+"tear-1",
+0.0,
+0.45
+],
+[
+"tear-2",
+0.148,
+1.07
+]
+],
+"gain": -13,
+"note": "paper or cloth tears"
+},
+"scissors": {
+"files": [
+[
+"scissors",
+0.158,
+0.19
+]
+],
+"gain": -13,
+"note": "snip"
+},
+"zipper": {
+"files": [
+[
+"zipper",
+0.0,
+0.61
+]
+],
+"gain": -13,
+"note": "zip"
+},
+"tape": {
+"files": [
+[
+"tape",
+0.0,
+0.61
+]
+],
+"gain": -14,
+"note": "tape"
+},
+"box": {
+"files": [
+[
+"box",
+0.0,
+0.69
+]
+],
+"gain": -13,
+"note": "cardboard box"
+},
+"lock": {
+"files": [
+[
+"lock",
+0.331,
+0.46
+]
+],
+"gain": -11,
+"note": "lock turns"
+},
+"latch": {
+"files": [
+[
+"latch",
+0.078,
+0.19
+]
+],
+"gain": -12,
+"note": "latch"
+},
+"ratchet": {
+"files": [
+[
+"ratchet",
+0.0,
+0.53
+]
+],
+"gain": -13,
+"note": "gears or ratchet"
+},
+"slide": {
+"files": [
+[
+"slide-1",
+0.615,
+0.73
+],
+[
+"slide-2",
+0.01,
+0.58
+]
+],
+"gain": -13,
+"note": "part slides"
+},
+"chalk": {
+"files": [
+[
+"chalk",
+0.0,
+1.37
+]
+],
+"gain": -15,
+"note": "chalk"
+},
+"pen": {
+"files": [
+[
+"pen-1",
+0.0,
+1.33
+],
+[
+"pen-2",
+0.0,
+1.34
+]
+],
+"gain": -15,
+"note": "writing"
+},
+"stamp": {
+"files": [
+[
+"stamp-1",
+0.15,
+0.24
+],
+[
+"stamp-2",
+0.012,
+0.17
+]
+],
+"gain": -12,
+"note": "mark or stamp"
+},
+"drip": {
+"files": [
+[
+"drip",
+0.0,
+1.42
+]
+],
+"gain": -14,
+"note": "drips"
+},
+"splash": {
+"files": [
+[
+"splash",
+0.013,
+0.67
+],
+[
+"splash-2",
+0.071,
+1.7
+],
+[
+"splash-3",
+0.123,
+1.84
+],
+[
+"splash-4",
+0.017,
+1.39
+]
+],
+"gain": -10,
+"note": "splash"
+},
+"bubbles": {
+"files": [
+[
+"bubbles",
+0.0,
+3.2
+]
+],
+"gain": -13,
+"note": "bubbling, 3 s"
+},
+"underwater": {
+"files": [
+[
+"underwater",
+0.0,
+7.0
+]
+],
+"gain": -13,
+"note": "under water, 7 s"
+},
+"fire": {
+"files": [
+[
+"fire",
+0.0,
+6.0
+]
+],
+"gain": -13,
+"note": "fire, 6 s"
+},
+"wind": {
+"files": [
+[
+"wind",
+0.0,
+8.0
+]
+],
+"gain": -14,
+"note": "wind, 8 s"
+},
+"wind-strong": {
+"files": [
+[
+"wind-strong",
+0.0,
+8.0
+]
+],
+"gain": -11,
+"note": "falling or storm wind, 8 s"
+},
+"sizzle": {
+"files": [
+[
+"sizzle",
+0.0,
+3.0
+]
+],
+"gain": -14,
+"note": "frying or acid, 3 s"
+},
+"clock": {
+"files": [
+[
+"clock",
+0.0,
+3.04
+]
+],
+"gain": -14,
+"note": "clock ticks, 3 s"
+},
+"clock-fast": {
+"files": [
+[
+"clock-fast",
+0.0,
+2.53
+]
+],
+"gain": -13,
+"note": "fast ticking, 2.5 s"
+},
+"alarm": {
+"files": [
+[
+"alarm",
+0.0,
+2.31
+]
+],
+"gain": -14,
+"note": "alarm clock"
+},
+"doorbell": {
+"files": [
+[
+"doorbell",
+0.0,
+1.71
+]
+],
+"gain": -14,
+"note": "doorbell"
+},
+"ding": {
+"files": [
+[
+"ding-1",
+0.0,
+1.06
+],
+[
+"ding-2",
+0.0,
+0.81
+]
+],
+"gain": -13,
+"note": "idea or correct",
+"score": true
+},
+"shimmer": {
+"files": [
+[
+"shimmer-1",
+0.011,
+1.11
+],
+[
+"shimmer-2",
+0.011,
+1.1
+]
+],
+"gain": -14,
+"note": "magic, gleam",
+"score": true
+},
+"success": {
+"files": [
+[
+"success-1",
+0.0,
+0.96
+],
+[
+"success-2",
+0.0,
+0.61
+]
+],
+"gain": -13,
+"note": "success",
+"score": true
+},
+"fail": {
+"files": [
+[
+"fail-1",
+0.0,
+1.32
+],
+[
+"fail-2",
+0.0,
+0.98
+]
+],
+"gain": -12,
+"note": "failure",
+"score": true
+},
+"buzzer": {
+"files": [
+[
+"buzzer",
+0.0,
+1.44
+]
+],
+"gain": -14,
+"note": "wrong answer",
+"score": true
+},
+"applause": {
+"files": [
+[
+"applause",
+0.0,
+4.58
+]
+],
+"gain": -15,
+"note": "applause, 4 s"
+},
+"crowd": {
+"files": [
+[
+"crowd-1",
+0.005,
+4.0
+],
+[
+"crowd-2",
+0.004,
+4.0
+],
+[
+"crowd-3",
+0.0,
+4.0
+]
+],
+"gain": -17,
+"note": "people talking, 4 s"
+},
+"fireworks": {
+"files": [
+[
+"fireworks",
+0.989,
+3.33
+]
+],
+"gain": -12,
+"note": "firework"
+},
+"lion": {
+"files": [
+[
+"lion-1",
+0.06,
+2.05
+],
+[
+"lion-2",
+0.025,
+1.75
+]
+],
+"gain": -10,
+"note": "roar"
+},
+"splash-big": {
+"note": "a body or a big thing hits the water",
+"gain": -7,
+"files": [
+[
+"splash-big-1",
+0.168,
+2.68
+],
+[
+"splash-big-2",
+0.007,
+3.0
+],
+[
+"splash-big-3",
+0.28,
+3.0
+]
+],
+"heavy": true
+},
+"swirl": {
+"note": "water moves around a hand, 4 s",
+"gain": -11,
+"files": [
+[
+"swirl",
+0.1,
+4.0
+]
+]
+},
+"gurgle": {
+"note": "water runs down a drain",
+"gain": -10,
+"files": [
+[
+"gurgle",
+0.05,
+3.0
+]
+]
+},
+"drain": {
+"note": "a tub empties, 5 s",
+"gain": -11,
+"files": [
+[
+"drain",
+0.05,
+5.0
+]
+]
+},
+"groan": {
+"note": "huge metal bends slowly: ship, bridge, wreck, 4 s",
+"gain": -7,
+"files": [
+[
+"groan-1",
+0.25,
+4.5
+],
+[
+"groan-2",
+0.25,
+4.5
+],
+[
+"groan-3",
+0.25,
+4.5
+],
+[
+"groan-4",
+0.25,
+4.5
+]
+]
+},
+"gate": {
+"note": "metal scrapes on metal",
+"gain": -9,
+"files": [
+[
+"gate-1",
+0.1,
+2.53
+],
+[
+"gate-2",
+0.1,
+2.94
+]
+]
+},
+"creak": {
+"note": "old door or floor creaks",
+"gain": -10,
+"files": [
+[
+"creak-1",
+0.084,
+1.27
+],
+[
+"creak-2",
+0.05,
+2.01
+],
+[
+"creak-3",
+0.05,
+3.0
+]
+]
+},
+"door-open": {
+"note": "door opens",
+"gain": -9,
+"files": [
+[
+"door-open",
+0.054,
+2.5
+]
+]
+},
+"door-slam": {
+"note": "door slams",
+"gain": -6,
+"files": [
+[
+"door-slam",
+0.039,
+1.6
+]
+],
+"heavy": true
+},
+"knock": {
+"note": "knocks on a door",
+"gain": -8,
+"files": [
+[
+"knock-1",
+0.005,
+1.6
+],
+[
+"knock-2",
+0.05,
+1.6
+]
+]
+},
+"chain": {
+"note": "heavy chain",
+"gain": -10,
+"files": [
+[
+"chain-1",
+0.05,
+2.5
+],
+[
+"chain-2",
+0.05,
+1.74
+]
+]
+},
+"iron": {
+"note": "iron bar falls on the floor",
+"gain": -8,
+"files": [
+[
+"iron-1",
+0.087,
+1.1
+],
+[
+"iron-2",
+0.008,
+1.79
+],
+[
+"iron-3",
+0.008,
+1.45
+]
+],
+"heavy": true
+},
+"ice": {
+"note": "ice, shell or thin glass cracks",
+"gain": -9,
+"files": [
+[
+"ice-1",
+0.1,
+1.21
+],
+[
+"ice-2",
+0.187,
+0.85
+],
+[
+"ice-3",
+0.242,
+0.92
+],
+[
+"ice-4",
+0.1,
+1.6
+]
+]
+},
+"twig": {
+"note": "dry stick or small bone snaps",
+"gain": -9,
+"files": [
+[
+"twig-1",
+0.005,
+1.03
+],
+[
+"twig-2",
+1.012,
+1.2
+]
+]
+},
+"gasp": {
+"note": "someone gasps for air",
+"gain": -8,
+"files": [
+[
+"gasp-1",
+0.3,
+1.0
+],
+[
+"gasp-2",
+0.3,
+1.0
+],
+[
+"gasp-3",
+0.3,
+1.0
+]
+]
+},
+"choke": {
+"note": "someone chokes",
+"gain": -9,
+"files": [
+[
+"choke-1",
+0.1,
+3.0
+],
+[
+"choke-2",
+0.1,
+3.0
+]
+]
+},
+"sonar": {
+"note": "sonar ping, echoes 3 s",
+"gain": -11,
+"files": [
+[
+"sonar-1",
+0.081,
+3.5
+],
+[
+"sonar-2",
+0.01,
+3.5
+]
+]
+},
+"ship-horn": {
+"note": "ship horn, 4 s",
+"gain": -9,
+"files": [
+[
+"ship-horn-1",
+0.1,
+4.38
+],
+[
+"ship-horn-2",
+0.1,
+3.5
+]
+]
+},
+"steam": {
+"note": "steam bursts out",
+"gain": -10,
+"files": [
+[
+"steam-1",
+0.05,
+2.87
+],
+[
+"steam-2",
+0.05,
+3.0
+]
+]
+},
+"air-leak": {
+"note": "air or gas leaks, 3 s",
+"gain": -11,
+"files": [
+[
+"air-leak",
+0.02,
+3.0
+]
+]
+},
+"evacuation": {
+"note": "evacuation alarm, 4 s",
+"gain": -13,
+"files": [
+[
+"evacuation",
+0.02,
+4.0
+]
+]
+},
+"fire-bell": {
+"note": "fire alarm, 4 s",
+"gain": -14,
+"files": [
+[
+"fire-bell",
+0.02,
+4.0
+]
+]
+},
+"flatline": {
+"note": "heart monitor beeps, then one long tone, 6 s",
+"gain": -14,
+"files": [
+[
+"flatline",
+0.02,
+5.97
+]
+]
+},
+"ear-ring": {
+"note": "ringing ears after a blast, 5 s",
+"gain": -15,
+"files": [
+[
+"ear-ring",
+0.02,
+5.0
+]
+]
+},
+"blast-far": {
+"note": "distant explosion",
+"gain": -8,
+"files": [
+[
+"blast-far",
+0.032,
+1.82
+]
+],
+"heavy": true
+},
+"stone-slide": {
+"note": "heavy stone grinds on stone, 4 s",
+"gain": -9,
+"files": [
+[
+"stone-slide",
+0.1,
+4.0
+]
+]
+},
+"skid": {
+"note": "tyres scream",
+"gain": -11,
+"files": [
+[
+"skid",
+0.1,
+2.24
+]
+]
+},
+"plane-pass": {
+"note": "plane flies past, loudest on the cue, 7 s",
+"gain": -10,
+"files": [
+[
+"plane-pass",
+3.054,
+7.0
+]
+]
+},
+"heli-pass": {
+"note": "helicopter flies past, 6 s",
+"gain": -10,
+"files": [
+[
+"heli-pass",
+1.659,
+6.0
+]
+]
+},
+"braam": {
+"note": "film horn blast: the shock",
+"gain": -6,
+"files": [
+[
+"braam-1",
+0.12,
+2.06
+],
+[
+"braam-2",
+0.12,
+2.3
+]
+],
+"score": true,
+"heavy": true
+},
+"swell": {
+"note": "strings and air swell into the cue: tension",
+"gain": -9,
+"files": [
+[
+"swell-1",
+1.857,
+2.02
+],
+[
+"swell-2",
+3.29,
+5.0
+],
+[
+"swell-3",
+1.984,
+2.06
+],
+[
+"swell-4",
+0.478,
+1.45
+]
+],
+"score": true
+},
+"sub-drop": {
+"note": "everything drops away, 4 s",
+"gain": -6,
+"files": [
+[
+"sub-drop-1",
+0.264,
+4.0
+],
+[
+"sub-drop-2",
+0.1,
+4.0
+]
+],
+"score": true,
+"heavy": true
+},
+"reverse": {
+"note": "sucked backwards into a cut",
+"gain": -10,
+"files": [
+[
+"reverse-1",
+2.444,
+2.53
+],
+[
+"reverse-2",
+1.862,
+1.91
+]
+],
+"score": true
+},
+"scrape": {
+"note": "horror scrape, nerves",
+"gain": -12,
+"files": [
+[
+"scrape",
+0.15,
+2.54
+]
+],
+"score": true
+},
+"slam": {
+"note": "film slam: a door of fate shuts",
+"gain": -5,
+"files": [
+[
+"slam-1",
+0.085,
+3.14
+],
+[
+"slam-2",
+0.014,
+3.22
+]
+],
+"score": true,
+"heavy": true
+},
+"drum": {
+"note": "one big drum",
+"gain": -7,
+"files": [
+[
+"drum-1",
+0.004,
+2.18
+],
+[
+"drum-2",
+0.029,
+3.33
+],
+[
+"drum-3",
+0.037,
+1.22
+]
+],
+"score": true,
+"heavy": true
+}
+},
+"music": {
+"dread": {
+"file": "music-dread",
+"seconds": 84.0,
+"note": "low drone that crawls: something is very wrong"
+},
+"suspense": {
+"file": "music-suspense",
+"seconds": 92.0,
+"note": "starts almost silent and keeps growing: trapped, time runs out"
+},
+"chase": {
+"file": "music-chase",
+"seconds": 84.0,
+"note": "fast strings and drums: hunted, falling, seconds left"
+},
+"hope": {
+"file": "music-hope",
+"seconds": 84.0,
+"note": "piano and strings that rise: rescue, it worked"
+},
+"aftermath": {
+"file": "music-aftermath",
+"seconds": 84.0,
+"note": "slow strings: what it cost, what remains"
+},
+"sorrow": {
+"file": "music-sorrow",
+"seconds": 84.0,
+"note": "quiet piano: loss"
+},
+"mystery": {
+"file": "music-mystery",
+"seconds": 43.5,
+"note": "dark pad: secrets, crime, the unknown"
+},
+"tense": {
+"file": "music-tense",
+"seconds": 72.0,
+"note": "steady dark pulse: tech, money, danger"
+},
+"drive": {
+"file": "music-drive",
+"seconds": 85.5,
+"note": "fast electronic: speed, machines, races"
+},
+"wonder": {
+"file": "music-wonder",
+"seconds": 72.0,
+"note": "warm dreamy pad: nature, body, discovery"
+},
+"space": {
+"file": "music-space",
+"seconds": 85.5,
+"note": "weightless pad: space, sea, sleep"
+},
+"light": {
+"file": "music-light",
+"seconds": 70.5,
+"note": "easy groove: everyday life, funny"
+},
+"epic": {
+"file": "music-epic",
+"seconds": 80.5,
+"note": "strings that grow: huge scale, history"
+}
+},
+"ambience": {
+"wreck": {
+"file": "amb-wreck",
+"seconds": 22.0,
+"gain": 1,
+"space": "hull",
+"note": "inside a sunken hull: deep water, drips, metal groans"
+},
+"deep-water": {
+"file": "amb-deep-water",
+"seconds": 20.0,
+"gain": 0,
+"space": "water",
+"note": "under water"
+},
+"diver": {
+"file": "amb-diver",
+"seconds": 20.0,
+"gain": -1,
+"space": "water",
+"note": "a diver breathes through a regulator, bubbles",
+"near": true
+},
+"flood": {
+"file": "amb-flood",
+"seconds": 20.0,
+"gain": 1,
+"space": "hull",
+"note": "water rushes in, roaring"
+},
+"sea": {
+"file": "amb-sea",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "waves, calm sea"
+},
+"surf": {
+"file": "amb-surf",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "waves break on rocks"
+},
+"storm": {
+"file": "amb-storm",
+"seconds": 20.0,
+"gain": 1,
+"space": "open",
+"note": "storm with rain and thunder"
+},
+"rain": {
+"file": "amb-rain",
+"seconds": 20.0,
+"gain": -1,
+"space": "open",
+"note": "rain"
+},
+"gale": {
+"file": "amb-gale",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "strong wind outside, storm at sea"
+},
+"draft": {
+"file": "amb-draft",
+"seconds": 20.0,
+"gain": 0,
+"space": "room",
+"note": "wind heard from inside a building"
+},
+"cave": {
+"file": "amb-cave",
+"seconds": 20.0,
+"gain": 0,
+"space": "cave",
+"note": "cave or tunnel, drips"
+},
+"stream": {
+"file": "amb-stream",
+"seconds": 20.0,
+"gain": -2,
+"space": "open",
+"note": "small stream"
+},
+"waterfall": {
+"file": "amb-waterfall",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "waterfall"
+},
+"ship": {
+"file": "amb-ship",
+"seconds": 20.0,
+"gain": 0,
+"space": "hull",
+"note": "on a ship, engine below"
+},
+"machines": {
+"file": "amb-machines",
+"seconds": 20.0,
+"gain": 0,
+"space": "hall",
+"note": "technical room, motors"
+},
+"factory": {
+"file": "amb-factory",
+"seconds": 20.0,
+"gain": 0,
+"space": "hall",
+"note": "factory floor"
+},
+"servers": {
+"file": "amb-servers",
+"seconds": 20.0,
+"gain": -1,
+"space": "room",
+"note": "computers and fans"
+},
+"vent": {
+"file": "amb-vent",
+"seconds": 20.0,
+"gain": -1,
+"space": "hall",
+"note": "air duct, empty office, bank vault"
+},
+"lift": {
+"file": "amb-lift",
+"seconds": 16.0,
+"gain": 1,
+"space": "lift",
+"note": "inside a moving lift"
+},
+"plane": {
+"file": "amb-plane",
+"seconds": 16.0,
+"gain": 0,
+"space": "room",
+"note": "inside an airliner"
+},
+"train": {
+"file": "amb-train",
+"seconds": 20.0,
+"gain": 0,
+"space": "room",
+"note": "inside a train"
+},
+"car": {
+"file": "amb-car",
+"seconds": 20.0,
+"gain": 0,
+"space": "room",
+"note": "inside a driving car"
+},
+"helicopter": {
+"file": "amb-helicopter",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "helicopters in the air"
+},
+"city": {
+"file": "amb-city",
+"seconds": 20.0,
+"gain": 0,
+"space": "open",
+"note": "city at night, traffic"
+},
+"crowd": {
+"file": "amb-crowd",
+"seconds": 20.0,
+"gain": -2,
+"space": "hall",
+"note": "many people in a hall"
+},
+"restaurant": {
+"file": "amb-restaurant",
+"seconds": 20.0,
+"gain": -2,
+"space": "room",
+"note": "restaurant, shop, cafe"
+},
+"hospital": {
+"file": "amb-hospital",
+"seconds": 20.0,
+"gain": 0,
+"space": "hall",
+"note": "hospital corridor"
+},
+"pool": {
+"file": "amb-pool",
+"seconds": 20.0,
+"gain": -1,
+"space": "hall",
+"note": "indoor swimming pool"
+},
+"night": {
+"file": "amb-night",
+"seconds": 20.0,
+"gain": -2,
+"space": "open",
+"note": "crickets at night"
+},
+"birds": {
+"file": "amb-birds",
+"seconds": 20.0,
+"gain": -2,
+"space": "open",
+"note": "birds, countryside by day"
+},
+"blaze": {
+"file": "amb-blaze",
+"seconds": 18.0,
+"gain": 0,
+"space": "open",
+"note": "big fire"
+},
+"heart": {
+"file": "amb-heart",
+"seconds": 20.0,
+"gain": 3,
+"space": "",
+"note": "heart beats, steady",
+"near": true
+},
+"breath": {
+"file": "amb-breath",
+"seconds": 20.0,
+"gain": 0,
+"space": "",
+"note": "someone breathes heavily",
+"near": true
+},
+"breath-fast": {
+"file": "amb-breath-fast",
+"seconds": 20.0,
+"gain": 0,
+"space": "",
+"note": "someone breathes fast, afraid",
+"near": true
+}
+}
+}

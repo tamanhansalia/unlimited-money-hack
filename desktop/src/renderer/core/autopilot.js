@@ -61,7 +61,7 @@ export const FRAMING_CHOICES = [
 export function blankProfile() {
   return {
     id: '', name: '', niche: '', contentMode: 'clipper', channels: [], keywords: [],
-    explainer: { category: 'ai', format: 'short', style: 'stick-figure', theme: 'stick-figure', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'voicestudio:default', captions: 'kinetic', quality: 'looks' },
+    explainer: { category: 'explainer', format: 'quick', style: 'visual-study', theme: 'visual-study', renderMode: 'study', presenter: 'none', soundDesign: 'studio', voiceId: 'kokoro:af_heart', captions: 'kinetic', quality: 'delivery' },
     videosPerRun: 2, minMinutes: 5, maxMinutes: 240, maxAgeDays: 60, ranking: 'outliers', creativeCommons: false,
     clips: 'auto', length: 'auto', subtitles: 'karaoke', layout: 'auto', language: 'hi',
     provider: 'antigravity', seoProvider: '', hook: true,
@@ -80,19 +80,18 @@ export const hindiStandUpPreset = {
   clips: 2, length: '30-60', subtitles: 'karaoke', layout: 'reframe', language: 'hi', repeatHours: 0
 };
 
-export const aiTechExplainerPreset = {
-  name: 'AI & Tech Explainers', niche: 'AI agents, LLMs, developer tools and software systems',
-  contentMode: 'explainer',
-  explainer: { category: 'ai', format: 'short', style: 'editorial-reel', theme: 'editorial-reel', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'kokoro:blend:eve', captions: 'kinetic', quality: 'looks' },
-  videosPerRun: 2, language: 'en', provider: 'antigravity', repeatHours: 24
-};
+const filmPreset = (name, category, niche) => ({
+  name, niche, contentMode: 'explainer',
+  explainer: { ...blankProfile().explainer, category },
+  videosPerRun: 1, language: 'en', provider: 'antigravity', repeatHours: 24
+});
 
-export const financeExplainerPreset = {
-  name: 'Finance & Markets Explainers', niche: 'Personal finance, investing math, macroeconomics and business breakdowns',
-  contentMode: 'explainer',
-  explainer: { category: 'finance', format: 'short', style: 'editorial-reel', theme: 'editorial-reel', renderMode: 'fast', presenter: 'explainer-guy', soundDesign: 'studio', voiceId: 'kokoro:blend:liora', captions: 'kinetic', quality: 'looks' },
-  videosPerRun: 2, language: 'en', provider: 'antigravity', repeatHours: 24
-};
+export const whatIfPreset = filmPreset('Visual Studies · How Things Work', 'explainer',
+  'Everyday tech and science mechanisms: cameras, pixels, sound waves, QR codes, GPS and how things actually work');
+export const aiTechExplainerPreset = filmPreset('AI & Tech Explainers', 'ai',
+  'AI agents, LLMs, developer tools and software systems');
+export const financeExplainerPreset = filmPreset('Finance & Markets Explainers', 'finance',
+  'Personal finance, investing math, macroeconomics and business breakdowns');
 
 function apply(snapshot) {
   if (!Array.isArray(snapshot?.profiles) || snapshot.profiles.some(profile => !profile?.id || !profile.state ||

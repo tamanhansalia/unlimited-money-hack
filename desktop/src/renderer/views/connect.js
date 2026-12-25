@@ -143,6 +143,11 @@ function directBrowserPanel(saved) {
   const hint = h('div', { class: 'field__msg', role: 'status',
     text: 'Uploads natively through your already-signed-in Chrome browser (YouTube Studio & Meta Business Suite). Free, no API audit.' });
 
+  const folder = h('input', {
+    class: 'input mono', id: 'db-chrome-folder', maxLength: 64, value: saved?.chromeProfileDir || '',
+    placeholder: 'Profile 1', spellcheck: false, autocomplete: 'off'
+  });
+
   const ytToggle = h('input', { type: 'checkbox', id: 'db-yt-enable', checked: saved ? saved.enableYoutube !== false : true });
   const ytChannel = h('input', {
     class: 'input mono', id: 'db-yt-channel', maxLength: 64, value: saved?.youtubeChannelId || '',
@@ -171,6 +176,10 @@ function directBrowserPanel(saved) {
       h('label', { class: 'field__label', htmlFor: select.id, text: 'Connected Chrome profile (BrowserSkill)' }),
       h('div', { class: 'conn-row' }, select, refreshBtn),
       hint),
+    h('div', { class: 'field' },
+      h('label', { class: 'field__label', htmlFor: folder.id, text: 'Chrome profile folder' }),
+      folder,
+      h('div', { class: 'field__msg', text: 'Lets Autopilot open this Chrome window when it is closed. In that window, visit chrome://version and copy the last part of Profile Path.' })),
     h('div', { class: 'conn-section' },
       h('label', { class: 'conn-check' }, ytToggle, h('span', { text: 'YouTube Shorts (via YouTube Studio)' })),
       ytSub),
@@ -240,7 +249,7 @@ function directBrowserPanel(saved) {
     ensureLoaded() { if (!loaded) void load(); },
     lock(value) {
       locked = value;
-      for (const node of [select, refreshBtn, ytToggle, ytChannel, fbToggle, fbPage]) node.disabled = value;
+      for (const node of [select, refreshBtn, folder, ytToggle, ytChannel, fbToggle, fbPage]) node.disabled = value;
     },
     validate() {
       if (!select.value) return 'Select a connected Chrome browser profile (open Chrome with BrowserSkill and click Refresh).';
@@ -250,6 +259,7 @@ function directBrowserPanel(saved) {
     payload() {
       return {
         browser: select.value,
+        chromeProfileDir: folder.value.trim(),
         enableYoutube: ytToggle.checked,
         enableFacebook: fbToggle.checked,
         youtubeChannelId: ytChannel.value.trim(),

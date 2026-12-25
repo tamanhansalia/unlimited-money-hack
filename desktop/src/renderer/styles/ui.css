@@ -212,6 +212,15 @@
     }
   }
 
+  /* Foldouts: a small arrow shows that the line opens. */
+  details > summary { cursor: pointer; }
+  details > summary::before {
+    content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 3px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+    transition: transform var(--d) var(--ease);
+  }
+  details[open] > summary::before { transform: rotate(45deg); }
+
   /* Input with a leading icon and optional trailing slot */
   .input-wrap { position: relative; display: flex; align-items: center; min-width: 0; }
   .input-wrap .input { padding-left: 37px; padding-right: 38.5px; }
@@ -439,7 +448,7 @@
   .toast--error { --tone: var(--bad); }
   .toast--warning { --tone: var(--warn); }
   .toast--info { --tone: var(--accent); }
-  .toast__text { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; padding: 2px 0; }
+  .toast__text { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere; margin: 2px 0; max-height: 5.6em; overflow: hidden auto; }
   .toast__actions { display: flex; align-items: center; gap: 2px; }
 
   /* ───────── Entrance motion ───────── */

@@ -3,6 +3,7 @@ export const CONFLICT_WINDOW_MS = 30 * 60_000;
 
 const RESCHEDULABLE = new Set(['scheduled', 'draft', 'cancelled', 'failed']);
 const CANCELLABLE = new Set(['scheduled', 'draft']);
+const RETRYABLE = new Set(['failed', 'waiting']);
 const pad2 = n => String(n).padStart(2, '0');
 
 export const canRescheduleJob = job => {
@@ -14,6 +15,13 @@ export const canRescheduleJob = job => {
 export const canCancelJob = job => {
   if (!job?.postId || !CANCELLABLE.has(job.status)) return false;
   if (job.service === 'direct-browser' && job.platform !== 'youtube') return false;
+  return true;
+};
+export const canRetryJob = (job, clip) => {
+  if (!job || !RETRYABLE.has(job.status)) return false;
+  if (!job.clipId || !job.platform || !job.accountId) return false;
+  if (job.postId) return false;
+  if (clip !== undefined && !clip) return false;
   return true;
 };
 

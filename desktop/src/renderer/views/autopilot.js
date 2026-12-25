@@ -10,14 +10,14 @@ import { button, chip, emptyState, iconButton, openDialog, setBusy, spinner } fr
 import { SUPPORTED, platformInfo, refreshAccount } from '../core/account.js';
 import { CLIP_LENGTHS, SUBTITLE_STYLES, clipLengthById, readGenerationSettings } from '../core/generation-settings.js';
 import { getJob, isActiveJob, stageLabel } from '../core/jobs.js';
-import { canRescheduleJob, postingTime, publishingStatus } from '../core/publishing-jobs.js';
+import { canRescheduleJob, canRetryJob, isRetryingJob, postingTime, publishingStatus, retryPublishingJob } from '../core/publishing-jobs.js';
 import { openRescheduleDialog } from './reschedule.js';
-import { attachPoster } from '../core/thumbs.js';
+import { attachPoster, keyOf as posterKey } from '../core/thumbs.js';
 import { navigate, hrefFor } from '../core/router.js';
 import {
   FRAMING_CHOICES, QUEUE_DAY_CHOICES, REPEAT_CHOICES, blankProfile, defaultPostingTimes,
   nextSuggestedTime, refreshAutopilot, removeAutopilot, revertAutopilotOptimization, saveAutopilot,
-  startAutopilot, stopAutopilot, syncAutopilotLearning, hindiStandUpPreset, aiTechExplainerPreset, financeExplainerPreset
+  startAutopilot, stopAutopilot, syncAutopilotLearning, hindiStandUpPreset, whatIfPreset, aiTechExplainerPreset, financeExplainerPreset
 } from '../core/autopilot.js';
 import { createCliFields, sourceLanguageSelect } from './cli-fields.js';
 import { openClipSheet } from './sheet.js';
@@ -25,6 +25,7 @@ import { openClipSheet } from './sheet.js';
 const ACTIVITY_PREVIEW = 8;
 const CLIPS_PER_PAGE = 6;
 const MAX_TIMES = 8;
+const FILM_STYLE = 'film-3d';
 let nextUid = 0;
 
 /* ───────── Text helpers ───────── */
@@ -349,7 +350,7 @@ function clipsPanel() {
 
   function paintTile(item, clip, entries) {
     const { img, name, meta, posts, jobs, preview } = item.refs;
-    if (item.clip?.videoUrl !== clip.videoUrl || item.clip?.updatedAt !== clip.updatedAt) {
+    if (item.clip?.videoUrl !== clip.videoUrl || !item.clip || posterKey(item.clip) !== posterKey(clip)) {
       item.detach?.();
       item.detach = attachPoster(img, clip);
     }
@@ -377,15 +378,24 @@ function clipsPanel() {
     const status = publishingStatus(post);
     const date = ['draft', 'cancelled', 'failed'].includes(post.status) ? '' : postingTime(post.scheduleDate);
     const editable = canRescheduleJob(post);
+    const retrying = isRetryingJob(post.id);
+    const retryable = retrying || canRetryJob(post);
     row.post = post;
-    const key = [status.label, post.status, post.platform, date, editable ? '1' : '0'].join('|');
+    const key = [status.label, post.status, post.platform, date, editable ? '1' : '0', retryable ? '1' : '0', retrying ? '1' : '0'].join('|');
     if (row.dataset.key === key) return;
     row.dataset.key = key;
     const actionLabel = post.status === 'scheduled' ? 'Reschedule' : 'Schedule';
     const platformName = platformInfo(post.platform).name;
+    const continueBtn = retryable && button({
+      label: retrying ? 'Continuing…' : 'Continue', icon: 'arrow-clockwise', variant: 'primary', size: 'sm', cls: 'ap-clip__reschedule',
+      ariaLabel: `Continue ${post.title || 'post'} on ${platformName}`,
+      onClick: () => { if (row.post) void retryPublishingJob(row.post); }
+    });
+    if (continueBtn && retrying) setBusy(continueBtn, true, 'Continuing…');
     row.replaceChildren(...[
       chip(status.label, { kind: status.tone, live: status.live, dot: true, small: true }),
       h('span', { class: 'ap-clip__post-meta', text: [platformName, date].filter(Boolean).join(' · ') }),
+      continueBtn,
       editable && button({
         label: actionLabel, icon: 'calendar-dots', variant: 'ghost', size: 'sm', cls: 'ap-clip__reschedule',
         ariaLabel: `${actionLabel} ${post.title || 'post'} on ${platformName}`,
@@ -776,16 +786,19 @@ function createEditor(path) {
   const nameInput = h('input', { class: 'input', id: 'ap-name', maxLength: 60, placeholder: 'AI & Tech Explainers', autocomplete: 'off' });
   const nicheInput = h('input', { class: 'input', id: 'ap-niche', maxLength: 80, placeholder: 'AI agents, software tools, or finance', autocomplete: 'off' });
   const contentMode = segmented('Content type', [['explainer', 'Create AI Explainers'], ['clipper', 'Clip YouTube Videos']]);
+  const presetWhatIf = button({ label: 'What If preset', icon: 'lightbulb', size: 'sm' });
   const presetAi = button({ label: 'AI & Tech preset', icon: 'cpu', size: 'sm' });
   const presetFin = button({ label: 'Finance preset', icon: 'chart-line-up', size: 'sm' });
   const template = button({ label: 'Hindi stand-up', icon: 'magic-wand', size: 'sm' });
-  const presetBar = h('div', { class: 'settings-actions' }, presetAi, presetFin, template);
+  const presetBar = h('div', { class: 'settings-actions' }, presetWhatIf, presetAi, presetFin, template);
 
   // Explainer settings
   const expCategory = select('ap-exp-cat', [['ai', 'AI & Agents'], ['tech', 'Tech & Software'], ['finance', 'Finance & Markets'], ['explainer', 'General Explainer']]);
   const expFormat = select('ap-exp-fmt', [['short', 'Short · 9:16 (1–2 min)'], ['quick', 'Quick · 9:16 (20–32s)'], ['long', 'YouTube · 16:9 (2–3 min)']]);
   const expPresenter = select('ap-exp-host', [['explainer-guy', 'Explainer Guy (Animated Host)'], ['orb-bot', 'Studio Bot (Mascot)'], ['none', 'Pure Motion']]);
   const expTheme = select('ap-exp-theme', [
+    ['visual-study', 'Visual Study'],
+    [FILM_STYLE, '3D Film'],
     ['editorial-reel', 'Editorial Story Reel (Viral Finance / Tech)'],
     ['zach-3d', '3D What-If (Zack D. / Afterhour)'],
     ['stick-figure', 'Stick-Figure Explainer'],
@@ -797,18 +810,14 @@ function createEditor(path) {
     ['3d-breakdown', '3D Isometric Breakdown']
   ]);
   const expVoice = select('ap-exp-voice', [
-    ['kokoro:blend:liora', 'Liora · Velvety Female (Grok-Style Neural)'],
-    ['kokoro:blend:eve', 'Eve · Silky British Female (Grok-Style Neural)'],
-    ['kokoro:blend:nova', 'Nova · Crisp Female Storyteller (Neural)'],
+    ['kokoro:af_heart', 'Heart · Warm Editorial Female (Local Neural)'],
+    ['caramel:male', 'Studio narrator · Male'],
     ['voicestudio:default', 'VoiceStudio · Active / Cloned (Auto)'],
     ['kokoro:am_michael', 'Michael · Studio Narrator (Local Neural)'],
     ['kokoro:am_fenrir', 'Fenrir · Deep Documentary (Local Neural)'],
     ['kokoro:am_adam', 'Adam · Viral Shorts Host (Local Neural)'],
-    ['kokoro:af_heart', 'Heart · Warm Editorial (Local Neural)'],
-    ['kokoro:af_bella', 'Bella · Energetic Explainer (Local Neural)'],
     ['kokoro:bm_george', 'George · British Editorial (Local Neural)'],
-    ['kokoro:hm_omega', 'Omega · Hindi / Hinglish (Local Neural)'],
-    ['kokoro:hf_alpha', 'Alpha · Hindi / Hinglish Female (Local Neural)'],
+    ['kokoro:hm_omega', 'Omega · Hindi / Hinglish Male (Local Neural)'],
     ['en-in-prabhat', 'Prabhat · Indian English (Edge)'],
     ['hi-in-madhur', 'Madhur · Hindi / Hinglish (Edge)']
   ]);
@@ -845,7 +854,9 @@ function createEditor(path) {
   const hook = hookSwitch.input;
 
   // AI
-  const cli = createCliFields({ generationId: 'ap-cli', seoId: 'ap-seo', onUpdate: paintSubmit });
+  let cliPicked = false;
+  const cli = createCliFields({ generationId: 'ap-cli', seoId: 'ap-seo', onChange: () => { cliPicked = true; },
+    onUpdate: () => { preferClaude(); paintSubmit(); } });
 
   // Posting and schedule
   const repeat = segmented('How often Autopilot runs', REPEAT_CHOICES.map(choice => [choice.hours, choice.label]));
@@ -916,17 +927,18 @@ function createEditor(path) {
     h('div', { class: 'ap-grid ap-grid--3 ap-grid--end' },
       field(clips, 'Clips per video'), field(length, 'Clip length'), field(subtitles, 'Subtitles'),
       field(layout, 'Framing'), field(language, 'Spoken language'), hookSwitch.root));
+  const expPresenterField = field(expPresenter, 'Animated host');
+  const expNote = h('span');
   const explainerSection = section('ap-explainer-title', 'AI Explainer production', 'film-slate', {},
     h('div', { class: 'ap-grid ap-grid--4' },
-      field(expCategory, 'Category'), field(expFormat, 'Format'),
-      field(expPresenter, 'Animated host'), field(expTheme, 'Visual theme')),
+      field(expCategory, 'Category'), field(expTheme, 'Look'),
+      field(expFormat, 'Format'), expPresenterField),
     h('div', { class: 'ap-grid ap-grid--4' },
-      field(expLanguage, 'Language'), field(expVoice, 'Studio voice'),
+      field(expLanguage, 'Language'), field(expVoice, 'Voice'),
       field(expCaptions, 'Captions'), field(expVideos, 'Videos per run')),
     h('div', { class: 'ap-grid ap-grid--4' },
-      field(expQuality, 'Render quality')),
-    h('p', { class: 'ap-note' }, icon('sparkle'),
-      h('span', { text: '100% original animated Explainer Guy videos researched via Last30Days + YouTube comments, humanized & hook-scored, voiced via VoiceStudio / Local Kokoro Neural, and rendered in HyperFrames.' })));
+      field(expQuality, 'Quality')),
+    h('p', { class: 'ap-note' }, icon('sparkle'), expNote));
 
   const form = h('form', { class: 'ap-editor', novalidate: true, 'aria-labelledby': heading.id },
     h('header', { class: 'page-head settings-head ap-editor__head' },
@@ -1075,9 +1087,32 @@ function createEditor(path) {
 
   function paintContentMode() {
     const isExp = contentMode.value === 'explainer';
+    const film = expTheme.value === FILM_STYLE;
+    const study = expTheme.value === 'visual-study';
+    expPresenterField.hidden = film || study;
+    expFormat.querySelector('option[value="long"]').disabled = film || study;
+    if ((film || study) && expFormat.value === 'long') expFormat.value = study ? 'quick' : 'short';
+    for (const [value, own, usual] of [['short', '1 minute', 'Short · 9:16 (1–2 min)'], ['quick', '30 seconds', 'Quick · 9:16 (20–32s)']])
+      expFormat.querySelector(`option[value="${value}"]`).textContent = study ? own : usual;
+    setText(expNote, study
+      ? `Each run finds a story with something at stake, tells it in ${expFormat.value === 'short' ? 'a minute' : '30 seconds'} with the Heart voice, animates it and checks every beat. Plan up to ${expFormat.value === 'short' ? '90' : '40'} minutes per video.`
+      : film
+        ? 'Each run finds a topic people already watch, writes and checks the script, records the voice and directs a new 3D film. Plan up to an hour per video.'
+        : 'Each run finds a topic people already watch, writes the script, records the voice and renders motion graphics.');
     explainerSection.hidden = !isExp;
     findSection.hidden = isExp;
     clipsSection.hidden = isExp;
+    preferClaude();
+  }
+
+  /** Explainer campaigns default to Antigravity, then Claude, until the owner picks a tool. */
+  function preferClaude() {
+    if (editing || cliPicked || cli.scanning) return;
+    const isExp = contentMode.value === 'explainer';
+    const wanted = isExp
+      ? (cli.hasInstalled('antigravity') ? 'antigravity' : cli.hasInstalled('claude') ? 'claude' : readGenerationSettings().provider)
+      : readGenerationSettings().provider;
+    if (wanted && cli.selection({ writingOnly: true })?.provider !== wanted) cli.setValues({ provider: wanted, seoProvider: '' });
   }
 
   function fillCampaign(draft) {
@@ -1088,10 +1123,11 @@ function createEditor(path) {
     expCategory.value = exp.category || 'ai';
     expFormat.value = exp.format || 'short';
     const legacyStyleMap = { 'studio-cream': 'stick-figure', 'paper-editorial': 'vox-collage', 'editorial-dark': 'fireship-tech', 'terminal-tech': 'fireship-tech', 'finance-ledger': 'cinematic-board' };
-    const mappedStyle = legacyStyleMap[exp.style || exp.theme] || exp.style || exp.theme || 'stick-figure';
-    expPresenter.value = exp.presenter || 'explainer-guy';
-    expTheme.value = mappedStyle;
-    expVoice.value = exp.voiceId || 'voicestudio:default';
+    const mappedStyle = legacyStyleMap[exp.style || exp.theme] || exp.style || exp.theme || 'visual-study';
+    expPresenter.value = exp.presenter || 'none';
+    expTheme.value = exp.renderMode === 'study' ? 'visual-study' : exp.renderMode === 'film' ? FILM_STYLE : mappedStyle;
+    const lockedFemale = new Set(['caramel:female', 'kokoro:blend:liora', 'kokoro:blend:eve', 'kokoro:blend:nova', 'kokoro:af_bella', 'kokoro:hf_alpha']);
+    expVoice.value = !exp.voiceId || lockedFemale.has(exp.voiceId) ? 'kokoro:af_heart' : exp.voiceId;
     expCaptions.value = exp.captions || 'kinetic';
     expQuality.value = exp.quality || 'looks';
     expLanguage.value = draft.language === 'hi' ? 'hi' : 'en';
@@ -1114,6 +1150,7 @@ function createEditor(path) {
 
   function open(profile) {
     editing = profile;
+    cliPicked = false;
     fillDailyTouched = false;
     const draft = profile || { ...blankProfile(), provider: readGenerationSettings().provider };
     setText(heading, profile ? `Edit ${profile.name}` : 'New autopilot');
@@ -1188,7 +1225,7 @@ function createEditor(path) {
       ...(isExp && {
         explainer: {
           category: expCategory.value, format: expFormat.value, style: expTheme.value, theme: expTheme.value,
-          renderMode: 'fast', presenter: expPresenter.value, soundDesign: 'studio',
+          renderMode: expTheme.value === 'visual-study' ? 'study' : expTheme.value === FILM_STYLE ? 'film' : 'fast', presenter: expPresenter.value, soundDesign: 'studio',
           voiceId: expVoice.value, captions: expCaptions.value, quality: expQuality.value
         }
       }),
@@ -1256,10 +1293,12 @@ function createEditor(path) {
     fillDailyTouched = false;
     paintPublishing();
   }
+  presetWhatIf.addEventListener('click', () => { applyPreset(whatIfPreset); nicheInput.focus(); });
   presetAi.addEventListener('click', () => { applyPreset(aiTechExplainerPreset); nicheInput.focus(); });
   presetFin.addEventListener('click', () => { applyPreset(financeExplainerPreset); nicheInput.focus(); });
   template.addEventListener('click', () => { applyPreset(hindiStandUpPreset); channels.focus(); });
   for (const item of contentMode.buttons) item.addEventListener('click', () => { contentMode.value = item.value; paintContentMode(); });
+  for (const control of [expTheme, expFormat]) control.addEventListener('change', paintContentMode);
   for (const item of mode.buttons) item.addEventListener('click', () => { mode.value = item.value; paintPublishing(); });
   for (const item of repeat.buttons) item.addEventListener('click', () => { repeat.value = item.value; });
   for (const item of timingMode.buttons) {

@@ -1,0 +1,20 @@
+{
+  "study": "night-sight",
+  "topic": "How Night Sight takes one photo in the dark",
+  "style": "3d-breakdown", "category": "ai", "voiceId": "kokoro:af_heart",
+  "source": "https://research.google/pubs/handheld-mobile-photography-in-very-low-light/",
+  "packageOverride": {
+    "title": "What happens after you tap Night Sight?",
+    "description": "One shutter press, a burst of frames. An animated demonstration of alignment, averaging and learned white balance in Google’s Night Sight. The city and camera simulation are illustrative. https://research.google/blog/night-sight-seeing-in-the-dark-on-pixel-phones/",
+    "tags": ["Night Sight", "computational photography", "AI", "phone camera", "shorts"]
+  },
+  "scenes": [
+    {"headline":"One tap. How many photos?", "narration":"You tap the shutter once. So why does your phone tell you to hold still?", "sound":[["shutter",0.83],["pop",2.8]]},
+    {"headline":"A burst in the dark", "narration":"In the dark, Google's Night Sight takes a whole burst of pictures.", "sound":[["whip",0.1],["shutter",2.25],["shutter",2.4],["shutter",2.55],["shutter",2.7]]},
+    {"headline":"Watch the tower", "narration":"Your hand moves between shots. Watch the tip of that tower.", "sound":[["whip",0],["pop",2.15]]},
+    {"headline":"Align the frames", "narration":"The phone lines up the frames so the tower stays put.", "sound":[["pop",0.85],["pop",1.02],["pop",1.19]]},
+    {"headline":"Average out the noise", "narration":"Those speckles jump around. Average the pictures together, and the noise fades.", "sound":[["whip",1.8],["chime",3.5]]},
+    {"headline":"Correct the color", "narration":"A trained model helps correct the color, too.", "sound":[["marker",1.34]]},
+    {"headline":"One photo. Many moments.", "narration":"That one photo in your gallery? It took a whole stack to make it.", "sound":[["whip",0],["shutter",3.7]]}
+  ]
+}

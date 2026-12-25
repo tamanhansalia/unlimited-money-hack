@@ -215,7 +215,19 @@ def build_high_velocity_sfx(beat_cues, total_duration, out_wav, *, mode="studio"
         for idx, cue in enumerate(beat_cues or []):
             t = max(0.0, float(cue.get("time") or 0.0))
             kind = str(cue.get("kind") or "whip").lower()
-            if kind == "bass_drop":
+            if kind == "coin":
+                pitch = 1280 + rng.uniform(-80, 80)
+                _add_chime(buf, t, freqs=(pitch, pitch * 1.48, pitch * 2.37), amp=0.075, duration=0.26)
+                _add_shutter(buf, t, amp=0.08, rng=rng)
+            elif kind == "click":
+                _add_shutter(buf, t, amp=0.14, rng=rng)
+            elif kind == "zip":
+                # Each tooth makes a short impulse as the slider accelerates and brakes.
+                for tooth in range(30):
+                    dt = math.acos(1 - 2 * tooth / 29) / math.pi
+                    _add_shutter(buf, t + dt * 0.78, amp=rng.uniform(0.03, 0.076), rng=rng)
+                _add_whoosh(buf, t, duration=0.78, amp=0.055, rng=rng)
+            elif kind == "bass_drop":
                 _add_bass_drop(buf, t, duration=0.55, amp=0.34)
             elif kind == "shutter":
                 _add_shutter(buf, t, amp=0.22, rng=rng)
@@ -246,6 +258,11 @@ def build_sound_design_track(timed_scenes, total_duration, out_wav, *, mode="stu
     for idx, scene in enumerate(scenes):
         st = float(scene.get("startSec") or 0.0)
         dur = float(scene.get("durationSec") or 4.0)
+        if "sound" in scene:
+            for kind, offset in scene["sound"]:
+                if 0 <= offset < dur:
+                    cues.append({"time": st + offset, "kind": kind})
+            continue
         vtype = scene.get("visualType") or ""
         if idx == 0:
             cues.append({"time": max(0.02, st), "kind": "bass_drop"})

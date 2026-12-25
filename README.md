@@ -2,19 +2,22 @@
 
 # 2PixelHack
 
-2PixelHack is a desktop studio for both **creating 100% original AI Explainer videos** (Tech, AI, Finance & Educational motion graphics) and **turning long videos into captioned vertical clips**, then reviewing and scheduling them to YouTube, Facebook, Instagram, and X.
+2PixelHack is a desktop studio that **makes original explainer shorts from a topic** and **turns long videos into captioned vertical clips**. You review the results and schedule them to YouTube, Facebook, Instagram and X.
 
-## Explainer Studio (AI Motion-Graphics Videos)
+## Explainer Studio
 
-Open **Explainer Studio** in the sidebar to produce original 9:16 Shorts/Reels or 16:9 YouTube explainers from a topic prompt—no stock-footage slop and no AI text hallucinations:
+Open **Explainer Studio** in the sidebar and go through four steps:
 
-1. **Topic Research (`yt-viral`):** Click **Suggest trending topics** to scan niche breakout angles and hook formulas.
-2. **Retention Script & 5-Hook Scoring (`yt-script` + `hookscore.py`):** Your installed local AI CLI drafts 5 hooks across the 21 viral formulas, scores each deterministically on 5 properties, and builds an editable scene storyboard across 10 motion-graphics templates (hero callouts, animated count-up stats, bar charts, SVG line charts, A-vs-B comparison splits, process flows, code terminals, timelines, quotes, and takeaways).
-3. **Voiceover & Exact Word Sync:** Per-scene neural voices (`edge-tts` in English, Indian English, and Hindi/Hinglish, with offline fallback) mastered to `-14 LUFS` with millisecond word timestamps driving kinetic captions.
-4. **HyperFrames HTML/GSAP Renderer (`heygen-com/hyperframes`):** Compiles editable HTML/GSAP compositions, runs `hyperframes check --json`, renders crisp MP4 video + a matching `1280×720` thumbnail PNG, and saves straight into the Library for Direct Browser or Zernio publishing.
-5. **Explainer Autopilot:** In **Autopilot → New autopilot**, switch Production mode to **Create AI Explainers** (or pick the **AI & Tech** / **Finance** presets) to research topics, render original motion-graphics explainers, and schedule posts automatically.
+1. **Topic.** Type an idea, or choose **Find topics**, and choose the kind of video: **Visual Study** (30 seconds or a minute, the default), **3D Film** or **Motion graphics**. The finder looks for Shorts that did far better than usual for their own channel, adds the last 30 days of news and discussion, and checks each idea on the web.
+2. **Script & voice.** Your AI tool checks the facts and writes a gripping story in plain words: somebody is in danger or up to something from the first line, it gets worse, and the answer comes at the very end. Then a first-time listener rates the first line and the tension after every beat. Weak or unclear beats are rewritten. Every fact lists its source. Edit any line, headline or picture, and listen to the Heart voice.
+3. **Look.** A Visual Study keeps one large, realistic object on screen from start to finish. A 3D Film has realistic people and places and a new shot every one or two seconds. Charts, stick figures, paper collage and code are under **Other looks**.
+4. **Create.** The video runs in **Jobs**. A director builds the animation, looks at its own pictures and fixes what is weak. A viewer who has never seen it scores it, and the director fixes what that viewer found. The finished short appears in the Library with title, description, tags and cover.
 
-See [docs/explainer-studio-plan.md](docs/explainer-studio-plan.md).
+Open a finished study or film in the Library and choose **Change** to ask for anything in plain words, such as "the plate in step 4 is too dark". A stopped one continues where it was with **Continue**.
+
+**Autopilot** can do all of this on a schedule: choose **Create AI Explainers** in a new autopilot.
+
+Studies and films need Claude Code or Antigravity, Node.js 20, Google Chrome, FFmpeg and the `claude-animation-skills` kit. The Heart voice runs on this computer. 3D films can also use a studio narrator, a one-time 2.6 GB download. See [docs/explainer-studio-plan.md](docs/explainer-studio-plan.md).
 
 ## Video Clipper & Repackager
 
@@ -53,6 +56,10 @@ Deleting an Autopilot or removing a publishing profile only changes 2PixelHack's
 ├── engine/                   Python clip engine, run by the desktop app
 │   ├── autoclipper.py        CLI entry point: source → transcript → highlights → rendered clips
 │   ├── clip_ai.py            AI CLI discovery, highlight ranking, Hinglish copywriting
+│   ├── explainer.py          CLI entry point for explainers: topics, script, voice, film, Library
+│   ├── explainer_study.py    Visual Studies: story, first-time listener, director, checks, reviewer
+│   ├── explainer_film.py     3D films: script, narration, director, reviewer, picture and sound
+│   ├── film/                 Film kit: people, places, props, camera, captions, renderer and sounds
 │   └── requirements.txt
 ├── docs/                     Architecture, development guide, UI design contract
 ├── package.json              Workspace scripts that forward to desktop/

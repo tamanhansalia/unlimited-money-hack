@@ -1,11 +1,12 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, protocol, safeStorage, session, shell } = require('electron');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createInterface } = require('node:readline');
 const { pathToFileURL } = require('node:url');
 const { promisify } = require('node:util');
 const { createLibrary, mediaResponse } = require('./library');
+const { createExplainerPreviews } = require('./explainer-preview');
 const { createGenerationQueue } = require('./generation');
 const { createAutomation } = require('./automation');
 const { createChat } = require('./chat');
@@ -181,46 +182,112 @@ function checkedExplainerOptions(engineDir, raw) {
   if (!Object.hasOwn(presets.formats, format)) throw new Error('Choose a valid explainer format.');
   const rawStyle = String(raw.style || raw.theme || '').trim();
   const legacyThemes = new Set(['studio-cream', 'editorial-dark', 'terminal-tech', 'finance-ledger', 'paper-editorial']);
-  if (rawStyle && !Object.hasOwn(presets.themes, rawStyle) && !legacyThemes.has(rawStyle)) {
+  if (rawStyle && rawStyle !== presets.film?.id && !Object.hasOwn(presets.themes, rawStyle) && !legacyThemes.has(rawStyle)) {
     throw new Error('Choose a valid visual style.');
   }
-  const style = rawStyle;
-  const theme = rawStyle;
-  const renderMode = raw.renderMode === 'director' ? 'director' : 'fast';
+  const renderMode = ['study', 'film', 'director'].includes(raw.renderMode)
+    ? raw.renderMode
+    : rawStyle === 'visual-study' ? 'study' : 'fast';
+  const style = renderMode === 'study' ? 'visual-study' : renderMode === 'film' ? presets.film.id : rawStyle;
+  const theme = style;
+  if (renderMode === 'film' && format === 'long') throw new Error('3D films are vertical shorts. Choose Short or Quick.');
+  if (renderMode === 'study' && format === 'long') throw new Error('Visual studies are vertical shorts. Choose 30 seconds or 1 minute.');
   const presenter = ['explainer-guy', 'orb-bot', 'none'].includes(raw.presenter) ? raw.presenter : 'explainer-guy';
   const soundDesign = ['studio', 'sfx-only', 'voice-only'].includes(raw.soundDesign) ? raw.soundDesign : 'studio';
   const language = ['en', 'hi'].includes(raw.language) ? raw.language : 'en';
-  const voiceId = String(raw.voiceId || '').trim().slice(0, 96);
-  const legacyVoices = new Set(['en-us-andrew', 'en-us-brian', 'en-us-ava', 'en-in-neerja', 'hi-in-swara']);
-  const validVoice = !voiceId || voiceId.startsWith('voicestudio:') || legacyVoices.has(voiceId) || presets.voices.some(v => v.id === voiceId);
+  const rawVoiceId = String(raw.voiceId || '').trim().slice(0, 96);
+  const legacyVoices = new Set([
+    'en-us-andrew', 'en-us-brian', 'en-us-ava', 'en-in-neerja', 'hi-in-swara',
+    'caramel:female', 'kokoro:blend:liora', 'kokoro:blend:eve', 'kokoro:blend:nova', 'kokoro:af_bella', 'kokoro:hf_alpha'
+  ]);
+  const lockedFemaleLegacy = new Set(['en-us-ava', 'en-in-neerja', 'hi-in-swara', 'caramel:female', 'kokoro:blend:liora', 'kokoro:blend:eve', 'kokoro:blend:nova', 'kokoro:af_bella', 'kokoro:hf_alpha']);
+  const validVoice = !rawVoiceId || rawVoiceId.startsWith('voicestudio:') || legacyVoices.has(rawVoiceId) || presets.voices.some(v => v.id === rawVoiceId);
   if (!validVoice) throw new Error('Choose a valid voice.');
+  const voiceId = lockedFemaleLegacy.has(rawVoiceId) ? 'kokoro:af_heart' : rawVoiceId;
   const captions = ['kinetic', 'clean', 'off'].includes(raw.captions) ? raw.captions : 'kinetic';
   const quality = ['draft', 'looks', 'delivery'].includes(raw.quality) ? raw.quality : 'looks';
   const topic = String(raw.topic || '').trim().slice(0, 200);
   const niche = String(raw.niche || '').trim().slice(0, 100);
-  const notes = String(raw.notes || '').trim().slice(0, 600);
+  const notes = String(raw.notes || '').trim().slice(0, 3000);
   const sourceUrl = String(raw.sourceUrl || '').trim().slice(0, 500);
   if (sourceUrl && !/^https?:\/\/\S+$/i.test(sourceUrl)) throw new Error('Source URL must start with https://.');
   const researchContext = raw.researchContext && typeof raw.researchContext === 'object' && !Array.isArray(raw.researchContext)
     ? raw.researchContext
     : undefined;
   const storyboard = raw.storyboard && typeof raw.storyboard === 'object' && !Array.isArray(raw.storyboard) ? raw.storyboard : undefined;
+  const recent = (list, most, length) => Array.isArray(list) ? list.filter(text => typeof text === 'string').slice(0, most).map(text => text.slice(0, length)) : [];
+  const recentTitles = recent(raw.recentTitles, 30, 120);
+  const recentComments = recent(raw.recentComments, 10, 200);
+  // A stopped film or study continues in the folder of the job that started it.
+  const resumeJob = ['film', 'study'].includes(renderMode) && /^[a-f0-9]{32}$/.test(raw.resumeJob || '') ? raw.resumeJob : '';
   return {
     provider, seoProvider, category, format, style, theme, renderMode, presenter, soundDesign, language, voiceId,
     captions, quality, topic, niche, notes,
     ...(sourceUrl && { sourceUrl }),
     ...(researchContext && { researchContext }),
-    ...(storyboard && { storyboard })
+    ...(storyboard && { storyboard }),
+    ...(recentTitles.length && { recentTitles }),
+    ...(recentComments.length && { recentComments }),
+    ...(resumeJob && { resumeJob })
   };
 }
 
-function generateExplainer(engineDir, readyDir, jobId, rawOptions) {
+const TOPICS_MS = 8 * 60_000; // evidence, ideas and a web check of each
+const FILM_SCRIPT_MS = 40 * 60_000; // research, writing and an editor's pass, or a listener's for a study
+const studioTasks = new Map();
+
+/** Runs one studio question to the end: its JSON answer comes back, its status lines go to the window as they appear. */
+function studioTask(engineDir, name, args, { timeout, onStatus = () => {} }) {
+  if (studioTasks.has(name)) throw new Error('This is already running. Wait for it to finish.');
+  const { python, script, env } = explainerRuntime(engineDir);
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, [script, ...args], {
+      cwd: engineDir, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const task = { child, stopped: '' };
+    studioTasks.set(name, task);
+    let out = '', errors = '', partial = '';
+    const timer = setTimeout(() => stopStudioTask(name, 'This took too long and was stopped. Try again.'), timeout);
+    child.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      errors = (errors + chunk).slice(-4000);
+      const lines = (partial + chunk).split(/\r?\n/);
+      partial = lines.pop();
+      for (const line of lines) if (line.startsWith('Explainer status: ')) onStatus(line.slice(18));
+    });
+    child.once('error', error => { clearTimeout(timer); studioTasks.delete(name); reject(error); });
+    child.once('close', code => {
+      clearTimeout(timer);
+      studioTasks.delete(name);
+      if (task.stopped) return reject(new Error(task.stopped));
+      if (code !== 0) {
+        const detail = errors.trim().split('\n').filter(line => line && !line.startsWith('Explainer status: ')).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
+        return reject(new Error(detail || 'The studio engine stopped before it finished.'));
+      }
+      try { resolve(JSON.parse(out)); } catch { reject(new Error('The studio engine returned an unreadable answer. Try again.')); }
+    });
+  });
+}
+
+function stopStudioTask(name, reason = 'CANCELLED') {
+  const task = studioTasks.get(name);
+  if (!task || task.stopped) return false;
+  task.stopped = reason;
+  try {
+    if (process.platform === 'win32') task.child.kill();
+    else process.kill(-task.child.pid, 'SIGKILL'); // the AI tool it started belongs to the same group
+  } catch (error) { if (error.code !== 'ESRCH') throw error; }
+  return true;
+}
+
+function generateExplainer(engineDir, readyDir, jobId, rawOptions, preview = false) {
   const options = checkedExplainerOptions(engineDir, rawOptions);
   if (!options.topic && !options.sourceUrl && !options.storyboard) throw new Error('Enter a topic, source URL, or draft a storyboard first.');
   const { python, script, env } = explainerRuntime(engineDir);
   const serialized = JSON.stringify(options);
   if (serialized.length > 98304) throw new Error('Storyboard payload is too large.');
   const args = ['-u', script, '--job-id', jobId, '--output-dir', path.join(engineDir, 'output'), '--options', serialized];
+  if (preview) args.push('--preview-render');
   return generation.submit(jobId, { python, args, cwd: engineDir, env, readyDir });
 }
 
@@ -380,12 +447,22 @@ async function guardedPublish(id, publish) {
 
 function registerHandlers(engineDir, library) {
   const chat = createChat({ runtime: () => generatorRuntime(engineDir), validProvider: validProviderId, youtubeVideoId });
-  const { publishClip, reschedulePublishingJob, cancelPublishingJob, ...publishing } = createPublishing({
+  const { publishClip, retryPublishingJob, reschedulePublishingJob, cancelPublishingJob, ...publishing } = createPublishing({
     engineDir, storage: app.getPath('userData'), safeStorage, ...library,
     openExternal: url => shell.openExternal(externalUrl(url)),
     notifyJobs: () => sendToWindow('studio:publishing-jobs-changed')
   });
-  protocol.handle('clip-media', request => mediaResponse(request, library.resolveVideo, library.resolveThumbnail));
+  const previews = createExplainerPreviews(path.join(engineDir, 'output'), library.folder('ready'),
+    (id, dir, options) => {
+      sendToWindow('studio:preview-started', id);
+      return generateExplainer(engineDir, dir, id, options, true);
+    });
+  protocol.handle('clip-media', request => mediaResponse(request, (id, status) =>
+    status === 'preview' ? previews.resolve(id) : library.resolveVideo(id, status), library.resolveThumbnail));
+  app.once('will-quit', () => {
+    previews.clear();
+    for (const name of studioTasks.keys()) stopStudioTask(name);
+  });
   let presets = { lengths: {}, subtitles: [] };
   try {
     presets = require(path.join(path.dirname(generatorRuntime(engineDir).script), 'generation-presets.json'));
@@ -397,11 +474,7 @@ function registerHandlers(engineDir, library) {
     findVideos: (options, controls) => findVideos(engineDir, options, controls),
     async researchExplainerTopics(options) {
       const checked = checkedExplainerOptions(engineDir, { ...options, topic: options?.topic || 'research' });
-      const { python, script, env } = explainerRuntime(engineDir);
-      const { stdout } = await runFile(python, [script, '--research-topics', '--options', JSON.stringify({ ...checked, count: options?.count || 5 })], {
-        cwd: engineDir, env, windowsHide: true, timeout: 190_000, maxBuffer: 4 * 1024 * 1024
-      });
-      return JSON.parse(stdout);
+      return studioTask(engineDir, 'autopilot-topics', ['--research-topics', '--options', JSON.stringify({ ...checked, count: options?.count || 5 })], { timeout: TOPICS_MS });
     },
     async generateExplainer(id, options, { label, autopilot }) {
       const job = {
@@ -524,7 +597,12 @@ function registerHandlers(engineDir, library) {
     },
     explainerPresets() {
       const { presetsPath } = explainerRuntime(engineDir);
-      return JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+      const data = JSON.parse(fs.readFileSync(presetsPath, 'utf8'));
+      data.projects = (data.studioProjects || []).map(name => {
+        if (!/^[a-z-]+$/.test(name)) throw new Error('Invalid project name.');
+        return JSON.parse(fs.readFileSync(path.join(path.dirname(presetsPath), 'studies', name + '.json'), 'utf8'));
+      });
+      return data;
     },
     async explainerDoctor() {
       const { python, script, env } = explainerRuntime(engineDir);
@@ -535,37 +613,62 @@ function registerHandlers(engineDir, library) {
     },
     async explainerResearchTopics(rawOptions) {
       const options = checkedExplainerOptions(engineDir, { ...rawOptions, topic: rawOptions?.topic || 'research' });
-      const { python, script, env } = explainerRuntime(engineDir);
-      try {
-        const { stdout } = await runFile(python, [script, '--research-topics', '--options', JSON.stringify(options)], {
-          cwd: engineDir, env, windowsHide: true, timeout: 190_000, maxBuffer: 4 * 1024 * 1024
-        });
-        return JSON.parse(stdout);
-      } catch (error) {
-        const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
-        throw new Error(detail || 'Could not research trending topics.');
-      }
+      return studioTask(engineDir, 'topics', ['--research-topics', '--options', JSON.stringify({ ...options, count: 6 })], { timeout: TOPICS_MS });
     },
     async explainerDraftScript(rawOptions) {
       const options = checkedExplainerOptions(engineDir, rawOptions);
       if (!options.topic && !options.sourceUrl) throw new Error('Enter a topic or source URL to draft an explainer script.');
+      return studioTask(engineDir, 'script', ['--script-only', '--options', JSON.stringify(options)], {
+        timeout: ['film', 'study'].includes(options.renderMode) ? FILM_SCRIPT_MS : 250_000,
+        onStatus: text => sendToWindow('studio:explainer-status', 'script', text)
+      });
+    },
+    explainerInstallVoice: () => studioTask(engineDir, 'voice', ['--install-voice'], {
+      timeout: 2 * 60 * 60_000, onStatus: text => sendToWindow('studio:explainer-status', 'voice', text)
+    }),
+    explainerStop: name => stopStudioTask(name),
+    /** The director of a film or study reads the wishes, changes it and replaces the video of the same clip. */
+    explainerReviseFilm(jobId, clipId, rawNotes) {
+      const notes = String(rawNotes || '').trim().slice(0, 2000);
+      if (notes.length < 4) throw new Error('Say what should change.');
+      const [status, video] = ['ready', 'completed'].flatMap(name => {
+        try { return [[name, library.resolveVideo(clipId, name)]]; } catch { return []; }
+      })[0] || [];
+      if (!video) throw new Error('Clip no longer exists.');
       const { python, script, env } = explainerRuntime(engineDir);
-      try {
-        const { stdout } = await runFile(python, [script, '--script-only', '--options', JSON.stringify(options)], {
-          cwd: engineDir, env, windowsHide: true, timeout: 250_000, maxBuffer: 4 * 1024 * 1024
-        });
-        return JSON.parse(stdout);
-      } catch (error) {
-        const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
-        throw new Error(detail || 'Could not draft the explainer storyboard.');
-      }
+      const args = ['-u', script, '--job-id', jobId, '--revise', video.replace(/\.mp4$/i, '_meta.json'), '--notes=' + notes];
+      return generation.submit(jobId, { python, args, cwd: engineDir, env, readyDir: library.folder(status) });
     },
     explainerGenerate(jobId, rawOptions) {
       return generateExplainer(engineDir, library.folder('ready'), jobId, rawOptions);
     },
+    async explainerFrames(rawOptions) {
+      const options = checkedExplainerOptions(engineDir, rawOptions);
+      const { python, script, env } = explainerRuntime(engineDir);
+      const payload = JSON.stringify(options);
+      if (payload.length > 98304) throw new Error('Storyboard payload is too large.');
+      try {
+        const { stdout } = await runFile(python, [script, '--frames-only', '--options', payload], {
+          cwd: engineDir, env, windowsHide: true, timeout: 150000, maxBuffer: 8 * 1024 * 1024
+        });
+        return JSON.parse(stdout.trimEnd().split('\n').at(-1));
+      } catch (error) {
+        throw new Error(error.stderr?.trim().split('\n').at(-1) || 'Could not check the scene frames.');
+      }
+    },
+    explainerPreviewRender: options => previews.build(options),
+    explainerSavePreview: token => previews.save(token),
+    explainerDiscardPreview: token => previews.discard(token),
+    async explainerScoreHook(text) {
+      const { python, script, env } = explainerRuntime(engineDir);
+      const { stdout } = await runFile(python, [script, '--score-hook', '--options',
+        JSON.stringify({ text: String(text || '').slice(0, 500) })], { cwd: engineDir, env, timeout: 15000 });
+      return JSON.parse(stdout);
+    },
     async explainerPreviewVoice(rawOptions = {}) {
       const { python, script, env } = explainerRuntime(engineDir);
-      const voiceId = String(rawOptions?.voiceId || 'voicestudio:default').trim().slice(0, 96);
+      const rawVoice = String(rawOptions?.voiceId || 'kokoro:af_heart').trim().slice(0, 96);
+      const voiceId = ['caramel:female', 'kokoro:blend:liora', 'kokoro:blend:eve', 'kokoro:blend:nova', 'kokoro:af_bella', 'kokoro:hf_alpha'].includes(rawVoice) ? 'kokoro:af_heart' : rawVoice;
       const language = ['en', 'hi'].includes(rawOptions?.language) ? rawOptions.language : 'en';
       const format = ['short', 'quick', 'long'].includes(rawOptions?.format) ? rawOptions.format : 'short';
       const text = String(rawOptions?.text || '').trim().slice(0, 260);
@@ -573,7 +676,7 @@ function registerHandlers(engineDir, library) {
       try {
         const { stdout } = await runFile(python, [
           script, '--preview-voice', '--options', JSON.stringify({ voiceId, language, format, text, topic })
-        ], { cwd: engineDir, env, windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
+        ], { cwd: engineDir, env, windowsHide: true, timeout: 90_000, maxBuffer: 8 * 1024 * 1024 });
         return JSON.parse(stdout);
       } catch (error) {
         const detail = error.stderr?.trim().split('\n').filter(Boolean).at(-1)?.replace(/^Explainer generation failed:\s*/i, '');
@@ -620,6 +723,44 @@ function registerHandlers(engineDir, library) {
         throw new Error('The publish request is incomplete.');
       }
       return guardedPublish(id, () => publishClip(id, platforms, details, profileId, connectionId));
+    },
+    async retryPublishingJob(request) {
+      if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.clipId !== 'string') {
+        throw new Error('The continue request is incomplete.');
+      }
+      return guardedPublish(request.clipId, async () => {
+        const plan = automation
+          ? await automation.planManualRetry({
+              clipId: request.clipId,
+              jobId: typeof request.jobId === 'string' ? request.jobId : '',
+              platform: request.platform,
+              accountId: request.accountId,
+              requestedScheduleDate: request.scheduleDate || null
+            })
+          : { scheduleDate: request.scheduleDate || null, detailsOverride: {}, autopilotProfileId: null };
+        const retried = await retryPublishingJob({
+          clipId: request.clipId,
+          platform: request.platform,
+          accountId: request.accountId,
+          scheduleDate: plan.scheduleDate,
+          detailsOverride: plan.detailsOverride
+        });
+        if (automation) {
+          await automation.recordManualBooking({
+            clipId: retried.clipId,
+            jobId: retried.jobId,
+            accountId: retried.accountId,
+            scheduleDate: retried.scheduleDate,
+            profileId: plan.autopilotProfileId,
+            publishingProfileId: retried.profileId,
+            sourceId: retried.sourceId,
+            title: retried.title
+          }).catch(error => {
+            console.warn('Could not sync continued publishing job to Autopilot:', error.message);
+          });
+        }
+        return retried;
+      });
     },
     async reschedulePublishingJob(request) {
       if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.clipId !== 'string') {

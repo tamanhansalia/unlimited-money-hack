@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Tight;src:url(fonts/inter-tight-latin-800-normal.woff2)}
+@font-face{font-family:Book;src:url(fonts/Newsreader-500-normal.woff2)}
+@font-face{font-family:Mono;src:url(fonts/jetbrains-mono-latin-500-normal.woff2)}
+@font-face{font-family:Wide;src:url(fonts/archivo-black-400-normal.woff2)}
+html,body{margin:0;overflow:hidden;background:#0a0d18}
+canvas{position:absolute;inset:0}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+<canvas width="1080" height="1920" id="back"></canvas>
+<canvas width="1080" height="1920" id="world"></canvas>
+<canvas width="1080" height="1920" id="front"></canvas>
+<script>
+window.__built=false;
+window.spec=__SPEC__;
+</script>
+<script type="module">
+import {render, captions, ctx, bg} from './stage.js';
+await Promise.all(['Tight','Book','Mono','Wide'].map(f=>document.fonts.load('70px '+f)));
+const film = await import('./film.js'), {frame} = film;
+window.film={sounds:film.sounds||[],ambience:film.ambience||[],cover:film.cover};
+window.renderAt = t => {
+  const shots=spec.scenes;
+  const i=Math.max(0,shots.findLastIndex(s=>s.startSec<=t));
+  const s=shots[i], u=t-s.startSec;
+  for(const c of [bg,ctx]){c.reset();c.save()}
+  frame(t,i,Math.min(1,u/s.durationSec),u,s);
+  render();
+  for(const c of [bg,ctx])c.restore();
+  if(spec.captions!=='off'&&!window.__cover){ window.__captioning=true; captions(s,t); window.__captioning=false; }
+};
+window.renderAt(0);
+window.__built=true;
+</script>

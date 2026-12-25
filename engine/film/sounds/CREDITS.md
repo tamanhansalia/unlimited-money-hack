@@ -1,0 +1,356 @@
+# Sound credits
+
+Every file here is CC0 1.0 or public domain: ambiences and recordings from [BigSoundBank](https://bigsoundbank.com) (Joseph Sardin), music from FreePD.com, recordings and effects from [levyxdev/sfx](https://github.com/levyxdev/sfx) (SFX Kit by Wyzowl, Kenney, BigSoundBank, Wikimedia Commons), effects and music from [SoundKit](https://github.com/soundza/soundkit), and loops made for this project. All were level-matched and converted to OGG.
+
+- `air-leak`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1486
+- `alarm`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `amb-birds`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0097
+- `amb-blaze`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0987
+- `amb-breath-fast`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1345
+- `amb-breath`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2195
+- `amb-car`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0557
+- `amb-cave`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2136
+- `amb-city`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0680
+- `amb-crowd`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3515
+- `amb-deep-water`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3430
+- `amb-diver`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2195, 3430 and a loop made for this project
+- `amb-draft`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1714
+- `amb-factory`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0503
+- `amb-flood`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0219, slowed down
+- `amb-gale`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0154
+- `amb-heart`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1929
+- `amb-helicopter`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0861
+- `amb-hospital`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0874
+- `amb-lift`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1712
+- `amb-machines`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0504
+- `amb-night`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1066
+- `amb-plane`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1032, slowed down
+- `amb-pool`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1210
+- `amb-rain`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1289
+- `amb-restaurant`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3542
+- `amb-sea`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0915
+- `amb-servers`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1622
+- `amb-ship`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0696
+- `amb-storm`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2717
+- `amb-stream`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0823
+- `amb-surf`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2570
+- `amb-train`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3042
+- `amb-vent`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3598
+- `amb-waterfall`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0219
+- `amb-wreck`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3430, 1384, 0683, 2359, layered
+- `applause`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `beep`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `bell-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `bell-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `bell-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `blast-far`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1023
+- `boom-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `boom-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `boom-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `boom-massive-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `boom-massive-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `bounce`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `box`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `braam-1`: SoundKit "aggressive-braam", https://soundza.com/sound/aggressive-braam
+- `braam-2`: SoundKit "cinematic-braam", https://soundza.com/sound/cinematic-braam
+- `bubble-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `bubble-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `bubbles`: made for this project
+- `buzzer`: SoundKit "game-show-buzzer", https://soundza.com/sound/game-show-buzzer
+- `card-tap`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `cash`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `chain-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0359
+- `chain-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0360
+- `chalk`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `choke-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1640
+- `choke-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1639
+- `clang`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `click-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `click-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `clink-1`: SoundKit "glass-ding", https://soundza.com/sound/glass-ding
+- `clink-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `clink-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `clock-fast`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `clock`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `cloth-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `cloth-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `coin-spin`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `coin`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `coins-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `coins-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `countdown`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `countup-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `countup-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `crack`: made for this project
+- `crash`: SoundKit "metallic-grate-hit", https://soundza.com/sound/metallic-grate-hit
+- `creak-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0302
+- `creak-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3211
+- `creak-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0306
+- `crowd-1`: BigSoundBank, https://bigsoundbank.com
+- `crowd-2`: BigSoundBank, https://bigsoundbank.com
+- `crowd-3`: BigSoundBank, https://bigsoundbank.com
+- `data-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `data-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `denied-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `denied-2`: SoundKit "wrong-answer-buzzer", https://soundza.com/sound/wrong-answer-buzzer
+- `ding-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `ding-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `door-open`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1702
+- `door-slam`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0223
+- `doorbell`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `drain`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0439
+- `drip`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `drum-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `drum-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `drum-3`: SoundKit "deep-bass-thump", https://soundza.com/sound/deep-bass-thump
+- `ear-ring`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1388
+- `evacuation`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3411
+- `explosion-1`: SoundKit "explosive-impact-whoosh", https://soundza.com/sound/explosive-impact-whoosh
+- `explosion-2`: SoundKit "distant-bass-boom", https://soundza.com/sound/distant-bass-boom
+- `fail-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `fail-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `fall-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `fall-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `fall-long`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `fire-bell`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2249
+- `fire`: made for this project
+- `fireworks`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `flatline`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1309
+- `gasp-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1103
+- `gasp-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1345
+- `gasp-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1103
+- `gate-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2359
+- `gate-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2358
+- `glass-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `glass-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `glass-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `glass-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `glass-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `glitch-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `glitch-2`: Kenney Interface Sounds, https://kenney.nl/assets/interface-sounds
+- `glitch-3`: SoundKit "glitch-transition-fx", https://soundza.com/sound/glitch-transition-fx
+- `groan-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2359, slowed down
+- `groan-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0683, slowed down
+- `groan-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2358, slowed down
+- `groan-4`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0306, slowed down
+- `gurgle`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1028
+- `heartbeat`: made for this project
+- `heli-pass`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0263
+- `hum`: made for this project
+- `ice-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2206
+- `ice-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2207
+- `ice-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2208
+- `ice-4`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2205
+- `impact-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `impact-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `impact-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `impact-deep-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `impact-deep-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `iron-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0235
+- `iron-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1774
+- `iron-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1776
+- `key-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `key-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `knock-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0095
+- `knock-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0374
+- `latch`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `lion-1`: Wikimedia Commons, Lion_raring-sound1TamilNadu178.ogg, https://commons.wikimedia.org/wiki/File:Lion_raring-sound1TamilNadu178.ogg
+- `lion-2`: Wikimedia Commons, Lion_raring-sound1TamilNadu178.ogg, https://commons.wikimedia.org/wiki/File:Lion_raring-sound1TamilNadu178.ogg
+- `lock`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `metal-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-6`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-7`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `metal-8`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `music-aftermath`: FreePD.com "Night Vigil", public domain, copy at https://archive.org/details/freepd
+- `music-chase`: FreePD.com "Behind Enemy Lines", public domain, copy at https://archive.org/details/freepd
+- `music-dread`: FreePD.com "Horror Mytery", public domain, copy at https://archive.org/details/freepd
+- `music-drive`: "techno-drive", https://soundza.com/sound/techno-drive
+- `music-epic`: "orchestral-ending", https://soundza.com/sound/orchestral-ending
+- `music-hope`: FreePD.com "Emotional Blockbuster 2", public domain, copy at https://archive.org/details/freepd
+- `music-light`: "casual-afternoon", https://soundza.com/sound/casual-afternoon
+- `music-mystery`: "cinematic-synth-pad", https://soundza.com/sound/cinematic-synth-pad
+- `music-sorrow`: FreePD.com "Emotional Piano", public domain, copy at https://archive.org/details/freepd
+- `music-space`: "observing-the-star", https://soundza.com/sound/observing-the-star
+- `music-suspense`: FreePD.com "The Abyss", public domain, copy at https://archive.org/details/freepd
+- `music-tense`: "now-thats-automation", https://soundza.com/sound/now-thats-automation
+- `music-wonder`: "field-of-dreams", https://soundza.com/sound/field-of-dreams
+- `notify-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `notify-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `number`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `page`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `paper-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `paper-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `paper-3`: SoundKit "paper-crumple", https://soundza.com/sound/paper-crumple
+- `pen-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `pen-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `phone-buzz-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `phone-buzz-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `phone-ring`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `plane-pass`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3008
+- `plank-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plank-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plank-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plate-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plate-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plate-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plate-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `plate-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `poof`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `pop-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `pop-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `pop-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `power-down-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `power-down-2`: SoundKit "power-down-sweep", https://soundza.com/sound/power-down-sweep
+- `power-up`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `punch-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `punch-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `punch-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `punch-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `punch-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `radio`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `ratchet`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `register`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `reverse-1`: SoundKit "low-reversed-crash", https://soundza.com/sound/low-reversed-crash
+- `reverse-2`: SoundKit "reverse-impact-riser", https://soundza.com/sound/reverse-impact-riser
+- `riser-long`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `riser-short`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `riser`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `rock-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `rock-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `rock-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `rock-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `rock-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `rumble-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `rumble-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `scan`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `scissors`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `scrape`: SoundKit "cymbal-scrape", https://soundza.com/sound/cymbal-scrape
+- `shatter`: made for this project
+- `shimmer-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `shimmer-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `ship-horn-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3507
+- `ship-horn-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0261
+- `shutter-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `shutter-2`: SoundKit "camera-shutter-snap", https://soundza.com/sound/camera-shutter-snap
+- `siren`: made for this project
+- `sizzle`: made for this project
+- `skid`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 2369
+- `slam-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `slam-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `slide-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `slide-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `sonar-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1920
+- `sonar-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1416
+- `spin`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `splash-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1529
+- `splash-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1530
+- `splash-4`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1533
+- `splash-big-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1519
+- `splash-big-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1520
+- `splash-big-3`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1521
+- `splash`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `spring`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `stamp-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `stamp-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `static-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `static-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `steam-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3011
+- `steam-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0228
+- `step-concrete-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-concrete-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-concrete-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-concrete-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-concrete-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-grass-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-grass-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-grass-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-grass-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-grass-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-snow-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-snow-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-snow-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-snow-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-snow-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-wood-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-wood-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-wood-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-wood-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `step-wood-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `stone-slide`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0580
+- `sub-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `sub-2`: SoundKit "deep-sub-drop", https://soundza.com/sound/deep-sub-drop
+- `sub-drop-1`: SoundKit "cinematic-sub-drop", https://soundza.com/sound/cinematic-sub-drop
+- `sub-drop-2`: SoundKit "dubbed-sub-drop", https://soundza.com/sound/dubbed-sub-drop
+- `success-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `success-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `suck-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `suck-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `swell-1`: SoundKit "orchestral-tension-riser", https://soundza.com/sound/orchestral-tension-riser
+- `swell-2`: SoundKit "cinematic-strings-riser", https://soundza.com/sound/cinematic-strings-riser
+- `swell-3`: SoundKit "cinematic-dramatic-film-riser", https://soundza.com/sound/cinematic-dramatic-film-riser
+- `swell-4`: SoundKit "cinematic-tension-riser", https://soundza.com/sound/cinematic-tension-riser
+- `swirl`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 0192
+- `swish-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `swish-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `swish-3`: SoundKit "fast-cloth-whoosh", https://soundza.com/sound/fast-cloth-whoosh
+- `swish-4`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `switch-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `switch-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tap-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tap-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tap-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tape`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tear-1`: SoundKit "paper-tear-8", https://soundza.com/sound/paper-tear-8
+- `tear-2`: SoundKit "cover-paper-tear-1", https://soundza.com/sound/cover-paper-tear-1
+- `thud-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-light-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-light-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-light-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-light-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thud-light-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `thunder-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 3113
+- `thunder`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tick-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tick-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `tin-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `tin-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `tin-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `tin-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `tin-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `touch-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `touch-2`: Kenney Interface Sounds, https://kenney.nl/assets/interface-sounds
+- `twig-1`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1300
+- `twig-2`: BigSoundBank (Joseph Sardin), https://bigsoundbank.com sound 1299
+- `typing-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `typing-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `underwater`: made for this project
+- `unlock`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `whoosh-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `whoosh-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `whoosh-3`: BigSoundBank, https://bigsoundbank.com
+- `whoosh-4`: BigSoundBank, https://bigsoundbank.com
+- `whoosh-5`: SoundKit "air-whoosh", https://soundza.com/sound/air-whoosh
+- `whoosh-slow-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `whoosh-slow-2`: BigSoundBank, https://bigsoundbank.com
+- `whoosh-slow-3`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `wind-strong`: made for this project
+- `wind`: made for this project
+- `wood-1`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `wood-2`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `wood-3`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `wood-4`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `wood-5`: Kenney Impact Sounds 1.0, https://kenney.nl/assets/impact-sounds
+- `zap`: SoundKit "digital-zap", https://soundza.com/sound/digital-zap
+- `zip-1`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `zip-2`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `zipper`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `zoom-in`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit
+- `zoom-out`: SFX Kit 1.0.0 by Wyzowl, https://github.com/wyzowl/sfx-kit

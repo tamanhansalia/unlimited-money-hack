@@ -9,6 +9,8 @@ import { sleep } from './dom.js';
 import { refreshLibrary } from './library.js';
 import { resolveClipLength } from './generation-settings.js';
 import { timelineOrder } from './sources.js';
+import { recentComments, recentTitles } from './explainer-draft.mjs';
+import { CREEP, FILM_CREEP, FILM_FLOOR, FLOOR, STUDY_CREEP, STUDY_FLOOR, createCreep, within } from './job-progress.mjs';
 
 const LOG_MAX = 20000;
 const LOG_FLUSH_FALLBACK = 250;
@@ -19,12 +21,6 @@ export const AUTO_CLIPS = 'auto';
 const RENDER_SPAN = 0.4;
 const STAGES = ['starting', 'source', 'transcribe', 'select', 'render', 'finishing'];
 const STAGE_INDEX = Object.fromEntries(STAGES.map((stage, index) => [stage, index]));
-const FLOOR = { starting: 0.02, source: 0.06, transcribe: 0.16, select: 0.5, render: 0.56, finishing: 0.97 };
-// Share of the remaining distance to the next milestone covered each second. Transcription is the long stage
-// (minutes for a long video), so it creeps slowest and still has room to move after two minutes.
-const CREEP = { starting: 0.1, source: 0.05, transcribe: 0.015, select: 0.12, render: 0.05 };
-const CREEP_MARGIN = 0.01;
-const CREEP_MIN_STEP = 0.0005; // smaller moves are invisible, so they do not wake every subscriber
 const VIDEO_ID = /^[\w-]{11}$/;
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
 const NOT_A_VIDEO = /^\/(?:@|channel\/|c\/|user\/|feed\b|results\b|hashtag\/|podcasts\b)/;
@@ -128,21 +124,27 @@ function patchJob(id, patch) {
   if (getJob(id)) set({ jobs: state.jobs.map(job => job.id === id ? { ...job, ...patch } : job) });
 }
 
+export const isFilm = job => job.kind === 'explainer' && job.options?.renderMode === 'film';
+/** A Visual Study made for its topic, not one of the bundled projects. */
+export const isStudy = job => job.kind === 'explainer' && job.options?.renderMode === 'study' && !job.options.storyboard?.study;
+const isDirected = job => isFilm(job) || isStudy(job);
+const floors = job => isFilm(job) ? FILM_FLOOR : isStudy(job) ? STUDY_FLOOR : FLOOR;
+
 function renderFloor(clip, total) {
   return FLOOR.render + RENDER_SPAN * Math.max(0, clip - 1) / Math.max(1, total);
 }
 
 function floorOf(job) {
-  return job.stage === 'render' ? renderFloor(job.clip, job.total) : FLOOR[job.stage];
+  return job.stage === 'render' && !isDirected(job) ? renderFloor(job.clip, job.total) : floors(job)[job.stage];
 }
 
 /** The next progress milestone after the job's current position. */
 function nextFloor(job) {
   switch (job.stage) {
-    case 'starting': return FLOOR.source;
-    case 'source': return FLOOR.transcribe;
-    case 'transcribe': return FLOOR.select;
-    case 'select': return renderFloor(1, job.total);
+    case 'starting': return floors(job).source;
+    case 'source': return floors(job).transcribe;
+    case 'transcribe': return floors(job).select;
+    case 'select': return isDirected(job) ? floors(job).render : renderFloor(1, job.total);
     case 'render': return job.clip < job.total ? renderFloor(job.clip + 1, job.total) : FLOOR.finishing;
     default: return 1;
   }
@@ -157,6 +159,7 @@ function trackJob(id, rawLabels) {
   let soonTimer = 0;
   const current = () => getJob(id);
   const patch = fields => patchJob(id, fields);
+  const creep = createCreep();
 
   /** Move to `stage` (never backwards) and lift the progress to that stage's floor. */
   function advance(stage, fields = {}) {
@@ -169,13 +172,11 @@ function trackJob(id, rawLabels) {
 
   function tick() {
     const job = current();
-    const rate = CREEP[job.stage];
+    const rate = (isFilm(job) ? FILM_CREEP : isStudy(job) ? STUDY_CREEP : CREEP)[job.stage];
     if (job.status !== 'running' || job.cancelling || !rate) return;
     if (job.stage === 'transcribe' && job.transcriptionPercent !== undefined) return;
-    const ceiling = nextFloor(job) - CREEP_MARGIN;
-    if (job.progress >= ceiling) return;
-    const progress = job.progress + (ceiling - job.progress) * rate;
-    if (progress - job.progress >= CREEP_MIN_STEP) patch({ progress });
+    const progress = creep(job.progress, nextFloor(job), rate);
+    if (progress > job.progress) patch({ progress });
   }
 
   /* ───────── Engine log ───────── */
@@ -194,7 +195,18 @@ function trackJob(id, rawLabels) {
 
   function applyLine(line) {
     if (current().kind === 'explainer') {
-      const stageMatch = /^Explainer stage:\s*(script|voice|package|compile|render)$/i.exec(line);
+      const status = /^Explainer status:\s*(.+)$/.exec(line);
+      if (status) { patch({ clipTask: status[1].slice(0, 120) }); return; }
+      const stageMatch = /^Explainer stage:\s*(script|voice|package|compile|direct|render)$/i.exec(line);
+      if (stageMatch && isDirected(current())) {
+        const s = stageMatch[1].toLowerCase();
+        if (s === 'script') advance('source', { clipTask: 'Preparing the script' });
+        else if (s === 'voice') advance('transcribe', { clipTask: 'Recording the narration' });
+        else if (s === 'package') advance('select', { clipTask: 'Writing title and description' });
+        else if (s === 'direct' || s === 'compile') advance('select', { clipTask: 'Director is starting' });
+        else if (s === 'render') advance('render', { clip: 1, total: 1, clipTask: 'Drawing every frame' });
+        return;
+      }
       if (stageMatch) {
         const s = stageMatch[1].toLowerCase();
         if (s === 'script') advance('source', { clipTask: 'Writing script & scoring 5 hooks…' });
@@ -209,9 +221,9 @@ function trackJob(id, rawLabels) {
         const cur = Number(voiceScene[1]);
         const tot = Math.max(1, Number(voiceScene[2]));
         advance('transcribe', {
-          clipTask: `Voiceover scene ${cur} of ${tot}…`,
+          clipTask: `Recording line ${cur} of ${tot}`,
           transcriptionPercent: Math.round((cur / tot) * 100),
-          progress: FLOOR.transcribe + (FLOOR.select - FLOOR.transcribe) * (cur / tot)
+          progress: within(floors(current()), 'transcribe', cur / tot)
         });
         return;
       }
@@ -221,7 +233,7 @@ function trackJob(id, rawLabels) {
         advance('render', {
           clip: 1, total: 1,
           clipTask: `Rendering video · ${pct}%`,
-          progress: FLOOR.render + RENDER_SPAN * (pct / 100)
+          progress: within(floors(current()), 'render', pct / 100)
         });
         return;
       }
@@ -249,10 +261,10 @@ function trackJob(id, rawLabels) {
     if (analysis) { advance('select', { analysisPart: Number(analysis[1]), analysisTotal: Number(analysis[2]) }); return; }
     const found = /(?:Found (\d+) highlight|Prepared (\d+) manual clip)/i.exec(line);
     if (found) { advance('select', { total: Number(found[1] || found[2]) }); return; }
-    const writing = /^Writing (subtitles and SEO|subtitles|SEO) for clip (\d+) with (.+)\.\.\.$/.exec(line);
+    const writing = /^Writing (subtitles and SEO|subtitles|SEO) for clip (\d+) with .+\.\.\.$/.exec(line);
     if (writing) {
-      const [, task, clip, provider] = writing;
-      advance('render', { clip: Number(clip), clipTask: `Writing ${task} with ${provider}…` });
+      const [, task, clip] = writing;
+      advance('render', { clip: Number(clip), clipTask: `Writing ${task}` });
       return;
     }
     const render = /Rendering clip (\d+) of (\d+)/i.exec(line);
@@ -358,7 +370,7 @@ function registerJob(request) {
   return job;
 }
 
-export function startExplainerJob({ topic, category, format, style, theme, renderMode, presenter, soundDesign, language, voiceId, captions, quality, notes, sourceUrl, researchContext, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard } = {}) {
+export function startExplainerJob({ topic, category, format, style, theme, renderMode, presenter, soundDesign, language, voiceId, captions, quality, notes, sourceUrl, researchContext, niche, provider, providerLabel, seoProvider, seoProviderLabel, storyboard, resumeJob } = {}) {
   const cleanTopic = String(topic || storyboard?.topic || '').trim();
   const cleanUrl = String(sourceUrl || '').trim();
   if (!cleanTopic && !cleanUrl) {
@@ -369,12 +381,15 @@ export function startExplainerJob({ topic, category, format, style, theme, rende
   const chosenStyle = style || theme || '';
   const payload = {
     topic: cleanTopic || 'Article Breakdown', category: category || 'ai', format: format || 'short',
-    style: chosenStyle, theme: chosenStyle, renderMode: renderMode === 'director' ? 'director' : 'fast',
+    style: chosenStyle, theme: chosenStyle, renderMode: ['study', 'film', 'director'].includes(renderMode) ? renderMode : (chosenStyle === 'visual-study' ? 'study' : 'fast'),
     presenter: presenter || 'explainer-guy', soundDesign: soundDesign || 'studio',
     language: language || 'en', voiceId: voiceId || '', captions: captions || 'kinetic', quality: quality || 'looks',
     notes: notes || '', sourceUrl: cleanUrl, niche: niche || '', provider, seoProvider: seoProvider || provider,
+    recentTitles: recentTitles(state.clips),
+    recentComments: recentComments(state.clips),
     ...(researchContext && { researchContext }),
-    ...(storyboard && { storyboard })
+    ...(storyboard && { storyboard }),
+    ...(resumeJob && { resumeJob })
   };
   const label = cleanTopic || cleanUrl;
   const job = registerJob({
@@ -392,6 +407,34 @@ async function runExplainerJob({ id, options }) {
   try { await api.explainerGenerate(id, options); }
   catch (error) { failure = error; }
   await finishJob(id, failure);
+}
+
+/** A stopped film or study keeps its script, voice and finished pictures. A new job picks them up. */
+export const canResumeFilm = job => isDirected(job) && !job.autopilot && !job.changes && ['error', 'cancelled'].includes(job.status) && Boolean(job.startedAt);
+
+export function resumeFilm(job) {
+  return startExplainerJob({
+    ...job.options, providerLabel: job.providerLabel, seoProviderLabel: job.seoProviderLabel,
+    resumeJob: job.options.resumeJob || job.id
+  });
+}
+
+/** Asks the film's director for changes. The finished video replaces the one of the same clip. */
+export function startFilmChanges(clip, notes) {
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const provider = clip.aiProvider === 'claude' ? 'claude' : 'antigravity';
+  const providerLabel = provider === 'claude' ? 'Claude' : 'Antigravity';
+  const job = registerJob({
+    id, kind: 'explainer', source: 'explainer:' + clip.title, label: clip.title, provider, providerLabel,
+    count: 1, length: clip.explainer.format, options: { ...clip.explainer, notes }, changes: clip.id, queuedAt: Date.now()
+  });
+  void (async () => {
+    let failure;
+    try { await api.explainerReviseFilm(id, clip.id, notes); }
+    catch (error) { failure = error; }
+    await finishJob(id, failure);
+  })();
+  return job.id;
 }
 
 async function runJob({ id, source, count, provider, language, seoProvider, length, options }) {
@@ -465,9 +508,9 @@ async function handleSuccess(id) {
   patchJob(id, { stage: 'finishing', progress: FLOOR.finishing, finalizing: true });
   let refreshed = await refreshLibrary({ quiet: true });
   if (!refreshed) { await sleep(800); refreshed = await refreshLibrary({ quiet: true }); }
-  const fresh = jobClips(id);
-  const sourceKey = fresh[0]?.source?.key || '';
   const job = getJob(id);
+  const fresh = job.changes ? state.clips.filter(clip => clip.id === job.changes) : jobClips(id);
+  const sourceKey = fresh[0]?.source?.key || '';
   const addedCount = fresh.length || job.saved;
   patchJob(id, {
     status: 'done', progress: 1, endedAt: Date.now(), cancelling: false, finalizing: false,
@@ -482,8 +525,8 @@ async function handleSuccess(id) {
       }
     } });
   } else if (fresh.length) {
-    toast(`${plural(fresh.length, 'new clip')} ready`, sourceKey ? { action: { label: 'View', run: () => {
-      const currentSource = state.clips.find(clip => clip.jobId === id)?.source?.key;
+    toast(job.changes ? 'Your film has been changed' : `${plural(fresh.length, 'new clip')} ready`, sourceKey ? { action: { label: 'View', run: () => {
+      const currentSource = state.clips.find(clip => job.changes ? clip.id === job.changes : clip.jobId === id)?.source?.key;
       navigate(currentSource ? hrefFor.source(currentSource) : hrefFor.jobs(id));
     } } } : {});
   } else {
@@ -556,6 +599,10 @@ export function stageLabel(job) {
     case 'running': break;
     default: return '';
   }
+  if (isDirected(job)) {
+    const minutes = Math.floor((Date.now() - job.startedAt) / 60_000);
+    return (job.clipTask || 'Starting…') + (minutes ? ` · ${minutes} min` : '');
+  }
   if (job.kind === 'explainer') {
     if (job.clipTask) return job.clipTask;
     return {
@@ -587,6 +634,8 @@ export function stageLabel(job) {
 const STEP_IDS = ['source', 'transcribe', 'select', 'render'];
 
 function stepLabel(id, job) {
+  if (isFilm(job)) return { source: 'Script', transcribe: 'Voice', select: 'Direction', render: 'Render & sound' }[id];
+  if (isStudy(job)) return { source: 'Story', transcribe: 'Voice', select: 'Animation', render: 'Render' }[id];
   if (job.kind === 'explainer') {
     return { source: 'Script & Hooks', transcribe: 'Neural Voiceover', select: 'SEO & Motion Graph', render: 'Render MP4' }[id];
   }
@@ -597,15 +646,26 @@ function stepLabel(id, job) {
 function stepDetail(id, stepState, job) {
   const active = stepState === 'active';
   const done = stepState === 'done';
+  if (isStudy(job)) {
+    switch (id) {
+      case 'source': return done ? job.label : active ? 'Written, then heard by a first-time listener' : 'Something at stake, one turn after the other, the answer at the end';
+      case 'transcribe': return done ? 'Narration recorded' : active ? 'Recording with exact word times' : 'Heart, with exact word times';
+      case 'select': return done ? 'Animated and reviewed' : active ? (job.clipTask || 'Building the object') : 'AI director and a first-time viewer';
+      default: return done ? 'Video and thumbnail saved' : active ? (job.clipTask || 'Drawing every frame') : 'Picture and sound effects';
+    }
+  }
   if (job.kind === 'explainer') {
     switch (id) {
       case 'source':
+        if (isFilm(job)) return done ? job.label : active ? 'Research, writing and a fact check' : 'Research and script';
         if (done) return job.label || 'Script & hooks ready';
         return active ? 'Writing humanized script & scoring 5 hooks' : 'yt-script + Humanizer';
       case 'transcribe':
+        if (isFilm(job)) return done ? 'Narration recorded' : active ? 'Every line recorded twice and checked' : 'Studio narration';
         if (done) return 'Voiceover & studio SFX mixed';
         return active ? 'VoiceStudio / local neural narration + SFX' : 'Studio voiceover + SFX';
       case 'select':
+        if (isFilm(job)) return done ? 'Film directed and reviewed' : active ? (job.clipTask || 'Building the film shot by shot') : 'AI director and first viewer';
         if (done) return 'Motion scenes & SEO compiled';
         return active ? 'Packaging SEO & compiling Explainer Guy scenes' : 'HyperFrames motion compiler';
       default:

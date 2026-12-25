@@ -6,7 +6,7 @@ async function loadSchedule() {
 }
 
 test('identifies which publishing jobs can be rescheduled', async () => {
-  const { canCancelJob, canRescheduleJob } = await loadSchedule();
+  const { canCancelJob, canRescheduleJob, canRetryJob } = await loadSchedule();
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled' }), true);
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'draft' }), true);
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'cancelled' }), true);
@@ -29,6 +29,16 @@ test('identifies which publishing jobs can be rescheduled', async () => {
   assert.equal(canRescheduleJob({ postId: 'p1', status: 'scheduled', service: 'direct-api', platform: 'youtube' }), true);
   assert.equal(canCancelJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'facebook' }), false);
   assert.equal(canCancelJob({ postId: 'p1', status: 'scheduled', service: 'direct-browser', platform: 'youtube' }), true);
+
+  // Failed/waiting jobs without a provider postId can be continued directly when their clip exists.
+  const failedDirect = { clipId: 'c1', platform: 'facebook', accountId: 'browser-fb:1', status: 'failed', postId: '', service: 'direct-browser' };
+  assert.equal(canRetryJob(failedDirect), true);
+  assert.equal(canRetryJob(failedDirect, { id: 'c1' }), true);
+  assert.equal(canRetryJob(failedDirect, null), false);
+  assert.equal(canRetryJob({ ...failedDirect, status: 'waiting' }), true);
+  assert.equal(canRetryJob({ ...failedDirect, postId: 'already-posted' }), false);
+  assert.equal(canRetryJob({ ...failedDirect, status: 'scheduled' }), false);
+  assert.equal(canRetryJob({ ...failedDirect, status: 'sending' }), false);
 });
 
 test('computes default reschedule time and formats local date/time parts', async () => {
